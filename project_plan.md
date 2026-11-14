@@ -9,13 +9,13 @@
 | 1 | Toolchain + scaffold (CMake/Ninja presets, clang-cl + xwin cross build, minimal plugin) | ✅ done: builds on Linux; plugin loads in X-Plane 12.4.3 on Windows, VR enter/exit seen |
 | 2 | Spike A: head pose in VR (`headprobe`) | ✅ done: gaze = `pilots_head_*` (HMD pose, CG-relative); 15 aimed marks, mean error 0.5°, max 1.1°, no bias; instance overlays work in VR and desktop |
 | 3 | Spike B: OBJ8/ACF parser + `obj8dump`, checked against the C172 | ✅ done; verified in the sim (172 ms, 42/42 objects, 155 manipulators) |
-| 4 | Milestone 1 MVP (C172, desktop then VR) | ▶ 4a ✅, 4b ✅, 4c ✅ (lock + actuation verified in the sim); 4d (VR info window, sim smoke test) next |
+| 4 | Milestone 1 MVP (C172, desktop then VR) | ▶ 4a–4c ✅; 4d (info window, sim smoke test) built, waiting for the in-sim test |
 | 5+ | Milestones 2–5 (animation, all manipulator types, marker, profiles, eye tracking, polish) | ⬜ |
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
-1. **Claude (after the user's go):** Step 4d: VR info window (label, value, lock countdown) and `sim-tests/c172_smoke.txt`.
-2. **Then:** Milestone 2, starting with the per-aircraft profile (see Later milestones).
+1. **User:** run the Step 4d test (§8, 4d protocol): the info window in VR and on the desktop, and the smoke script; then put `Log.txt` into `xp12_files/`.
+2. **Claude:** close Milestone 1 (MVP), then Milestone 2, starting with the per-aircraft profile (see Later milestones).
 
 ### Status log
 - **2026-11-14:** Project laid out. MSFS put on hold, X-Plane first. The SDK docs (`XPSDK430/XPlane-Plugin-SDK.md`) and the C172 files were reviewed, and their findings are folded into this plan (§3, §4). Toolchain set up: clang/lld 20, ninja and xwin. clang 18 was rejected because the current MSVC STL needs clang ≥ 19.
@@ -143,6 +143,19 @@
     - **push on rocker switches** (`command_switch_up_down`: beacon, landing light) does nothing, because they only have on/off commands;
     - `cw2`/`push2` on single-part controls is ignored (`no secondary part`), which is correct.
   - **User request:** a per-control behaviour configuration in the per-aircraft profile (added to M2 below).
+- **2026-11-14:** **Step 4d built** (host; 48 tests pass, `./build.sh all` clean; not yet tested in the sim).
+  - **Info window** (`Settings::info_window`, default on):
+    - a floating window titled "VRKnob", moved into VR on `ENTERED_VR`;
+    - visible only while a control is in focus or locked;
+    - shows the state (`focus (turn or push to lock)` / `target (release hold to lock)` / `LOCKED 1.2 s`), the control label, and the turn / turn2 / push bindings. Dataref-driven parts show their current value; command-driven parts show their commands.
+  - **Status datarefs** (read-only): `vrknob/status/ready` (cockpit built and overlays loaded), `focus` (control index or −1), `locked` (0/1) and `lock_remaining` (s).
+  - **Smoke test** `sim-tests/c172_smoke.txt` (+ README; `build.sh` copies it to `dist/VRKnob/sim-tests/`). It "looks" at controls by writing `pilots_head_*` with the recorded desktop mark poses (checked with `obj8dump --gaze`), then checks:
+    - the heading bug (3 × cw = +3°, lock and timeout);
+    - baro push = 29.92;
+    - battery cw/ccw;
+    - toggle off ignores input.
+
+    Unverified assumptions: X-Plane keeps written `pilots_head_*` values in the 3D cockpit view, and the CLI script supports `>`/`<` in `expect` and blank lines.
 
 ---
 
@@ -401,9 +414,23 @@ Split so that **target selection is tested in the sim before anything is actuate
   4. Push-to-lock mode: hold `vrknob/hold`, look at a knob, release, then turn while looking elsewhere.
   5. Note anything that turns the wrong way, does nothing, or locks the wrong control; then send `Log.txt`.
 
-**4d: feedback + regression**
+**4d: feedback + regression** ▶ built, waiting for test
 - VR info window (label, value, lock countdown).
 - `sim-tests/c172_smoke.txt`.
+- **User test protocol:**
+  1. Copy the new `dist/VRKnob/`, including `sim-tests/`.
+  2. **VR:**
+     - The "VRKnob" window appears when you look at a control: label, bindings, values.
+     - Turn a knob: it shows `LOCKED` with a countdown.
+     - Check that it's readable, and grab/move it if it's in the way.
+  3. **Desktop:** the same window floats on the 2D screen.
+  4. **Smoke test** (desktop, from the X-Plane folder):
+
+     ```
+     X-Plane.exe --script="Resources/plugins/VRKnob/sim-tests/c172_smoke.txt"
+     ```
+
+     X-Plane loads the C172, runs the checks and quits. Then send `Log.txt` and any `*.png` failure screenshots from the X-Plane folder.
 
 ### Later milestones
 - **M2, X-Plane complete:**

@@ -18,6 +18,7 @@ case "$what" in
 esac
 
 if [[ -d dist/VRKnob ]]; then
+  rm -rf dist/VRKnob/sim-tests && cp -r sim-tests dist/VRKnob/sim-tests
   echo
   echo "Staged plugin (copy this folder to X-Plane 12/Resources/plugins/):"
   find dist/VRKnob -type f | sort

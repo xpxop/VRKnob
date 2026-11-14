@@ -48,6 +48,7 @@ struct Settings {
     Rgba focus_color{0.55f, 0.80f, 1.0f, 0.5f};  ///< light blue, 50 %
     Rgba locked_color{0.55f, 0.80f, 1.0f, 0.8f}; ///< same blue, stronger
     bool cross = true;
+    bool info_window = true; ///< label / value / lock countdown window (moves into VR)
     double cross_surface_offset_m = 0.01; ///< cross hovers this far in front of the hit surface
     double cross_default_distance_m = 0.7;
 };

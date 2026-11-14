@@ -202,10 +202,12 @@ PLUGIN_API void XPluginReceiveMessage(XPLMPluginID /*from*/, int msg, void* para
         break;
     case XPLM_MSG_ENTERED_VR:
         vrknob::xp::log("entered VR");
+        if (g_controller) g_controller->on_vr_changed(true);
         if (g_headprobe) g_headprobe->on_vr_changed(true);
         break;
     case XPLM_MSG_EXITING_VR:
         vrknob::xp::log("exiting VR");
+        if (g_controller) g_controller->on_vr_changed(false);
         if (g_headprobe) g_headprobe->on_vr_changed(false);
         break;
     default:

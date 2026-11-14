@@ -1,0 +1,62 @@
+A
+1000
+CLI_SCRIPT
+
+acf "Aircraft/Laminar Research/Cessna 172 SP/Cessna_172SP.acf"
+wait 20
+command sim/view/3d_cockpit_cmnd_look
+wait 3
+expect vrknob/status/ready == 1
+
+dref set sim/cockpit2/autopilot/heading_dial_deg_mag_pilot 100
+dref set sim/graphics/view/pilots_head_x -0.2438
+dref set sim/graphics/view/pilots_head_y 0.3688
+dref set sim/graphics/view/pilots_head_z 0.1829
+dref set sim/graphics/view/pilots_head_psi 2.1094
+dref set sim/graphics/view/pilots_head_the -22.875
+wait 1
+expect vrknob/status/locked == 0
+command vrknob/cw
+wait 0.3
+expect vrknob/status/locked == 1
+command vrknob/cw
+wait 0.3
+command vrknob/cw
+wait 0.5
+expect sim/cockpit2/autopilot/heading_dial_deg_mag_pilot > 102.5
+expect sim/cockpit2/autopilot/heading_dial_deg_mag_pilot < 103.5
+wait 2.5
+expect vrknob/status/locked == 0
+
+dref set sim/cockpit2/gauges/actuators/barometer_setting_in_hg_pilot 30.10
+dref set sim/graphics/view/pilots_head_psi 4.3594
+dref set sim/graphics/view/pilots_head_the -16.125
+wait 1
+command vrknob/push
+wait 1
+expect sim/cockpit2/gauges/actuators/barometer_setting_in_hg_pilot > 29.91
+expect sim/cockpit2/gauges/actuators/barometer_setting_in_hg_pilot < 29.93
+wait 2.5
+
+dref set sim/cockpit2/electrical/battery_on[0] 0
+dref set sim/graphics/view/pilots_head_psi 346.0782
+dref set sim/graphics/view/pilots_head_the -33.5
+wait 1
+command vrknob/cw
+wait 0.5
+expect sim/cockpit2/electrical/battery_on[0] == 1
+command vrknob/ccw
+wait 0.5
+expect sim/cockpit2/electrical/battery_on[0] == 0
+wait 2.5
+
+command vrknob/toggle
+wait 0.5
+command vrknob/cw
+wait 0.5
+expect sim/cockpit2/electrical/battery_on[0] == 0
+expect vrknob/status/locked == 0
+command vrknob/toggle
+wait 0.5
+
+quit
