@@ -10,12 +10,12 @@
 | 2 | Spike A: head pose in VR (`headprobe`) | ✅ done: gaze = `pilots_head_*` (HMD pose, CG-relative); 15 aimed marks, mean error 0.5°, max 1.1°, no bias; instance overlays work in VR and desktop |
 | 3 | Spike B: OBJ8/ACF parser + `obj8dump`, checked against the C172 | ✅ done; verified in the sim (172 ms, 42/42 objects, 155 manipulators) |
 | 4 | Milestone 1 MVP (C172, desktop then VR) | ✅ done: gaze targeting, highlight/cross, lock, encoder actuation, info window, push-to-lock; smoke test passes in the sim (12/12) |
-| 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ▶ M2a ✅; M2b: repeat + jitter ✅, acceleration bug fixed, retest pending |
+| 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ▶ M2a ✅; M2b: repeat + jitter ✅, acceleration redesigned (stepped, rate-driven), retest pending |
 | 6+ | Milestones 3–5 (eye tracking, MSFS, polish) | ⬜ |
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
-1. **User:** retest M2b acceleration (fast spin / fast clicks on heading bug, baro, throttle) and report the `debounce_s` value in `settings.json`; `Log.txt` into `xp12_files/`.
+1. **User:** retest M2b acceleration (slow, medium, fast spinning on heading bug, baro, throttle). First remove the old `accel_max`/`accel_slow_s`/`accel_fast_s` keys and `debounce_s` from `settings.json` (or start from `settings.defaults.json`). Then put `Log.txt` into `xp12_files/`.
 2. **User:** rerun `sim-tests/c172_smoke.txt` after larger changes (regression check).
 
 ### Status log
@@ -226,6 +226,18 @@
     - The tests now check the command names. They can't reproduce this platform-specific failure on Linux.
     - **Lesson:** never pass a reference to a container's own element into a call that modifies that container.
   - **Open:** 81 dropped clicks, many in the same direction as the previous click. With the default `debounce_s = 0` only reverse clicks can be dropped, so the user's `settings.json` probably sets `debounce_s` > 0. Dropped-click log lines now name the reason and show `debounce_s` / `reverse_window_s`.
+- **2026-11-14:** M2b retest (`xp12_files/Log.txt`).
+  - The commands are now correct: an accelerated click ran e.g. 10 × `heading_up`, with no more empty commands.
+  - **Still slow when spinning fast.** Root cause, in line with the user's analysis: **X-Plane runs a command only once per frame**, so a burst of 10 `CommandOnce` in one callback moves the knob by one step. Holding a button with `repeat_hz` 50 (one step per frame) turned the heading bug very fast. The user had set `debounce_s` (value unknown), which explains the same-direction drops.
+  - **Redesign, following the user's stepped proposal:**
+    - below `accel_cutoff1_hz` (8 clicks/s) every click is one step;
+    - between the cutoffs, clicks are no longer fired themselves and the knob is **driven at `accel_rate1_hz` (20 steps/s)**;
+    - above `accel_cutoff2_hz` (15 clicks/s) it is **driven at `accel_rate2_hz` (40 steps/s)**;
+    - driving stops 1/cutoff1 s after the last click or on a reversal;
+    - the held-button repeat uses the same per-frame tick (default `repeat_hz` now 40).
+  - All driven/repeated steps are **at most one per frame and channel**, fired from the flight loop (`tick_encoders`). Log: `ACCEL cw level 2 (clicks 18.3/s -> 40 steps/s)`, `… ended after N steps`, and `REPEAT …` instead of one ACT line per driven step.
+  - Settings `accel_max`/`accel_slow_s`/`accel_fast_s` are replaced by `accel_cutoff1_hz`, `accel_cutoff2_hz`, `accel_rate1_hz` and `accel_rate2_hz`; profile overrides use the same names. 60 tests pass; the encoder tests simulate 60 fps frames with clicks at 4, 10 and 25 Hz.
+  - **Lesson:** never send several commands in one frame to get speed; spread steps over frames.
 
 ---
 

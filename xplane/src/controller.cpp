@@ -282,6 +282,11 @@ struct Controller::Impl {
     };
     std::array<Pressed, 2> pressed{};
     std::array<EncoderFilter, 2> filters{}; ///< per channel
+    struct DriveLog {
+        int state = 0; ///< 0 idle, 1/2 acceleration level, 3 auto-repeat
+        int steps = 0;
+    };
+    std::array<DriveLog, 2> drive_log{};
     std::unordered_map<std::string, XPLMCommandRef> command_cache;
     std::vector<std::string> unwritable_logged;
     XPLMInstanceRef hl_inst = nullptr;
@@ -317,7 +322,8 @@ struct Controller::Impl {
     static void draw_window_cb(XPLMWindowID id, void* refcon);
     static int status_int(void* refcon);   // refcon: StatusRef
     static float status_float(void* refcon);
-    void handle_input(Channel channel, Input in, double scale = 1.0);
+    void handle_input(Channel channel, Input in, double scale = 1.0, bool quiet = false);
+    void tick_encoders(float now);
     [[nodiscard]] EncoderParams target_encoder_params() const;
     void execute(const std::vector<Action>& actions);
     void release_pressed();
@@ -576,6 +582,7 @@ void Controller::Impl::set_focus_logged(const Vec3& head, double hpsi, double ht
 
 void Controller::Impl::update() {
     const float now = XPLMGetElapsedTime();
+    tick_encoders(now);
     if (lock.tick(now)) log_lock_change(settings.enabled ? "timeout" : "targeting off");
     struct InfoOnExit {
         Impl* self;
@@ -685,7 +692,32 @@ EncoderParams Controller::Impl::target_encoder_params() const {
     return encoder_params(settings, ControlConfig{});
 }
 
-void Controller::Impl::handle_input(Channel channel, Input in, double scale) {
+void Controller::Impl::tick_encoders(float now) {
+    // Steps from acceleration driving and auto-repeat: at most one per frame and channel
+    // (X-Plane runs a command only once per frame).
+    const EncoderParams p = target_encoder_params();
+    for (std::size_t i = 0; i < filters.size(); ++i) {
+        auto& f = filters[i];
+        const Channel ch = i == 0 ? Channel::Primary : Channel::Secondary;
+        const int fired = f.tick(now, p);
+        const int state = f.level() > 0 ? f.level() : (f.repeating() ? 3 : 0);
+        auto& dl = drive_log[i];
+        if (state != dl.state) {
+            if (dl.state != 0) log("{} ended after {} steps", dl.state == 3 ? "REPEAT" : "ACCEL", dl.steps);
+            if (state == 3) log("REPEAT {}{} at {:g} steps/s", f.cw() ? "cw" : "ccw", i ? "2" : "", p.repeat_hz);
+            else if (state > 0)
+                log("ACCEL {}{} level {} (clicks {:.1f}/s -> {:g} steps/s)", f.cw() ? "cw" : "ccw", i ? "2" : "",
+                    state, f.click_hz(), state == 2 ? p.accel_rate2_hz : p.accel_rate1_hz);
+            dl = {state, 0};
+        }
+        if (fired > 0) {
+            dl.steps += fired;
+            handle_input(ch, f.cw() ? Input::Cw : Input::Ccw, 1.0, /*quiet=*/true);
+        }
+    }
+}
+
+void Controller::Impl::handle_input(Channel channel, Input in, double scale, bool quiet) {
     if (!cockpit || !model) return;
     const float now = XPLMGetElapsedTime();
     const char* ch = channel == Channel::Primary ? "" : "2";
@@ -717,6 +749,7 @@ void Controller::Impl::handle_input(Channel channel, Input in, double scale) {
     const auto acts = plan_input(ctl, *model, channel, in, settings.concentric_primary, lock.gazed_part(),
                                  read_dataref, &part, scale);
     execute(acts);
+    if (!quiet)
     log("ACT {}{}{} #{} \"{}\" {} -> {}", to_string(in), ch,
         scale > 1.001 ? std::format(" x{:.1f}", scale) : std::string{}, c, ctl.label,
         part >= 0 ? std::format("part {} ({})", part,
@@ -909,14 +942,13 @@ int Controller::Impl::command_cb(XPLMCommandRef cmd, XPLMCommandPhase phase, voi
         const double now = XPLMGetElapsedTime();
         const EncoderParams p = self->target_encoder_params();
         if (phase == xplm_CommandBegin) {
-            const char* why = "";
-            const double scale = f.click(now, ic.turn == Input::Cw, p, &why);
-            if (scale > 0) self->handle_input(ic.channel, ic.turn, scale);
-            else log("INPUT {}{} dropped ({}; debounce_s={:g}, reverse_window_s={:g})", to_string(ic.turn),
-                     ic.channel == Channel::Primary ? "" : "2", why, p.debounce_s, p.reverse_window_s);
-        } else if (phase == xplm_CommandContinue) {
-            for (int n = f.held(now, p); n > 0; --n) self->handle_input(ic.channel, ic.turn);
-        } else {
+            const char* why = nullptr;
+            if (f.click(now, ic.turn == Input::Cw, p, &why) > 0) self->handle_input(ic.channel, ic.turn);
+            else if (why)
+                log("INPUT {}{} dropped ({}; debounce_s={:g}, reverse_window_s={:g})", to_string(ic.turn),
+                    ic.channel == Channel::Primary ? "" : "2", why, p.debounce_s, p.reverse_window_s);
+            // else: acceleration is driving the knob (tick_encoders)
+        } else if (phase == xplm_CommandEnd) {
             f.release();
         }
         return 0; // handled; nothing else needs our commands

@@ -53,7 +53,7 @@ TEST_CASE("profile parsing: bindings, selectors and warnings") {
     REQUIRE(parse_profile(R"({
       "version": 1,
       "controls": [
-        { "match": "command_knob a b", "invert": true, "step": 2, "accel_max": 1, "repeat_hz": 15 },
+        { "match": "command_knob a b", "invert": true, "step": 2, "accel_rate2_hz": 30, "repeat_hz": 15 },
         { "label": "Beacon", "object": "cockpit", "push": { "flip": "sim/beacon_on" },
           "cw": { "command": "sim/x" }, "ccw": "none",
           "cw2": { "dataref": "sim/v[1]", "add": 0.5, "min": 0, "max": 2, "wrap": true },
@@ -66,7 +66,7 @@ TEST_CASE("profile parsing: bindings, selectors and warnings") {
     REQUIRE(p.entries.size() == 3);
     CHECK(p.entries[0].config.invert);
     CHECK(p.entries[0].config.step == 2);
-    CHECK(p.entries[0].config.accel_max == 1);
+    CHECK(p.entries[0].config.accel_rate2_hz == 30);
     CHECK(p.entries[0].config.repeat_hz == 15);
     CHECK_FALSE(p.entries[0].config.debounce_s.has_value());
     const auto& e = p.entries[1].config;
