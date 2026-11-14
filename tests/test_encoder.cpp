@@ -2,6 +2,8 @@
 
 #include <doctest/doctest.h>
 
+#include <string>
+
 using namespace vrknob;
 
 namespace {
@@ -39,8 +41,11 @@ TEST_CASE("encoder: debounce and reverse jitter") {
     EncoderFilter f;
     const auto p = params();
     CHECK(f.click(0.0, true, p) == 1);
-    CHECK(f.click(0.005, true, p) == 0);   // bounce
-    CHECK(f.click(0.03, false, p) == 0);   // reverse tick while spinning
+    const char* why = "";
+    CHECK(f.click(0.005, true, p, &why) == 0); // bounce
+    CHECK(std::string(why) == "debounce");
+    CHECK(f.click(0.03, false, p, &why) == 0); // reverse tick while spinning
+    CHECK(std::string(why) == "reverse jitter");
     CHECK(f.click(0.04, true, p) > 0);     // still turning cw
     CHECK(f.click(0.2, false, p) == 1);    // a real reversal, slow enough
     CHECK(f.click(0.23, false, p) > 0);    // and continuing (30 ms later: not a bounce)

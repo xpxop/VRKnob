@@ -909,10 +909,11 @@ int Controller::Impl::command_cb(XPLMCommandRef cmd, XPLMCommandPhase phase, voi
         const double now = XPLMGetElapsedTime();
         const EncoderParams p = self->target_encoder_params();
         if (phase == xplm_CommandBegin) {
-            const double scale = f.click(now, ic.turn == Input::Cw, p);
+            const char* why = "";
+            const double scale = f.click(now, ic.turn == Input::Cw, p, &why);
             if (scale > 0) self->handle_input(ic.channel, ic.turn, scale);
-            else log("INPUT {}{} dropped (debounce / reverse jitter)", to_string(ic.turn),
-                     ic.channel == Channel::Primary ? "" : "2");
+            else log("INPUT {}{} dropped ({}; debounce_s={:g}, reverse_window_s={:g})", to_string(ic.turn),
+                     ic.channel == Channel::Primary ? "" : "2", why, p.debounce_s, p.reverse_window_s);
         } else if (phase == xplm_CommandContinue) {
             for (int n = f.held(now, p); n > 0; --n) self->handle_input(ic.channel, ic.turn);
         } else {

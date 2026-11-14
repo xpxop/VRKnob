@@ -10,12 +10,12 @@
 | 2 | Spike A: head pose in VR (`headprobe`) | ✅ done: gaze = `pilots_head_*` (HMD pose, CG-relative); 15 aimed marks, mean error 0.5°, max 1.1°, no bias; instance overlays work in VR and desktop |
 | 3 | Spike B: OBJ8/ACF parser + `obj8dump`, checked against the C172 | ✅ done; verified in the sim (172 ms, 42/42 objects, 155 manipulators) |
 | 4 | Milestone 1 MVP (C172, desktop then VR) | ✅ done: gaze targeting, highlight/cross, lock, encoder actuation, info window, push-to-lock; smoke test passes in the sim (12/12) |
-| 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ▶ M2a ✅; M2b (encoder handling) built, waiting for the in-sim test |
+| 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ▶ M2a ✅; M2b: repeat + jitter ✅, acceleration bug fixed, retest pending |
 | 6+ | Milestones 3–5 (eye tracking, MSFS, polish) | ⬜ |
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
-1. **User:** M2b test (Later milestones, M2b protocol) and `Log.txt` into `xp12_files/`.
+1. **User:** retest M2b acceleration (fast spin / fast clicks on heading bug, baro, throttle) and report the `debounce_s` value in `settings.json`; `Log.txt` into `xp12_files/`.
 2. **User:** rerun `sim-tests/c172_smoke.txt` after larger changes (regression check).
 
 ### Status log
@@ -219,6 +219,13 @@
     - `ACT cw x2.5 …` shows acceleration; `INPUT cw dropped (debounce / reverse jitter)`;
     - `settings.defaults.json` is written on every start (all keys with defaults; existing `settings.json` files don't get new keys).
   - 5 new tests (encoder 4, acceleration in plan_input 1, plus profile parse checks).
+- **2026-11-14:** M2b in-sim test (`xp12_files/Log.txt`).
+  - **Works:** auto-repeat on a held button, and reverse-jitter dropping.
+  - **Bug:** fast turning/clicking did not accelerate and the knob seemed frozen. Every accelerated click logged `-> once , once , once` with an **empty command** (1,185 `command  not found` lines), so accelerated clicks did nothing.
+    - Cause: `acts.assign(n, acts[0])` in `plan_input` passes a reference into the vector being reassigned. libstdc++ (Linux tests) happens to copy the value first; the MSVC STL (Windows plugin) doesn't. Fixed by copying first.
+    - The tests now check the command names. They can't reproduce this platform-specific failure on Linux.
+    - **Lesson:** never pass a reference to a container's own element into a call that modifies that container.
+  - **Open:** 81 dropped clicks, many in the same direction as the previous click. With the default `debounce_s = 0` only reverse clicks can be dropped, so the user's `settings.json` probably sets `debounce_s` > 0. Dropped-click log lines now name the reason and show `debounce_s` / `reverse_window_s`.
 
 ---
 

@@ -17,11 +17,17 @@ EncoderParams encoder_params(const Settings& s, const ControlConfig& c) {
     return p;
 }
 
-double EncoderFilter::click(double now, bool cw, const EncoderParams& p) {
+double EncoderFilter::click(double now, bool cw, const EncoderParams& p, const char** why) {
     if (has_last_) {
         const double dt = now - last_time_;
-        if (cw == last_cw_ && dt < p.debounce_s) return 0;
-        if (cw != last_cw_ && dt < p.reverse_window_s) return 0;
+        if (cw == last_cw_ && dt < p.debounce_s) {
+            if (why) *why = "debounce";
+            return 0;
+        }
+        if (cw != last_cw_ && dt < p.reverse_window_s) {
+            if (why) *why = "reverse jitter";
+            return 0;
+        }
         if (cw == last_cw_ && dt < 2 * p.accel_slow_s)
             interval_ = interval_ > 0 ? 0.5 * interval_ + 0.5 * dt : dt; // smoothed
         else

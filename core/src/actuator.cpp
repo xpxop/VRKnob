@@ -178,7 +178,7 @@ std::vector<Action> plan_input(const Control& c, const AircraftModel& model, Cha
         // Command knobs: "step" = how many times the command runs per click (times acceleration).
         const auto repeat = static_cast<int>(std::lround(std::max(1.0, step) * (turning ? scale : 1.0)));
         if (repeat > 1 && acts.size() == 1 && acts[0].kind == Action::Kind::CommandOnce)
-            acts.assign(static_cast<std::size_t>(repeat), acts[0]);
+            acts = std::vector<Action>(static_cast<std::size_t>(repeat), Action(acts[0])); // copy first: no aliasing
         return acts;
     };
     auto clamp_wrap = [&](double v) {

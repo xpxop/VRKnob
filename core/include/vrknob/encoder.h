@@ -30,7 +30,8 @@ class EncoderFilter {
 public:
     /// A click (turn command begin), `cw` = direction. Returns the step multiplier, or 0 if the
     /// click is dropped. Also starts the auto-repeat timer.
-    double click(double now, bool cw, const EncoderParams& p);
+    /// `why` (optional) receives "debounce" or "reverse jitter" for dropped clicks.
+    double click(double now, bool cw, const EncoderParams& p, const char** why = nullptr);
     /// Called while the turn command is held; returns how many repeat steps are due now.
     int held(double now, const EncoderParams& p);
     /// Turn command released.

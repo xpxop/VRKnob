@@ -130,7 +130,9 @@ TEST_CASE("plan_input: invert, step, bindings and flip") {
     c.config.invert = true;
     CHECK(run(Channel::Primary, Input::Cw)[0].command == "sim/up");
     c.config.step = 3;
-    CHECK(run(Channel::Primary, Input::Cw).size() == 3); // command repeated per click
+    const auto rep3 = run(Channel::Primary, Input::Cw);
+    REQUIRE(rep3.size() == 3); // command repeated per click
+    for (const auto& x : rep3) CHECK(x.command == "sim/up");
 
     // Binding override on the (inverted) slot: cw now uses the ccw binding.
     c.config.inputs[static_cast<std::size_t>(InputSlot::Ccw)] = command_binding("sim/custom");
@@ -173,7 +175,9 @@ TEST_CASE("plan_input: acceleration scales value steps and command repeats") {
     AircraftModel model;
     Manipulator m;
     Control c = knob_control(m, model, ManipType::CommandKnob, {"sim/up", "sim/down"});
-    CHECK(plan_input(c, model, Channel::Primary, Input::Cw, ConcentricPrimary::Outer, -1, zero_value, nullptr, 3.0).size() == 3);
+    const auto acc = plan_input(c, model, Channel::Primary, Input::Cw, ConcentricPrimary::Outer, -1, zero_value, nullptr, 3.0);
+    REQUIRE(acc.size() == 3);
+    for (const auto& x : acc) CHECK(x.command == "sim/up"); // 2026-11-14: copies came out empty (aliasing)
     CHECK(plan_input(c, model, Channel::Primary, Input::PushBegin, ConcentricPrimary::Outer, -1, zero_value, nullptr, 3.0).empty());
 
     AircraftModel model2;
