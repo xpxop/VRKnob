@@ -16,7 +16,9 @@
 //   drag_xy, noop, none: nothing
 
 #include "vrknob/cockpit.h"
+#include "vrknob/aircraft.h"
 #include "vrknob/obj8.h"
+#include "vrknob/profile.h"
 
 #include <string>
 #include <vector>
@@ -36,7 +38,8 @@ struct Action {
 };
 
 /// Actions for one input on one manipulator. `current` reads present dataref values.
-std::vector<Action> plan_actions(const Manipulator& m, Input in, const ValueFn& current);
+/// `step` > 0 replaces the manipulator's own step for value knobs/levers (axis, drag, wrap).
+std::vector<Action> plan_actions(const Manipulator& m, Input in, const ValueFn& current, double step = 0);
 
 /// Which input channel a command belongs to: 1 = vrknob/cw|ccw|push, 2 = vrknob/cw2|ccw2|push2.
 enum class Channel { Primary, Secondary };
@@ -48,5 +51,16 @@ enum class Channel { Primary, Secondary };
 ///    Push on the secondary channel uses a second push part if there is one.
 int select_part(const Control& c, Channel channel, Input in, ConcentricPrimary concentric,
                 int gazed_part);
+
+/// The profile input slot for an input on a channel (release maps to the push slot).
+InputSlot input_slot(Channel channel, Input in);
+
+/// Full input handling for a control, applying its profile config (control.config):
+/// invert -> binding override for the slot -> default (select_part + plan_actions with the
+/// configured step; command knobs repeat their command `step` times).
+/// `part_out` receives the part used by the default path (-1 for bindings).
+std::vector<Action> plan_input(const Control& c, const AircraftModel& model, Channel channel, Input in,
+                               ConcentricPrimary concentric, int gazed_part, const ValueFn& current,
+                               int* part_out = nullptr);
 
 } // namespace vrknob

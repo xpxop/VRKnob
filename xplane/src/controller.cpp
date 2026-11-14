@@ -8,8 +8,10 @@
 #include "vrknob/lock.h"
 #include "vrknob/obj_writer.h"
 #include "vrknob/paths.h"
+#include "vrknob/profile.h"
 #include "vrknob/resolver.h"
 #include "vrknob/settings.h"
+#include "vrknob/settings_io.h"
 
 #include <XPLMCamera.h>
 #include <XPLMDataAccess.h>
@@ -122,12 +124,13 @@ struct Prepared {
     std::vector<std::string> highlight_files; ///< per control
     std::string cross_file;
     std::string error;
+    std::vector<std::string> profile_messages; ///< profile file status + parse warnings
     double ms = 0;
 };
 
 Prepared prepare(int generation, std::shared_ptr<const AircraftModel> model,
                  std::map<std::string, double> values, Settings settings, fs::path dir,
-                 std::string dir_rel) {
+                 std::string dir_rel, fs::path profile_path, fs::path template_path) {
     // Worker thread: pure core code and file I/O only, no XPLM.
     Prepared p;
     p.generation = generation;
@@ -136,7 +139,30 @@ Prepared prepare(int generation, std::shared_ptr<const AircraftModel> model,
         const auto it = values.find(d.to_string());
         return it == values.end() ? 0.0 : it->second;
     };
-    auto cp = std::make_shared<Cockpit>(build_cockpit(*model, value, settings));
+    // Per-aircraft profile (optional).
+    std::optional<Profile> profile;
+    if (std::error_code pec; fs::exists(profile_path, pec)) {
+        if (auto text = read_text_file(profile_path)) {
+            profile.emplace();
+            std::vector<std::string> warnings;
+            if (!parse_profile(*text, *profile, warnings)) profile.reset();
+            p.profile_messages.push_back(std::format("profile {}: {}", profile_path.filename().string(),
+                                                     profile ? "loaded" : "NOT loaded (invalid JSON)"));
+            for (auto& w : warnings) p.profile_messages.push_back("profile: " + w);
+        } else {
+            p.profile_messages.push_back("profile: cannot read " + profile_path.string());
+        }
+    } else {
+        p.profile_messages.push_back(std::format("profile: none ({} not found)", profile_path.filename().string()));
+    }
+    auto cp = std::make_shared<Cockpit>(build_cockpit(*model, value, settings, profile ? &*profile : nullptr));
+
+    // Template listing every control, refreshed on each load.
+    {
+        std::error_code tec;
+        fs::create_directories(template_path.parent_path(), tec);
+        std::ofstream(template_path, std::ios::binary) << profile_template(*cp, model->acf_path.filename().string());
+    }
 
     std::error_code ec;
     fs::create_directories(dir, ec);
@@ -216,6 +242,9 @@ struct Controller::Impl {
     Dataref psi{"sim/flightmodel/position/psi"}, theta{"sim/flightmodel/position/theta"},
         phi{"sim/flightmodel/position/phi"};
 
+    fs::path plugin_dir; ///< <X-Plane>/Resources/plugins/VRKnob
+    std::shared_ptr<const AircraftModel> last_model; ///< for vrknob/reload
+    XPLMCommandRef cmd_reload = nullptr;
     // Generated overlay files: <plugin>/generated/ctl/g<generation>/
     fs::path assets_root;
     std::string assets_root_rel;
@@ -248,7 +277,7 @@ struct Controller::Impl {
     int logged_lock = -1;
     /// Part that received a push begin, per channel, so the release goes to the same part.
     struct Pressed {
-        int control = -1, part = -1;
+        int control = -1;
     };
     std::array<Pressed, 2> pressed{};
     std::unordered_map<std::string, XPLMCommandRef> command_cache;
@@ -277,6 +306,8 @@ struct Controller::Impl {
     void update();
     void set_focus_logged(const Vec3& head, double hpsi, double hthe);
     void update_menu();
+    void load_settings();
+    void check_profile_refs();
     void create_window();
     void place_window(bool vr);
     void update_info(float now);
@@ -319,6 +350,15 @@ Controller::Impl::Impl(XPLMMenuID m) : menu(m) {
                        &local_z, &psi, &theta, &phi, &vr_enabled})
         if (!d->find()) log("dataref {} not found", d->name());
 
+    {
+        char xpl[1024] = {};
+        XPLMGetPluginInfo(XPLMGetMyID(), nullptr, xpl, nullptr, nullptr);
+        plugin_dir = fs::path(normalize_separators(xpl)).parent_path().parent_path();
+    }
+    load_settings();
+
+    cmd_reload = XPLMCreateCommand("vrknob/reload", "VRKnob: reload settings.json and the aircraft profile");
+    XPLMRegisterCommandHandler(cmd_reload, command_cb, 1, this);
     cmd_toggle = XPLMCreateCommand("vrknob/toggle", "VRKnob: gaze targeting on/off");
     cmd_hold = XPLMCreateCommand("vrknob/hold", "VRKnob: hold to target (push-to-lock mode)");
     cmd_mode = XPLMCreateCommand("vrknob/mode_toggle",
@@ -344,15 +384,14 @@ Controller::Impl::Impl(XPLMMenuID m) : menu(m) {
     if (menu) {
         item_toggle = XPLMAppendMenuItemWithCommand(menu, "Gaze targeting on", cmd_toggle);
         item_mode = XPLMAppendMenuItemWithCommand(menu, "Push-to-lock mode", cmd_mode);
+        XPLMAppendMenuItemWithCommand(menu, "Reload settings and profile", cmd_reload);
         update_menu();
     }
 
     // Overlay folder, cleared once per session.
-    char xpl[1024] = {};
-    XPLMGetPluginInfo(XPLMGetMyID(), nullptr, xpl, nullptr, nullptr);
     char sys[1024] = {};
     XPLMGetSystemPath(sys);
-    assets_root = fs::path(normalize_separators(xpl)).parent_path().parent_path() / "generated" / "ctl";
+    assets_root = plugin_dir / "generated" / "ctl";
     std::error_code ec;
     fs::remove_all(assets_root, ec);
     fs::create_directories(assets_root, ec);
@@ -380,7 +419,7 @@ Controller::Impl::Impl(XPLMMenuID m) : menu(m) {
 Controller::Impl::~Impl() {
     if (pending.valid()) pending.wait();
     clear_aircraft();
-    for (auto* c : {cmd_toggle, cmd_hold, cmd_mode}) XPLMUnregisterCommandHandler(c, command_cb, 1, this);
+    for (auto* c : {cmd_toggle, cmd_hold, cmd_mode, cmd_reload}) XPLMUnregisterCommandHandler(c, command_cb, 1, this);
     for (const auto& ic : input_cmds) XPLMUnregisterCommandHandler(ic.ref, command_cb, 1, this);
     if (pre_loop) XPLMDestroyFlightLoop(pre_loop);
     if (post_loop) XPLMDestroyFlightLoop(post_loop);
@@ -427,6 +466,7 @@ void Controller::Impl::clear_aircraft() {
 void Controller::Impl::apply_model(std::shared_ptr<const AircraftModel> new_model) {
     clear_aircraft();
     ++generation; // a still-running build for an older aircraft is discarded when it finishes
+    last_model = new_model;
     if (!new_model || !assets_ok) return;
 
     // Sample hide/ANIM datarefs here (main thread) so the build can run on a worker.
@@ -434,8 +474,11 @@ void Controller::Impl::apply_model(std::shared_ptr<const AircraftModel> new_mode
     for (const auto& d : referenced_datarefs(*new_model)) values[d.to_string()] = read_dataref(d);
     const std::string sub = std::format("g{}", generation);
     if (pending.valid()) pending.wait();
+    const std::string stem = new_model->acf_path.stem().string();
     pending = std::async(std::launch::async, prepare, generation, std::move(new_model), std::move(values),
-                         settings, assets_root / sub, assets_root_rel + "/" + sub);
+                         settings, assets_root / sub, assets_root_rel + "/" + sub,
+                         plugin_dir / "profiles" / (stem + ".json"),
+                         plugin_dir / "profiles" / "templates" / (stem + ".json"));
 }
 
 void Controller::Impl::finish_prepare() {
@@ -445,11 +488,16 @@ void Controller::Impl::finish_prepare() {
     Prepared p = pending.get();
     if (p.generation != generation) return; // aircraft changed meanwhile
     if (!p.error.empty()) log("overlay: {}", p.error);
+    for (const auto& m : p.profile_messages) log("{}", m);
     for (const auto& w : p.cockpit->warnings) log("cockpit: {}", w);
+    if (p.cockpit->profile_entries > 0)
+        log("profile: {} entries, {} controls configured, {} ignored", p.cockpit->profile_entries,
+            p.cockpit->profile_matched, p.cockpit->profile_ignored);
     log("cockpit built in {:.0f} ms: {} controls, {} hotspot / {} scene triangles", p.ms,
         p.cockpit->controls.size(), p.cockpit->hotspots.size(), p.cockpit->scene.size());
     cockpit = p.cockpit;
     model = p.model;
+    check_profile_refs();
     resolver = std::make_unique<TargetResolver>(*cockpit, settings);
     dir_rel = p.dir_rel;
     highlight_files = std::move(p.highlight_files);
@@ -632,10 +680,11 @@ void Controller::Impl::handle_input(Channel channel, Input in) {
     const char* ch = channel == Channel::Primary ? "" : "2";
     Pressed& pr = pressed[channel == Channel::Primary ? 0 : 1];
 
-    if (in == Input::PushEnd) { // release goes to whatever the push began on
+    if (in == Input::PushEnd) { // release goes to the control the push began on
         if (pr.control < 0) return;
-        const auto& part = cockpit->controls[static_cast<std::size_t>(pr.control)].parts[static_cast<std::size_t>(pr.part)];
-        const auto acts = plan_actions(manipulator(part), in, read_dataref);
+        const Control& ctl = cockpit->controls[static_cast<std::size_t>(pr.control)];
+        const auto acts = plan_input(ctl, *model, channel, in, settings.concentric_primary, lock.gazed_part(),
+                                     read_dataref);
         execute(acts);
         if (!acts.empty()) log("ACT release{} #{} -> {}", ch, pr.control, describe(acts));
         lock.push_held(now, false);
@@ -653,30 +702,70 @@ void Controller::Impl::handle_input(Channel channel, Input in) {
         return;
     }
     const Control& ctl = cockpit->controls[static_cast<std::size_t>(c)];
-    const int p = select_part(ctl, channel, in, settings.concentric_primary, lock.gazed_part());
-    if (p < 0) {
-        log("INPUT {}{} on #{} \"{}\": no {} part", to_string(in), ch, c, ctl.label,
-            channel == Channel::Primary ? "primary" : "secondary");
-        return;
-    }
-    const auto& part = ctl.parts[static_cast<std::size_t>(p)];
-    const auto acts = plan_actions(manipulator(part), in, read_dataref);
+    int part = -1;
+    const auto acts = plan_input(ctl, *model, channel, in, settings.concentric_primary, lock.gazed_part(),
+                                 read_dataref, &part);
     execute(acts);
-    log("ACT {}{} #{} \"{}\" part {} ({}) -> {}", to_string(in), ch, c, ctl.label, p,
-        std::string(vrknob::to_string(part.type)), describe(acts));
+    log("ACT {}{} #{} \"{}\" {} -> {}", to_string(in), ch, c, ctl.label,
+        part >= 0 ? std::format("part {} ({})", part,
+                                std::string(vrknob::to_string(ctl.parts[static_cast<std::size_t>(part)].type)))
+                  : std::string("profile binding"),
+        describe(acts));
     if (in == Input::PushBegin) {
-        pr = {c, p};
+        pr = {c};
         lock.push_held(now, true);
     }
 }
 
 void Controller::Impl::release_pressed() {
-    for (auto& pr : pressed) {
-        if (pr.control >= 0 && cockpit && model) {
-            const auto& part = cockpit->controls[static_cast<std::size_t>(pr.control)].parts[static_cast<std::size_t>(pr.part)];
-            execute(plan_actions(manipulator(part), Input::PushEnd, read_dataref));
-        }
+    for (std::size_t i = 0; i < pressed.size(); ++i) {
+        auto& pr = pressed[i];
+        if (pr.control >= 0 && cockpit && model)
+            execute(plan_input(cockpit->controls[static_cast<std::size_t>(pr.control)], *model,
+                               i == 0 ? Channel::Primary : Channel::Secondary, Input::PushEnd,
+                               settings.concentric_primary, lock.gazed_part(), read_dataref));
         pr = {};
+    }
+}
+
+void Controller::Impl::load_settings() {
+    const fs::path path = plugin_dir / "settings.json";
+    Settings fresh;
+    std::error_code ec;
+    if (!fs::exists(path, ec)) {
+        std::ofstream(path, std::ios::binary) << settings_json(fresh);
+        log("settings: wrote defaults to {}", path.string());
+    } else if (auto text = read_text_file(path)) {
+        std::vector<std::string> warnings;
+        if (!parse_settings(*text, fresh, warnings)) fresh = Settings{};
+        for (const auto& w : warnings) log("{}", w);
+        log("settings: loaded {}", path.string());
+    } else {
+        log("settings: cannot read {}, using defaults", path.string());
+    }
+    settings = fresh; // resolver and lock keep pointing at this object
+}
+
+void Controller::Impl::check_profile_refs() {
+    // Commands and datarefs named in the profile must exist; say so once at load.
+    std::vector<std::string> missing;
+    for (const auto& c : cockpit->controls) {
+        if (!c.config.from_profile) continue;
+        for (const auto& b : c.config.inputs) {
+            std::string name;
+            bool ok = true;
+            if (b.kind == InputBinding::Kind::Command) {
+                name = b.command;
+                ok = XPLMFindCommand(name.c_str()) != nullptr;
+            } else if (b.kind != InputBinding::Kind::Default && b.kind != InputBinding::Kind::None) {
+                name = b.dataref.to_string();
+                ok = XPLMFindDataRef(b.dataref.name.c_str()) != nullptr;
+            }
+            if (!ok && std::find(missing.begin(), missing.end(), name) == missing.end()) {
+                missing.push_back(name);
+                log("profile: \"{}\" ({}) does not exist in this sim", name, c.label);
+            }
+        }
     }
 }
 
@@ -726,6 +815,14 @@ std::string Controller::Impl::part_text(const Control& c, int part) const {
 }
 
 void Controller::Impl::update_info(float now) {
+    auto slot_note = [](const Control& c, Channel ch, Input in) -> std::string {
+        const auto& b = c.config.inputs[static_cast<std::size_t>(input_slot(ch, in))];
+        if (b.kind == InputBinding::Kind::None) return " [profile: none]";
+        if (b.kind == InputBinding::Kind::Command) return " [profile: " + b.command + "]";
+        if (b.kind == InputBinding::Kind::Flip) return " [profile: flip by " + b.dataref.to_string() + "]";
+        if (b.kind != InputBinding::Kind::Default) return " [profile: " + b.dataref.to_string() + "]";
+        return {};
+    };
     const int shown = lock.locked() ? lock.control() : gaze.control;
     const bool visible = settings.info_window && cockpit && model && shown >= 0;
     if (window && XPLMGetWindowIsVisible(window) != (visible ? 1 : 0)) XPLMSetWindowIsVisible(window, visible);
@@ -744,7 +841,10 @@ void Controller::Impl::update_info(float now) {
     const int gp = lock.locked() ? lock.gazed_part() : gaze.part;
     auto line = [&](const char* name, Channel ch, Input in) {
         const int p = select_part(c, ch, in, settings.concentric_primary, gp);
-        if (p >= 0) info.push_back({grey, std::format("{}: {}", name, part_text(c, p))});
+        std::string note = slot_note(c, ch, in);
+        if (in == Input::Cw && c.config.invert) note += " [inverted]";
+        if (p >= 0 || !note.empty())
+            info.push_back({grey, std::format("{}: {}{}", name, p >= 0 ? part_text(c, p) : std::string("-"), note)});
     };
     line("turn ", Channel::Primary, Input::Cw);
     line("turn2", Channel::Secondary, Input::Cw);
@@ -811,6 +911,13 @@ int Controller::Impl::command_cb(XPLMCommandRef cmd, XPLMCommandPhase phase, voi
         return 1;
     }
     if (phase != xplm_CommandBegin) return 1;
+    if (cmd == self->cmd_reload) {
+        log("reload: settings and profile");
+        self->load_settings();
+        self->pending_model = self->last_model; // rebuilt in the next pre-flight-model loop
+        self->update_menu();
+        return 1;
+    }
     if (cmd == self->cmd_toggle) {
         self->settings.enabled = !self->settings.enabled;
         log("gaze targeting {}", self->settings.enabled ? "on" : "off");

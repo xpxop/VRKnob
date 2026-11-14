@@ -5,6 +5,7 @@
 //   - scene:    visible, non-moving cockpit geometry near the pilot (for gaze hits/occlusion).
 
 #include "vrknob/aircraft.h"
+#include "vrknob/profile.h"
 #include "vrknob/raycast.h"
 #include "vrknob/settings.h"
 
@@ -30,6 +31,8 @@ struct ControlPart {
     PartKind kind = PartKind::Other;
     Sphere bounds;   ///< OBJ frame
     std::string label;
+    std::string signature; ///< manip_signature(), used by profiles
+    std::string object_file; ///< _obja file name of the object it belongs to
 };
 
 /// A physical control: one or more co-located manipulators (e.g. concentric knobs, knob + push).
@@ -42,6 +45,7 @@ struct Control {
     int primary = -1;  ///< part driven by vrknob/cw, ccw (after applying ConcentricPrimary)
     int secondary = -1;///< part driven by vrknob/cw2, ccw2, -1 if none
     int push = -1;     ///< part driven by vrknob/push, -1 if none
+    ControlConfig config; ///< from the aircraft profile (defaults otherwise)
 };
 
 /// Merges parts into controls when
@@ -68,6 +72,8 @@ struct Cockpit {
     Vec3 cg_offset;       ///< OBJ = aircraft (CG) frame + cg_offset
     Vec3 pilot_eye;       ///< OBJ frame (acf _pe_xyz)
     std::vector<std::string> warnings;
+    /// Profile summary: entries read, controls selected, controls ignored.
+    int profile_entries = 0, profile_matched = 0, profile_ignored = 0;
 };
 
 /// Hotspot triangles of each control (index = control index), e.g. for highlight shells.
@@ -81,6 +87,16 @@ std::vector<DataRef> referenced_datarefs(const AircraftModel& model);
 /// Builds the cockpit. `values` supplies dataref values for hide/show (object-level
 /// _obj_hide_dataref and ANIM_hide/show) and for posing manipulators; zero_value gives the rest
 /// pose. Must not touch XPLM itself: the plugin passes a ValueFn that reads cached values.
-Cockpit build_cockpit(const AircraftModel& model, const ValueFn& values, const Settings& settings);
+/// Ignored controls (profile "ignore") stay in `controls` (so templates list them) but get no
+/// hotspot triangles and are skipped by the resolver.
+Cockpit build_cockpit(const AircraftModel& model, const ValueFn& values, const Settings& settings,
+                      const Profile* profile = nullptr);
+
+/// True if profile entry `e` selects control `c`.
+bool entry_selects(const ProfileEntry& e, const Control& c);
+
+/// A profile listing every control with its label, match signature and notes ("_" keys); valid
+/// as a profile as-is (it changes nothing). Users copy entries into their own profile.
+std::string profile_template(const Cockpit& cockpit, const std::string& aircraft);
 
 } // namespace vrknob

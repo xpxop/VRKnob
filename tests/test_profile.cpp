@@ -1,0 +1,222 @@
+// Settings file, per-aircraft profiles and profile-driven input handling.
+
+#include "vrknob/actuator.h"
+#include "vrknob/cockpit.h"
+#include "vrknob/paths.h"
+#include "vrknob/profile.h"
+#include "vrknob/resolver.h"
+#include "vrknob/settings_io.h"
+
+#include <doctest/doctest.h>
+
+#include <filesystem>
+
+using namespace vrknob;
+
+TEST_CASE("settings: round trip, partial files and errors") {
+    Settings a;
+    a.mode = TargetingMode::PushToLock;
+    a.lock_timeout_s = 2.25;
+    a.concentric_primary = ConcentricPrimary::Gazed;
+    a.focus_color = {0.1f, 0.2f, 0.3f, 0.4f};
+    a.moving_parts_occlude = true;
+    const std::string text = settings_json(a);
+    CHECK(text.find("\"mode\": \"push_to_lock\"") != std::string::npos);
+
+    Settings b;
+    std::vector<std::string> w;
+    REQUIRE(parse_settings(text, b, w));
+    CHECK(w.empty());
+    CHECK(b.mode == TargetingMode::PushToLock);
+    CHECK(b.lock_timeout_s == doctest::Approx(2.25));
+    CHECK(b.concentric_primary == ConcentricPrimary::Gazed);
+    CHECK(b.focus_color.b == doctest::Approx(0.3f));
+    CHECK(b.moving_parts_occlude);
+
+    Settings c;
+    w.clear();
+    REQUIRE(parse_settings(R"({ "cone_deg": 3, "mode": "sometimes", "bogus": 1, "highlight": 1,
+                                "_note": "ignored" })", c, w));
+    CHECK(c.cone_deg == doctest::Approx(3.0));
+    CHECK(c.mode == TargetingMode::Always); // bad value keeps the default
+    CHECK(c.highlight);
+    CHECK(w.size() == 3); // mode, bogus, highlight
+
+    w.clear();
+    CHECK_FALSE(parse_settings("not json", c, w));
+    CHECK(w.size() == 1);
+}
+
+TEST_CASE("profile parsing: bindings, selectors and warnings") {
+    Profile p;
+    std::vector<std::string> w;
+    REQUIRE(parse_profile(R"({
+      "version": 1,
+      "controls": [
+        { "match": "command_knob a b", "invert": true, "step": 2 },
+        { "label": "Beacon", "object": "cockpit", "push": { "flip": "sim/beacon_on" },
+          "cw": { "command": "sim/x" }, "ccw": "none",
+          "cw2": { "dataref": "sim/v[1]", "add": 0.5, "min": 0, "max": 2, "wrap": true },
+          "ccw2": { "dataref": "sim/v", "set": 3 }, "push2": { "dataref": "sim/t", "toggle": [1, 0] } },
+        { "invert": true },
+        { "match": "x", "cw": { "dataref": "sim/v" }, "frobnicate": 1, "_note": "fine" },
+        42
+      ]
+    })", p, w));
+    REQUIRE(p.entries.size() == 3);
+    CHECK(p.entries[0].config.invert);
+    CHECK(p.entries[0].config.step == 2);
+    const auto& e = p.entries[1].config;
+    CHECK(p.entries[1].object == "cockpit");
+    CHECK(e.inputs[static_cast<std::size_t>(InputSlot::Push)].kind == InputBinding::Kind::Flip);
+    CHECK(e.inputs[static_cast<std::size_t>(InputSlot::Cw)].command == "sim/x");
+    CHECK(e.inputs[static_cast<std::size_t>(InputSlot::Ccw)].kind == InputBinding::Kind::None);
+    const auto& add = e.inputs[static_cast<std::size_t>(InputSlot::Cw2)];
+    CHECK(add.kind == InputBinding::Kind::Add);
+    CHECK(add.dataref.index == 1);
+    CHECK(add.wrap);
+    CHECK(e.inputs[static_cast<std::size_t>(InputSlot::Ccw2)].value == 3);
+    CHECK(e.inputs[static_cast<std::size_t>(InputSlot::Push2)].v1 == 1);
+    // entry 3 has no selector, entry 4: incomplete binding + unknown key, entry 5 not an object
+    CHECK(w.size() == 4);
+
+    w.clear();
+    Profile bad;
+    CHECK_FALSE(parse_profile("[1, 2]", bad, w));
+}
+
+namespace {
+
+Control knob_control(Manipulator& m, AircraftModel& model, ManipType t, std::vector<std::string> cmds,
+                     std::vector<double> params = {}, std::vector<std::string> drefs = {}) {
+    m.type = t;
+    m.commands = std::move(cmds);
+    m.params = std::move(params);
+    for (const auto& d : drefs) m.datarefs.push_back(DataRef::parse(d));
+    model.objects.resize(1);
+    model.objects[0].obj.manips = {m};
+    Control c;
+    ControlPart part;
+    part.object = 0;
+    part.manip = 0;
+    part.type = t;
+    part.kind = part_kind(t);
+    c.parts = {part};
+    assign_roles(c, ConcentricPrimary::Outer);
+    return c;
+}
+
+InputBinding command_binding(std::string cmd) {
+    InputBinding b;
+    b.kind = InputBinding::Kind::Command;
+    b.command = std::move(cmd);
+    return b;
+}
+
+} // namespace
+
+TEST_CASE("plan_input: invert, step, bindings and flip") {
+    AircraftModel model;
+    Manipulator m;
+    Control c = knob_control(m, model, ManipType::CommandKnob, {"sim/down", "sim/up"});
+    const ValueFn zero = zero_value;
+    auto run = [&](Channel ch, Input in, const ValueFn& v = zero_value) {
+        return plan_input(c, model, ch, in, ConcentricPrimary::Outer, -1, v);
+    };
+    CHECK(run(Channel::Primary, Input::Cw)[0].command == "sim/down");
+    c.config.invert = true;
+    CHECK(run(Channel::Primary, Input::Cw)[0].command == "sim/up");
+    c.config.step = 3;
+    CHECK(run(Channel::Primary, Input::Cw).size() == 3); // command repeated per click
+
+    // Binding override on the (inverted) slot: cw now uses the ccw binding.
+    c.config.inputs[static_cast<std::size_t>(InputSlot::Ccw)] = command_binding("sim/custom");
+    auto a = run(Channel::Primary, Input::Cw);
+    REQUIRE(a.size() == 3);
+    CHECK(a[0].command == "sim/custom");
+    c.config = {};
+
+    // Push binding with command: held.
+    c.config.inputs[static_cast<std::size_t>(InputSlot::Push)] = command_binding("sim/press");
+    CHECK(run(Channel::Primary, Input::PushBegin)[0].kind == Action::Kind::CommandBegin);
+    CHECK(run(Channel::Primary, Input::PushEnd)[0].kind == Action::Kind::CommandEnd);
+
+    // Flip: state 0 -> the control's cw action, state 1 -> its ccw action.
+    InputBinding flip;
+    flip.kind = InputBinding::Kind::Flip;
+    flip.dataref = DataRef::parse("sim/state");
+    c.config.inputs[static_cast<std::size_t>(InputSlot::Push)] = flip;
+    CHECK(run(Channel::Primary, Input::PushBegin)[0].command == "sim/down");
+    CHECK(run(Channel::Primary, Input::PushBegin, [](const DataRef&) { return 1.0; })[0].command == "sim/up");
+    CHECK(run(Channel::Primary, Input::PushEnd).empty());
+
+    // Dataref bindings.
+    InputBinding add;
+    add.kind = InputBinding::Kind::Add;
+    add.dataref = DataRef::parse("sim/v");
+    add.value = 1;
+    add.min = 0;
+    add.max = 3;
+    add.wrap = true;
+    c.config.inputs[static_cast<std::size_t>(InputSlot::Cw2)] = add;
+    auto v = run(Channel::Secondary, Input::Cw, [](const DataRef&) { return 3.0; });
+    REQUIRE(v.size() == 1);
+    CHECK(v[0].value == doctest::Approx(1.0)); // 4 wraps to 1
+    c.config.inputs[static_cast<std::size_t>(InputSlot::Ccw2)].kind = InputBinding::Kind::None;
+    CHECK(run(Channel::Secondary, Input::Ccw).empty());
+}
+
+TEST_CASE("plan_input: step overrides the value step of axis knobs") {
+    AircraftModel model;
+    Manipulator m;
+    Control c = knob_control(m, model, ManipType::AxisKnob, {}, {0, 1, 0.1, 0.5}, {"sim/vol"});
+    c.config.step = 0.25;
+    const auto a = plan_input(c, model, Channel::Primary, Input::Cw, ConcentricPrimary::Outer, -1,
+                              [](const DataRef&) { return 0.5; });
+    REQUIRE(a.size() == 1);
+    CHECK(a[0].value == doctest::Approx(0.75));
+}
+
+TEST_CASE("C172: the shipped profile and the generated template" *
+          doctest::skip(!std::filesystem::exists(VRKNOB_XP12_FILES_DIR "/Cessna 172 SP/Cessna_172SP.acf"))) {
+    AircraftModel model;
+    REQUIRE_FALSE(load_aircraft(VRKNOB_XP12_FILES_DIR "/Cessna 172 SP/Cessna_172SP.acf", model));
+    const auto text = read_text_file(VRKNOB_PROFILES_DIR "/Cessna_172SP.json");
+    REQUIRE(text);
+    Profile profile;
+    std::vector<std::string> w;
+    REQUIRE(parse_profile(*text, profile, w));
+    CHECK(w.empty());
+    const Settings s;
+    const Cockpit cp = build_cockpit(model, zero_value, s, &profile);
+    CHECK(cp.profile_entries == 16);
+    CHECK(cp.profile_matched == 16);
+    CHECK(cp.profile_ignored == 1);
+    for (const auto& warn : cp.warnings) CHECK_MESSAGE(warn.find("profile") == std::string::npos, warn);
+
+    // The ignored control can't be focused, even when looked at directly.
+    int ignored = -1;
+    for (std::size_t i = 0; i < cp.controls.size(); ++i)
+        if (cp.controls[i].config.ignore) ignored = static_cast<int>(i);
+    REQUIRE(ignored >= 0);
+    TargetResolver r(cp, s);
+    const auto& ic = cp.controls[static_cast<std::size_t>(ignored)];
+    CHECK(r.resolve({cp.pilot_eye, normalize(ic.bounds.center - cp.pilot_eye)}).control != ignored);
+
+    // OBS1 inverted: cw now runs obs1_up.
+    for (const auto& c : cp.controls)
+        if (c.label == "OBS VOR - nav1")
+            CHECK(plan_input(c, model, Channel::Primary, Input::Cw, s.concentric_primary, -1, zero_value)[0].command ==
+                  "sim/radios/obs1_up");
+
+    // The template is a valid profile that selects every control and changes nothing.
+    const std::string tmpl = profile_template(build_cockpit(model, zero_value, s), "Cessna_172SP.acf");
+    Profile tp;
+    w.clear();
+    REQUIRE(parse_profile(tmpl, tp, w));
+    CHECK(w.empty());
+    const Cockpit cp2 = build_cockpit(model, zero_value, s, &tp);
+    CHECK(cp2.profile_matched == static_cast<int>(cp2.controls.size()));
+    CHECK(cp2.profile_ignored == 0);
+    CHECK(cp2.hotspots.size() == build_cockpit(model, zero_value, s).hotspots.size());
+}

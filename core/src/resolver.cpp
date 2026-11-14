@@ -55,6 +55,7 @@ GazeResult TargetResolver::resolve(const Ray& ray) {
     int best = -1;
     double best_angle = settings_->cone_deg;
     for (std::size_t i = 0; i < controls.size(); ++i) {
+        if (controls[i].config.ignore) continue;
         const double a = angle_to(ray, controls[i]);
         if (a < best_angle && !occluded(ray.origin, controls[i])) {
             best = static_cast<int>(i);

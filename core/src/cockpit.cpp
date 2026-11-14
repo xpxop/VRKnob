@@ -164,7 +164,53 @@ std::vector<DataRef> referenced_datarefs(const AircraftModel& model) {
     return out;
 }
 
-Cockpit build_cockpit(const AircraftModel& model, const ValueFn& values, const Settings& settings) {
+bool entry_selects(const ProfileEntry& e, const Control& c) {
+    for (const auto& p : c.parts) {
+        if (!e.object.empty() && p.object_file.find(e.object) == std::string::npos) continue;
+        const bool sig = e.match.empty() || p.signature == e.match;
+        const bool lab = e.label.empty() || p.label == e.label || c.label == e.label;
+        if (sig && lab) return true;
+    }
+    return false;
+}
+
+std::string profile_template(const Cockpit& cp, const std::string& aircraft) {
+    // Hand-formatted (one control per block) so the file is easy to read and copy from.
+    auto q = [](const std::string& s) {
+        std::string o = "\"";
+        for (char ch : s) {
+            if (ch == '"' || ch == '\\') o += '\\';
+            if (static_cast<unsigned char>(ch) < 0x20) continue;
+            o += ch;
+        }
+        return o + "\"";
+    };
+    auto role = [](const Control& c, std::size_t i) {
+        const int k = static_cast<int>(i);
+        if (k == c.primary) return "turn";
+        if (k == c.secondary) return "turn2";
+        if (k == c.push) return "push";
+        return "other";
+    };
+    std::string s = "{\n  \"_about\": " + q("VRKnob profile template for " + aircraft +
+                                         ". Copy entries into profiles/<aircraft>.json and add fields "
+                                         "(ignore, invert, step, step2, cw, ccw, cw2, ccw2, push, push2).") +
+                    ",\n  \"version\": 1,\n  \"controls\": [\n";
+    for (std::size_t i = 0; i < cp.controls.size(); ++i) {
+        const Control& c = cp.controls[i];
+        const auto& main = c.parts[static_cast<std::size_t>(c.primary >= 0 ? c.primary : 0)];
+        s += "    {\n      \"label\": " + q(c.label) + ",\n      \"match\": " + q(main.signature) +
+             ",\n      \"_object\": " + q(main.object_file) + ",\n      \"_parts\": [";
+        for (std::size_t p = 0; p < c.parts.size(); ++p)
+            s += (p ? ", " : "") + q(std::string(role(c, p)) + ": " + c.parts[p].signature);
+        s += "]\n    }";
+        s += i + 1 < cp.controls.size() ? ",\n" : "\n";
+    }
+    return s + "  ]\n}\n";
+}
+
+Cockpit build_cockpit(const AircraftModel& model, const ValueFn& values, const Settings& settings,
+                      const Profile* profile) {
     Cockpit cp;
     cp.cg_offset =
         Vec3{0, model.acf.cg_y_ft.value_or(0), model.acf.cg_z_ft.value_or(0)} * kFeetToMetres;
@@ -196,7 +242,7 @@ Cockpit build_cockpit(const AircraftModel& model, const ValueFn& values, const S
                 continue;
             }
             parts.push_back({static_cast<int>(oi), g.manip, m.type, part_kind(m.type), g.bounds,
-                             m.label()});
+                             m.label(), manip_signature(m), lo.attachment.file});
             part_tris.push_back(g.triangles);
         }
 
@@ -238,11 +284,32 @@ Cockpit build_cockpit(const AircraftModel& model, const ValueFn& values, const S
     cp.controls = group_parts(parts);
     for (auto& c : cp.controls) assign_roles(c, settings.concentric_primary);
 
+    if (profile) {
+        cp.profile_entries = static_cast<int>(profile->entries.size());
+        for (const auto& e : profile->entries) {
+            int n = 0;
+            for (auto& c : cp.controls)
+                if (entry_selects(e, c)) {
+                    c.config = e.config;
+                    c.config.from_profile = true;
+                    ++n;
+                }
+            if (n == 0)
+                cp.warnings.push_back(std::format("profile controls[{}] selects no control (match \"{}\", label \"{}\")",
+                                                  e.index, e.match, e.label));
+        }
+        for (const auto& c : cp.controls) {
+            cp.profile_matched += c.config.from_profile ? 1 : 0;
+            cp.profile_ignored += c.config.ignore ? 1 : 0;
+        }
+    }
+
     std::vector<Triangle> hot_tris;
     std::vector<std::uint32_t> hot_ids;
     for (std::size_t ci = 0; ci < cp.controls.size(); ++ci) {
         const auto& c = cp.controls[ci];
         if (c.parts.size() > 255) cp.warnings.emplace_back("control with more than 255 parts: " + c.label);
+        if (c.config.ignore) continue; // not a gaze target
         for (std::size_t pi = 0; pi < c.parts.size() && pi < 256; ++pi) {
             const auto key = std::make_pair(c.parts[pi].object, c.parts[pi].manip);
             const auto k = static_cast<std::size_t>(std::find(keys.begin(), keys.end(), key) - keys.begin());

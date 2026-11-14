@@ -1,0 +1,37 @@
+{
+  "_about": "VRKnob profile for the Laminar Cessna 172 SP (steam gauges). See profiles/README.md.",
+  "version": 1,
+  "controls": [
+    { "label": "OBS VOR - nav1", "match": "command_knob sim/radios/obs1_down sim/radios/obs1_up", "invert": true },
+    { "label": "OBS VOR - nav2", "match": "command_knob sim/radios/copilot_obs2_down sim/radios/copilot_obs2_up", "invert": true },
+    { "label": "Directional gyro drift adjust", "match": "command_knob sim/instruments/DG_sync_down sim/instruments/DG_sync_up", "invert": true },
+    { "label": "ADF1 card", "match": "command_knob sim/radios/adf1_card_down sim/radios/adf1_card_up", "invert": true },
+
+    { "_note": "Rocker switches only have on/off commands; push flips them using their state dataref.",
+      "match": "command_switch_up_down sim/systems/avionics_on sim/systems/avionics_off",
+      "push": { "flip": "sim/cockpit2/switches/avionics_power_on" } },
+    { "match": "command_switch_up_down sim/electrical/cross_tie_on sim/electrical/cross_tie_off",
+      "push": { "flip": "sim/cockpit2/electrical/cross_tie" } },
+    { "match": "command_switch_up_down sim/electrical/battery_1_on sim/electrical/battery_1_off",
+      "push": { "flip": "sim/cockpit2/electrical/battery_on[0]" } },
+    { "match": "command_switch_up_down sim/electrical/generator_1_on sim/electrical/generator_1_off",
+      "push": { "flip": "sim/cockpit2/electrical/generator_on[0]" } },
+    { "match": "command_switch_up_down sim/lights/beacon_lights_on sim/lights/beacon_lights_off",
+      "push": { "flip": "sim/cockpit2/switches/beacon_on" } },
+    { "match": "command_switch_up_down sim/ice/pitot_heat0_on sim/ice/pitot_heat0_off",
+      "push": { "flip": "sim/cockpit2/ice/ice_pitot_heat_on_pilot" } },
+    { "match": "command_switch_up_down sim/lights/strobe_lights_on sim/lights/strobe_lights_off",
+      "push": { "flip": "sim/cockpit2/switches/strobe_lights_on" } },
+    { "match": "command_switch_up_down sim/lights/nav_lights_on sim/lights/nav_lights_off",
+      "push": { "flip": "sim/cockpit2/switches/navigation_lights_on" } },
+    { "match": "command_switch_up_down sim/lights/taxi_lights_on sim/lights/taxi_lights_off",
+      "push": { "flip": "sim/cockpit2/switches/taxi_light_on" } },
+    { "match": "command_switch_up_down sim/fuel/fuel_pumps_on sim/fuel/fuel_pumps_off",
+      "push": { "flip": "sim/cockpit2/engine/actuators/fuel_pump_on[0]" } },
+    { "match": "command_switch_up_down sim/lights/landing_lights_on sim/lights/landing_lights_off",
+      "push": { "flip": "sim/cockpit2/switches/landing_lights_on" } },
+
+    { "_note": "Example of ignoring a control: the hidden easter-egg hotspot next to the bobblehead.",
+      "label": "Something inside...", "ignore": true }
+  ]
+}

@@ -15,7 +15,12 @@ Look at a cockpit control in VR, turn a joystick encoder, and the plugin drives 
 - **Dev:** Linux (Ubuntu 24.04). Claude can't run X-Plane.
 - **Test:** the user runs Windows 11 with X-Plane 12.4.3 (Vulkan) at `C:\X-Plane 12`. VR goes through Virtual Desktop (VDXR OpenXR runtime) with Oculus Touch controllers. Input comes from the existing joysticks; their encoders show up as button presses and get bound to `vrknob/*` commands.
 - **Install:** copy `dist/VRKnob/` to `C:\X-Plane 12\Resources\plugins\VRKnob\`.
-- **Test aircraft:** Laminar Cessna 172 SP (a copy is in `xp12_files/Cessna 172 SP/`).
+- **Test aircraft:** Laminar Cessna 172 SP (a copy is in `xp12_files/Cessna 172 SP/`). Stress test in M2e: the Zibo mod 737-800 (files will arrive in `xp12_files/`).
+- **Runtime files in the plugin folder:**
+  - `settings.json`: written with the defaults when missing;
+  - `profiles/<acf stem>.json`: per-aircraft profile; the example `profiles/Cessna_172SP.json` and `profiles/README.md` are shipped from the repo's `profiles/`;
+  - `profiles/templates/<acf stem>.json`: written on each aircraft load;
+  - `generated/`: overlay objects.
 
 ## Build & test
 ```bash
@@ -29,6 +34,9 @@ ctest --preset tests
 # controls as VRKnob groups them / resolve one logged gaze sample (pilots_head_x y z psi the):
 ./build/linux-debug/tools/obj8dump "xp12_files/Cessna 172 SP/Cessna_172SP.acf" --controls
 ./build/linux-debug/tools/obj8dump "xp12_files/Cessna 172 SP/Cessna_172SP.acf" --gaze -0.21 0.39 0.07 359.9 -28.5
+# profile template / check a profile offline:
+./build/linux-debug/tools/obj8dump "xp12_files/Cessna 172 SP/Cessna_172SP.acf" --profile-template
+./build/linux-debug/tools/obj8dump "xp12_files/Cessna 172 SP/Cessna_172SP.acf" --controls --profile profiles/Cessna_172SP.json
 ```
 - **In-sim smoke test** (run by the user on Windows, desktop): `X-Plane.exe --script="Resources/plugins/VRKnob/sim-tests/c172_smoke.txt"`. See `sim-tests/README.md`. `build.sh` copies `sim-tests/` to `dist/VRKnob/`. Scripts can read the `vrknob/status/*` datarefs.
 - **Toolchain:**
@@ -46,7 +54,7 @@ ctest --preset tests
 - Draw callbacks (especially `xplm_Phase_Modern3D`) are expensive. Register them only while they're actually needed, as the head probe does.
 - **3D overlays use XPLMInstance**, not OpenGL: OpenGL drawing from `xplm_Phase_Modern3D` showed nothing in X-Plane 12 Vulkan/VR. Generate OBJ/PNG at runtime with `core/obj_writer.h` into `<plugin>/generated/`, load them with a path **relative to the X-Plane folder** and **unique per generation** (X-Plane caches objects by path), and position instances from a flight loop. Each feature has its own subfolder (`generated/ctl` controller, `generated/probe` head probe). To change an overlay's colour or size, use object variants switched by the instance dataref `vrknob/overlay/variant` (`make_obj8_variants`), which is registered before any object loads; don't re-create instances for that. Create/destroy instances in a `BeforeFlightModel` flight loop (X-Plane warns otherwise); set their positions in an `AfterFlightModel` loop.
 - **Gaze/head pose:** `sim/graphics/view/pilots_head_{x,y,z,psi,the,phi}` follows the HMD in VR and is **relative to the CG** in the aircraft frame (confirmed by 15 aimed marks: ≤ 1.1° error, no bias). Read it in the flight loop; don't rely on draw callbacks (Modern3D is never called in XP12 Vulkan/VR). OBJ coordinates = aircraft frame + (0, cgY, cgZ)·0.3048.
-- **Tunables** (colours, timeouts, cone, modes) live in `vrknob::Settings` (`core/include/vrknob/settings.h`); read them from there and never hard-code them. A settings file comes in M5.
+- **Tunables** (colours, timeouts, cone, modes) live in `vrknob::Settings` (`core/include/vrknob/settings.h`); read them from there and never hard-code them. Every field must also be added to the table in `core/src/settings_io.cpp` (settings.json). A settings UI comes in M5. JSON goes through nlohmann/json, inside core `.cpp` files only.
 - Paths coming from X-Plane can mix `\` and `/`; always handle both.
 - Tests use doctest (`tests/`). Tests that need `xp12_files/` must skip when the files are absent. Hand-written fixtures go in `tests/fixtures/`.
 - The parsers must be as lenient as X-Plane: real files contain malformed numbers and optional fields. Warn, don't fail.

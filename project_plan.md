@@ -10,12 +10,13 @@
 | 2 | Spike A: head pose in VR (`headprobe`) | ✅ done: gaze = `pilots_head_*` (HMD pose, CG-relative); 15 aimed marks, mean error 0.5°, max 1.1°, no bias; instance overlays work in VR and desktop |
 | 3 | Spike B: OBJ8/ACF parser + `obj8dump`, checked against the C172 | ✅ done; verified in the sim (172 ms, 42/42 objects, 155 manipulators) |
 | 4 | Milestone 1 MVP (C172, desktop then VR) | ✅ done: gaze targeting, highlight/cross, lock, encoder actuation, info window, push-to-lock; smoke test passes in the sim (12/12) |
-| 5+ | Milestones 2–5 (profiles, animation, all manipulator types, more aircraft, eye tracking, polish) | ⬜ M2 next |
+| 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ▶ M2a built, waiting for the in-sim test |
+| 6+ | Milestones 3–5 (eye tracking, MSFS, polish) | ⬜ |
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
-1. **Claude:** propose the Milestone 2 plan (order and sub-steps, starting with the per-aircraft profile) for the user's OK.
-2. **User:** rerun `sim-tests/c172_smoke.txt` after larger changes (regression check).
+1. **User:** M2a test (§8, Later milestones, M2a protocol): the C172 example profile, reload, the template; then put `Log.txt` into `xp12_files/`.
+2. **Claude:** M2b (encoder handling). **User:** rerun `sim-tests/c172_smoke.txt` after larger changes (regression check).
 
 ### Status log
 - **2026-11-14:** Project laid out. MSFS put on hold, X-Plane first. The SDK docs (`XPSDK430/XPlane-Plugin-SDK.md`) and the C172 files were reviewed, and their findings are folded into this plan (§3, §4). Toolchain set up: clang/lld 20, ninja and xwin. clang 18 was rejected because the current MSVC STL needs clang ≥ 19.
@@ -172,6 +173,33 @@
     - battery cw on / ccw off;
     - toggle off: `INPUT cw ignored: targeting off`, nothing changed.
   - The whole run takes about 77 s, including the sim load.
+- **2026-11-14:** **Milestone 2 plan approved** (user):
+  - profiles in `VRKnob/profiles/<acf stem>.json`, JSON via nlohmann/json;
+  - order M2a → M2e;
+  - the M2e stress-test aircraft is the **Zibo mod 737-800** (popular and complex) instead of another Laminar aircraft; its files will go into `xp12_files/`;
+  - the separate "instance marker" item is dropped, since the highlight and cross cover it.
+- **2026-11-14:** **M2a built** (host; 53 tests pass, `./build.sh all` clean; not yet tested in the sim).
+  - **Core:**
+    - nlohmann/json 3.11.3 (FetchContent, pinned SHA-256; private to core);
+    - `settings_io` (`settings.json` ↔ `Settings`, one table for reading and writing, warnings on bad keys/values);
+    - `profile`: entries select controls by `match` (manipulator signature `<type> <commands…> <datarefs…>`) and/or `label`, optionally `object`. Fields: `ignore`, `invert`, `step`/`step2`, and bindings for cw/ccw/cw2/ccw2/push/push2 (`default`, `none`, `command`, dataref `add`/`set`/`toggle`, `flip`);
+    - `build_cockpit(…, profile)`: ignored controls get no hotspots and are skipped by the cone;
+    - `plan_input()` (invert → binding → default with step; command knobs repeat `step` times);
+    - `profile_template()`. 5 new tests.
+  - **Plugin:**
+    - `settings.json` is read at start, and written with the defaults when missing;
+    - `profiles/<stem>.json` is read on the worker thread; `profiles/templates/<stem>.json` is written on every aircraft load;
+    - profile commands and datarefs are checked for existence at load;
+    - `vrknob/reload` (menu: "Reload settings and profile") re-reads both and rebuilds the cockpit;
+    - the info window shows `[inverted]` and `[profile: …]` notes;
+    - `ACT … profile binding` log lines.
+  - **Shipped example** `profiles/Cessna_172SP.json` (+ `profiles/README.md`; `build.sh` copies both to `dist/VRKnob/profiles/`):
+    - invert OBS1, OBS2, DG drift and ADF card;
+    - push = `flip` on all 11 rocker switches, using their cockpit2 state datarefs;
+    - ignore the "Something inside…" easter-egg hotspot.
+
+    All 16 entries match (`obj8dump --controls --profile …`).
+  - `obj8dump --profile-template` / `--profile <file>`.
 
 ---
 
@@ -449,11 +477,20 @@ Split so that **target selection is tested in the sim before anything is actuate
      X-Plane loads the C172, runs the checks and quits. Then send `Log.txt` and any `*.png` failure screenshots from the X-Plane folder.
 
 ### Later milestones
-- **M2, X-Plane complete:**
-  - animation evaluation (levers, covers, `CMND=`);
-  - all manipulator types and detents;
-  - vrconfig hints;
-  - `XPLMInstance` marker;
+- **M2, X-Plane complete** (order approved 2026-11-14):
+  - **M2a: settings file + per-aircraft profiles** ▶ built, waiting for test. Delivered: ignore, invert, step/step2 and the per-input bindings below, plus `settings.json`, templates and `vrknob/reload`. Test protocol:
+    1. Copy the new `dist/VRKnob/` (it now contains `profiles/` and, after the first start, `settings.json`).
+    2. Load the C172. The log shows `profile Cessna_172SP.json: loaded` and `profile: 16 entries, 16 controls configured, 1 ignored`, with no `does not exist` lines.
+    3. Check:
+       - OBS1/OBS2, DG drift and the ADF card turn the right way with `cw`;
+       - push flips the rocker switches (battery, beacon, landing light, …) on and off;
+       - the info window shows `[inverted]` / `[profile: flip …]`.
+    4. Edit `profiles/Cessna_172SP.json` (e.g. remove `"invert": true` from OBS1), use **Plugins > VRKnob > Reload settings and profile**, and check that OBS1 turns the other way again.
+    5. Look at `profiles/templates/Cessna_172SP.json` (all controls). Optionally change `settings.json`, e.g. `"lock_timeout_s": 3`, and reload.
+  - **M2b: encoder handling:** auto-repeat while held, smoothing, acceleration (global defaults + per-control).
+  - **M2c: moving parts:** live re-posing of animated manipulators/highlights (levers, covers, `CMND=`).
+  - **M2d: remaining types:** detents, `drag_xy`, vrconfig hints.
+  - **M2e: Zibo mod 737-800 stress test** (+ smoke test).
   - **per-aircraft JSON profiles** (user requests 2026-11-14). Controls are identified robustly (object file + manipulator bindings/label, not indices). Global defaults live in `vrknob::Settings`; a profile overrides them per control:
     - **responsive / ignored:** choose which controls react to gaze, to further reduce wrong picks among close controls;
     - **per-input behaviour** for `cw`, `ccw`, `cw2`, `ccw2`, `push` and `push2`. Each input can be:
@@ -468,7 +505,6 @@ Split so that **target selection is tested in the sim before anything is actuate
     - **steps per second while `cw`/`ccw` (`cw2`/`ccw2`) are held**: auto-repeat via the command's continue phase;
     - **encoder input smoothing**: debounce, and dropping stray reverse pulses from jittery encoders;
     - **encoder acceleration**: fast spinning multiplies the step, with a configurable curve. Global default in Settings, per-control override.
-  - more Laminar aircraft.
 - **M3, eye tracking:** OpenXR API layer + 1€ filter. Virtual Desktop's runtime advertises `XR_EXT_eye_gaze_interaction`.
 - **M4, MSFS bridge:** on hold.
 - **M5, polish:** a settings file + UI for everything in `vrknob::Settings` (enable, mode, timeout, colours, highlight/cross on-off, concentric primary, moving parts occlude, cone, global smoothing/acceleration/repeat defaults, …), a profile editor (perhaps in the VR window: "invert this knob", "ignore this control"), sounds, community profiles, CI, macOS build.

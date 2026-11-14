@@ -4,12 +4,15 @@
 //   obj8dump <aircraft.acf> --controls                     controls as VRKnob groups them
 //   obj8dump <aircraft.acf> --gaze x y z psi the           resolve one gaze sample
 //            (x y z psi the = sim/graphics/view/pilots_head_*, as logged by the plugin)
+//   obj8dump <aircraft.acf> --profile-template              print a profile template (JSON)
+//   add --profile <file.json> to --controls / --gaze to apply a profile
 //
 // Coordinates are in the OBJ frame (metres, rest pose with all datarefs = 0).
 
 #include "vrknob/aircraft.h"
 #include "vrknob/cockpit.h"
 #include "vrknob/resolver.h"
+#include "vrknob/profile.h"
 #include "vrknob/obj8.h"
 #include "vrknob/paths.h"
 
@@ -19,6 +22,7 @@
 #include <filesystem>
 #include <format>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -75,14 +79,21 @@ const char* kind_name(PartKind k) {
     }
 }
 
-int dump_controls(const AircraftModel& model, const double* gaze) {
+int dump_controls(const AircraftModel& model, const double* gaze, const Profile* profile, bool tmpl) {
     const Settings settings;
     const auto t0 = std::chrono::steady_clock::now();
-    const Cockpit cp = build_cockpit(model, zero_value, settings);
+    const Cockpit cp = build_cockpit(model, zero_value, settings, profile);
+    if (tmpl) {
+        print(profile_template(cp, model.acf_path.filename().string()));
+        return 0;
+    }
     const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     for (const auto& w : cp.warnings) print(std::format("warning: {}\n", w));
     print(std::format("{} controls, {} hotspot triangles, {} scene triangles (built in {:.0f} ms)\n",
                       cp.controls.size(), cp.hotspots.size(), cp.scene.size(), ms));
+    if (profile)
+        print(std::format("profile: {} entries, {} controls configured, {} ignored\n", cp.profile_entries,
+                          cp.profile_matched, cp.profile_ignored));
     if (gaze) {
         TargetResolver resolver(cp, settings);
         const Ray ray = gaze_ray({gaze[0], gaze[1], gaze[2]}, gaze[3], gaze[4], cp.cg_offset);
@@ -99,10 +110,16 @@ int dump_controls(const AircraftModel& model, const double* gaze) {
     }
     for (std::size_t i = 0; i < cp.controls.size(); ++i) {
         const Control& c = cp.controls[i];
+        std::string cfg;
+        if (c.config.ignore) cfg += " IGNORED";
+        if (c.config.invert) cfg += " inverted";
+        if (c.config.step > 0) cfg += std::format(" step={:g}", c.config.step);
+        for (std::size_t k = 0; k < c.config.inputs.size(); ++k)
+            if (c.config.inputs[k].kind != InputBinding::Kind::Default) cfg += std::format(" {}=custom", kInputSlotNames[k]);
         print(std::format("#{:<3} \"{}\" center=({:.4f}, {:.4f}, {:.4f}) r={:.4f} primary={} "
-                          "secondary={} push={}\n",
+                          "secondary={} push={}{}\n",
                           i, c.label, c.bounds.center.x, c.bounds.center.y, c.bounds.center.z,
-                          c.bounds.radius, c.primary, c.secondary, c.push));
+                          c.bounds.radius, c.primary, c.secondary, c.push, cfg));
         if (c.parts.size() < 2) continue;
         for (std::size_t p = 0; p < c.parts.size(); ++p) {
             const auto& part = c.parts[p];
@@ -121,7 +138,8 @@ int main(int argc, char** argv) {
         return 2;
     }
     const std::filesystem::path path = argv[1];
-    bool summary = false, list_objects = false, controls = false;
+    bool summary = false, list_objects = false, controls = false, tmpl = false;
+    std::optional<Profile> profile;
     double gaze[5] = {};
     bool have_gaze = false;
     for (int i = 2; i < argc; ++i) {
@@ -129,6 +147,17 @@ int main(int argc, char** argv) {
         if (a == "--summary") summary = true;
         else if (a == "--objects") list_objects = true;
         else if (a == "--controls") controls = true;
+        else if (a == "--profile-template") tmpl = controls = true;
+        else if (a == "--profile" && i + 1 < argc) {
+            auto text = read_text_file(argv[++i]);
+            std::vector<std::string> warnings;
+            profile.emplace();
+            if (!text || !parse_profile(*text, *profile, warnings)) {
+                std::fprintf(stderr, "error: cannot read profile %s\n", argv[i]);
+                return 1;
+            }
+            for (const auto& w : warnings) std::fprintf(stderr, "profile warning: %s\n", w.c_str());
+        }
         else if (a == "--gaze" && i + 5 < argc) {
             for (double& g : gaze) g = std::strtod(argv[++i], nullptr);
             have_gaze = controls = true;
@@ -145,7 +174,7 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "error: %s\n", err->c_str());
             return 1;
         }
-        if (controls) return dump_controls(model, have_gaze ? gaze : nullptr);
+        if (controls) return dump_controls(model, have_gaze ? gaze : nullptr, profile ? &*profile : nullptr, tmpl);
         print(std::format("aircraft {} (ACF {}), {} attached objects\n", path.filename().string(),
                           model.acf.version, model.objects.size()));
         if (model.acf.pilot_eye_ft) {

@@ -1,0 +1,20 @@
+#pragma once
+// Settings file: <plugin>/settings.json. Every field of vrknob::Settings, written with the
+// defaults when the file does not exist. Unknown keys and wrong types are reported, not fatal.
+
+#include "vrknob/settings.h"
+
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace vrknob {
+
+/// Reads `text` into `s` (fields not present keep their current value). Returns false if the
+/// text is not a JSON object.
+bool parse_settings(std::string_view text, Settings& s, std::vector<std::string>& warnings);
+
+/// Pretty-printed JSON with every setting.
+std::string settings_json(const Settings& s);
+
+} // namespace vrknob

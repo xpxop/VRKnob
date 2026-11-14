@@ -1,0 +1,86 @@
+#pragma once
+// Per-aircraft profiles: per-control overrides of how VRKnob treats a control.
+// File: <plugin>/profiles/<acf file stem>.json, e.g. profiles/Cessna_172SP.json
+//
+// {
+//   "version": 1,
+//   "controls": [
+//     { "match": "command_knob sim/radios/obs1_down sim/radios/obs1_up", "invert": true },
+//     { "label": "Rotating beacon light - located on the tail",
+//       "push": { "flip": "sim/cockpit2/switches/beacon_on" } },
+//     { "match": "command sim/operation/slider_24", "ignore": true }
+//   ]
+// }
+//
+// An entry selects controls by "match" (the signature of any of the control's manipulators:
+// "<type> <commands...> <datarefs...>", see manip_signature) and/or "label" (exact label of any
+// part), optionally narrowed by "object" (substring of the OBJ file name). It applies to every
+// control it selects; when several entries select a control, the last one wins.
+//
+// Per-control fields:
+//   "ignore": true            the control is not a gaze target
+//   "invert": true            swap cw/ccw (and cw2/ccw2)
+//   "step": n, "step2": n     per click: dataref delta for value knobs/levers, or how many times a
+//                             command runs for command knobs (primary / secondary channel)
+//   "cw" "ccw" "cw2" "ccw2" "push" "push2": input binding, one of
+//       "default" | "none"
+//       { "command": "sim/..." }                      turn: once; push: held (begin/end)
+//       { "dataref": "x", "add": d [, "min": a, "max": b, "wrap": true] }
+//       { "dataref": "x", "set": v }
+//       { "dataref": "x", "toggle": [v1, v2] }        v1 <-> v2
+//       { "flip": "x" }                               run the control's own cw action if x is 0,
+//                                                     else its ccw action (e.g. push on a rocker)
+// Keys starting with "_" are ignored (templates use them for notes).
+
+#include "vrknob/obj8.h"
+
+#include <array>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace vrknob {
+
+enum class InputSlot { Cw, Ccw, Cw2, Ccw2, Push, Push2 };
+inline constexpr std::array<std::string_view, 6> kInputSlotNames{"cw", "ccw", "cw2", "ccw2", "push", "push2"};
+
+struct InputBinding {
+    enum class Kind { Default, None, Command, Add, Set, Toggle, Flip };
+    Kind kind = Kind::Default;
+    std::string command;      ///< Command
+    DataRef dataref;          ///< Add, Set, Toggle, Flip
+    double value = 0;         ///< Add: delta; Set: value
+    std::optional<double> min, max;
+    bool wrap = false;        ///< Add: wrap within [min, max]
+    double v1 = 0, v2 = 0;    ///< Toggle
+};
+
+struct ControlConfig {
+    bool ignore = false;
+    bool invert = false;
+    double step = 0, step2 = 0; ///< 0 = manipulator default
+    std::array<InputBinding, 6> inputs{};
+    bool from_profile = false;  ///< set when a profile entry selected this control
+};
+
+struct ProfileEntry {
+    std::string match;  ///< manipulator signature, may be empty
+    std::string label;  ///< exact part label, may be empty
+    std::string object; ///< substring of the OBJ file name, may be empty
+    ControlConfig config;
+    int index = 0;      ///< position in the file (for messages)
+};
+
+struct Profile {
+    std::vector<ProfileEntry> entries;
+};
+
+/// Parses a profile. Problems are appended to `warnings`; bad entries are skipped, not fatal.
+/// Returns false only if the text is not valid JSON or not an object.
+bool parse_profile(std::string_view text, Profile& out, std::vector<std::string>& warnings);
+
+/// "<type> <commands...> <datarefs...>", e.g. "command_knob sim/autopilot/heading_up sim/autopilot/heading_down".
+std::string manip_signature(const Manipulator& m);
+
+} // namespace vrknob

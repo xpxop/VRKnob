@@ -46,7 +46,7 @@ double drag_step(const Manipulator& m, double a, double b) {
 
 } // namespace
 
-std::vector<Action> plan_actions(const Manipulator& m, Input in, const ValueFn& current) {
+std::vector<Action> plan_actions(const Manipulator& m, Input in, const ValueFn& current, double step) {
     const bool turn = in == Input::Cw || in == Input::Ccw;
     switch (m.type) {
     case ManipType::CommandKnob:
@@ -71,22 +71,24 @@ std::vector<Action> plan_actions(const Manipulator& m, Input in, const ValueFn& 
     case ManipType::AxisKnob:
     case ManipType::AxisSwitchUpDown:
     case ManipType::AxisSwitchLeftRight: {
-        const double step = m.wheel_delta && *m.wheel_delta != 0 ? std::abs(*m.wheel_delta)
-                                                                 : std::abs(param(m, 2));
-        return step_clamped(m, 0, in, step, param(m, 0), param(m, 1), current);
+        const double s = step > 0 ? step
+                         : m.wheel_delta && *m.wheel_delta != 0 ? std::abs(*m.wheel_delta)
+                                                                : std::abs(param(m, 2));
+        return step_clamped(m, 0, in, s, param(m, 0), param(m, 1), current);
     }
     case ManipType::DragAxis:
     case ManipType::DragAxisPix: // params: dx dy dz|dx step exp, v1 v2
-        return step_clamped(m, 0, in, drag_step(m, param(m, 3), param(m, 4)), param(m, 3),
-                            param(m, 4), current);
+        return step_clamped(m, 0, in, step > 0 ? step : drag_step(m, param(m, 3), param(m, 4)),
+                            param(m, 3), param(m, 4), current);
     case ManipType::DragRotate: // params: xyz, axis, angle1 angle2, lift, v1min v1max, v2min v2max
-        return step_clamped(m, 0, in, drag_step(m, param(m, 9), param(m, 10)), param(m, 9),
-                            param(m, 10), current);
+        return step_clamped(m, 0, in, step > 0 ? step : drag_step(m, param(m, 9), param(m, 10)),
+                            param(m, 9), param(m, 10), current);
     case ManipType::Wrap: { // params: click hold min max
         const DataRef* d = dref(m, 0);
         if (!d || !turn) return {};
         const double lo = param(m, 2), hi = param(m, 3), range = hi - lo;
-        double v = current(*d) + (in == Input::Cw ? param(m, 0) : -param(m, 0));
+        const double d_step = step > 0 ? step : param(m, 0);
+        double v = current(*d) + (in == Input::Cw ? d_step : -d_step);
         if (range > 0) {
             if (v > hi) v -= range;
             if (v < lo) v += range;
@@ -141,6 +143,77 @@ int select_part(const Control& c, Channel channel, Input in, ConcentricPrimary c
         secondary = gazed_part == c.outer ? c.inner : c.outer;
     }
     return channel == Channel::Primary ? primary : secondary;
+}
+
+InputSlot input_slot(Channel channel, Input in) {
+    const bool second = channel == Channel::Secondary;
+    switch (in) {
+    case Input::Cw: return second ? InputSlot::Cw2 : InputSlot::Cw;
+    case Input::Ccw: return second ? InputSlot::Ccw2 : InputSlot::Ccw;
+    default: return second ? InputSlot::Push2 : InputSlot::Push;
+    }
+}
+
+std::vector<Action> plan_input(const Control& c, const AircraftModel& model, Channel channel, Input in,
+                               ConcentricPrimary concentric, int gazed_part, const ValueFn& current,
+                               int* part_out) {
+    if (part_out) *part_out = -1;
+    const ControlConfig& cfg = c.config;
+    const bool turn = in == Input::Cw || in == Input::Ccw;
+    if (cfg.invert && turn) in = in == Input::Cw ? Input::Ccw : Input::Cw;
+    const InputBinding& b = cfg.inputs[static_cast<std::size_t>(input_slot(channel, in))];
+    const double step = channel == Channel::Primary ? cfg.step : cfg.step2;
+
+    auto default_path = [&](Channel ch, Input input) -> std::vector<Action> {
+        const int p = select_part(c, ch, input, concentric, gazed_part);
+        if (p < 0) return {};
+        if (part_out) *part_out = p;
+        const ControlPart& part = c.parts[static_cast<std::size_t>(p)];
+        const Manipulator& m = model.objects[static_cast<std::size_t>(part.object)]
+                                   .obj.manips[static_cast<std::size_t>(part.manip)];
+        auto acts = plan_actions(m, input, current, step);
+        // Command knobs: "step" = how many times the command runs per click.
+        const auto repeat = static_cast<int>(std::lround(step));
+        if (repeat > 1 && acts.size() == 1 && acts[0].kind == Action::Kind::CommandOnce)
+            acts.assign(static_cast<std::size_t>(repeat), acts[0]);
+        return acts;
+    };
+    auto clamp_wrap = [&](double v) {
+        if (b.wrap && b.min && b.max && *b.max > *b.min) {
+            const double range = *b.max - *b.min;
+            while (v > *b.max) v -= range;
+            while (v < *b.min) v += range;
+            return v;
+        }
+        if (b.min) v = std::max(v, *b.min);
+        if (b.max) v = std::min(v, *b.max);
+        return v;
+    };
+    const bool press = turn || in == Input::PushBegin; // events that "do" something
+
+    switch (b.kind) {
+    case InputBinding::Kind::Default: return default_path(channel, in);
+    case InputBinding::Kind::None: return {};
+    case InputBinding::Kind::Command:
+        if (in == Input::PushBegin) return {{Action::Kind::CommandBegin, b.command, {}, 0}};
+        if (in == Input::PushEnd) return {{Action::Kind::CommandEnd, b.command, {}, 0}};
+        return std::vector<Action>(static_cast<std::size_t>(std::max(1L, std::lround(step))),
+                                   Action{Action::Kind::CommandOnce, b.command, {}, 0});
+    case InputBinding::Kind::Add:
+        if (!press) return {};
+        return {set(b.dataref, clamp_wrap(current(b.dataref) + b.value))};
+    case InputBinding::Kind::Set:
+        if (!press) return {};
+        return {set(b.dataref, b.value)};
+    case InputBinding::Kind::Toggle:
+        if (!press) return {};
+        return {set(b.dataref, current(b.dataref) == b.v1 ? b.v2 : b.v1)};
+    case InputBinding::Kind::Flip:
+        // Use the control's own turn actions: "on" (cw) when the state is 0, else "off" (ccw).
+        if (!press) return {};
+        return default_path(Channel::Primary, current(b.dataref) != 0 ? Input::Ccw : Input::Cw);
+    }
+    return {};
 }
 
 } // namespace vrknob
