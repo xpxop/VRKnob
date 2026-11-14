@@ -1,0 +1,21 @@
+include(FetchContent)
+FetchContent_Declare(doctest
+    GIT_REPOSITORY https://github.com/doctest/doctest.git
+    GIT_TAG        v2.4.12
+    GIT_SHALLOW    TRUE
+    SYSTEM)
+set(DOCTEST_NO_INSTALL ON CACHE BOOL "" FORCE)
+FetchContent_MakeAvailable(doctest)
+
+add_executable(vrknob_tests
+    test_main.cpp
+    test_version.cpp)
+target_link_libraries(vrknob_tests PRIVATE vrknob::core doctest::doctest)
+vrknob_set_warnings(vrknob_tests)
+
+# Tests that need the (gitignored) Laminar aircraft files read them from here and skip if absent.
+target_compile_definitions(vrknob_tests PRIVATE
+    VRKNOB_XP12_FILES_DIR="${PROJECT_SOURCE_DIR}/xp12_files")
+
+include("${doctest_SOURCE_DIR}/scripts/cmake/doctest.cmake")
+doctest_discover_tests(vrknob_tests)

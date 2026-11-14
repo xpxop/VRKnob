@@ -1,0 +1,15 @@
+#pragma once
+
+#define VRKNOB_VERSION_MAJOR @PROJECT_VERSION_MAJOR@
+#define VRKNOB_VERSION_MINOR @PROJECT_VERSION_MINOR@
+#define VRKNOB_VERSION_PATCH @PROJECT_VERSION_PATCH@
+#define VRKNOB_VERSION_STRING "@PROJECT_VERSION@"
+
+#include <string_view>
+
+namespace vrknob {
+
+/// Human-readable version, e.g. "0.1.0".
+std::string_view version_string() noexcept;
+
+} // namespace vrknob

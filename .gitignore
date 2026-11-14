@@ -1,0 +1,16 @@
+# X-Plane SDK (local copy, not redistributed)
+XPSDK430/
+
+# Files from XP12 tests (copyrighted Laminar content, logs)
+xp12_files/
+
+# Build output
+build/
+dist/
+
+# Tooling caches / local config
+.cache/
+compile_commands.json
+CMakeUserPresets.json
+.vscode/
+!.vscode/settings.json
