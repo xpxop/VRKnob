@@ -2,20 +2,20 @@
 
 > **Living document.** Claude updates the status sections whenever a step finishes, a test result comes in, or the plan changes, and tells the user each time. Working rules and build commands are in `CLAUDE.md`.
 
-## Status at a glance (last updated 2026-11-14, Step 2 done, Step 4 next)
+## Status at a glance (last updated 2026-11-14, Milestone 1 (MVP) done, Milestone 2 next)
 
 | Step | What | State |
 | --- | --- | --- |
 | 1 | Toolchain + scaffold (CMake/Ninja presets, clang-cl + xwin cross build, minimal plugin) | ✅ done: builds on Linux; plugin loads in X-Plane 12.4.3 on Windows, VR enter/exit seen |
 | 2 | Spike A: head pose in VR (`headprobe`) | ✅ done: gaze = `pilots_head_*` (HMD pose, CG-relative); 15 aimed marks, mean error 0.5°, max 1.1°, no bias; instance overlays work in VR and desktop |
 | 3 | Spike B: OBJ8/ACF parser + `obj8dump`, checked against the C172 | ✅ done; verified in the sim (172 ms, 42/42 objects, 155 manipulators) |
-| 4 | Milestone 1 MVP (C172, desktop then VR) | ▶ 4a–4c ✅; 4d: info window ✅ verified; smoke test: first run failed on timing (fixed), rerun pending |
-| 5+ | Milestones 2–5 (animation, all manipulator types, marker, profiles, eye tracking, polish) | ⬜ |
+| 4 | Milestone 1 MVP (C172, desktop then VR) | ✅ done: gaze targeting, highlight/cross, lock, encoder actuation, info window, push-to-lock; smoke test passes in the sim (12/12) |
+| 5+ | Milestones 2–5 (profiles, animation, all manipulator types, more aircraft, eye tracking, polish) | ⬜ M2 next |
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
-1. **User:** rerun the smoke script (`X-Plane.exe --script="Resources/plugins/VRKnob/sim-tests/c172_smoke.txt"`) and put `Log.txt` (and any `Expected *.png`) into `xp12_files/`.
-2. **Claude:** close Milestone 1 (MVP), then Milestone 2, starting with the per-aircraft profile (see Later milestones).
+1. **Claude:** propose the Milestone 2 plan (order and sub-steps, starting with the per-aircraft profile) for the user's OK.
+2. **User:** rerun `sim-tests/c172_smoke.txt` after larger changes (regression check).
 
 ### Status log
 - **2026-11-14:** Project laid out. MSFS put on hold, X-Plane first. The SDK docs (`XPSDK430/XPlane-Plugin-SDK.md`) and the C172 files were reviewed, and their findings are folded into this plan (§3, §4). Toolchain set up: clang/lld 20, ninja and xwin. clang 18 was rejected because the current MSVC STL needs clang ≥ 19.
@@ -163,6 +163,15 @@
     - It **failed its first check** `vrknob/status/ready == 1` at 32.9 s. The C172 took about 22 s to load (the sim starts flying only then), the cockpit was built at about 32.8 s, and the overlays finished loading at 33.6 s, 0.7 s too late.
     - A failed `expect` aborts the run, saves a screenshot and replay, and quits. So the rest (pose writes, `>`/`<`) is still untested.
     - Fix: wait 45 s after `acf` and 10 s after the view command (README explains the timing).
+- **2026-11-14:** **Smoke test passes in the sim; Milestone 1 (MVP) done.** Rerun (`xp12_files/Log.txt`): **12/12 `expect`s succeeded**, 0 failed.
+  - Writing `pilots_head_*` from a script does steer VRKnob's gaze in the 3D cockpit: FOCUS on the heading bug, baro and battery, all direct hits.
+  - `>`/`<` work in `expect`.
+  - Results:
+    - heading bug 100 → 103 with 3 × cw, then unlocked after the timeout;
+    - baro push = 29.921 inHg;
+    - battery cw on / ccw off;
+    - toggle off: `INPUT cw ignored: targeting off`, nothing changed.
+  - The whole run takes about 77 s, including the sim load.
 
 ---
 
@@ -349,7 +358,7 @@ Presets, toolchain, SDK module, core lib with version, doctest, and a minimal pl
 - In-sim check (pending): the plugin parses the aircraft on load and logs `aircraft parsed in … ms: N/N objects, M manipulators`.
 - Moved to Step 4: the synthetic gaze test (ray from the pilot eye to each MVP manipulator's centroid must pick it), because it needs the TargetResolver.
 
-### Step 4: Milestone 1 MVP (C172)
+### Step 4: Milestone 1 MVP (C172) ✅
 Split so that **target selection is tested in the sim before anything is actuated**. All tunables live in one `Settings` struct (`core/settings.h`) now; a settings file and UI follow in M5.
 
 **4a: core (host only, unit tests)** ✅
@@ -421,7 +430,7 @@ Split so that **target selection is tested in the sim before anything is actuate
   4. Push-to-lock mode: hold `vrknob/hold`, look at a knob, release, then turn while looking elsewhere.
   5. Note anything that turns the wrong way, does nothing, or locks the wrong control; then send `Log.txt`.
 
-**4d: feedback + regression** ▶ built, waiting for test
+**4d: feedback + regression** ✅
 - VR info window (label, value, lock countdown).
 - `sim-tests/c172_smoke.txt`.
 - **User test protocol:**
