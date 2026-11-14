@@ -31,8 +31,19 @@ Mat4 world_to_aircraft(const AircraftPose& p);
 struct CameraPose {
     Vec3 position; ///< eye position in the modelview's world frame
     Vec3 forward;  ///< unit view direction (-z of the eye) in that frame
+    Vec3 right;    ///< unit +x of the eye in that frame
+    Vec3 up;       ///< unit +y of the eye in that frame
 };
 CameraPose camera_from_modelview(const float m[16]);
+
+/// X-Plane draw_call_type values for VR stereo rendering.
+inline constexpr int kDrawMono = 1;
+inline constexpr int kDrawLeftEye = 3;
+inline constexpr int kDrawRightEye = 4;
+
+/// Centre between the eyes, given one eye's pose, which eye it is and the IPD (metres).
+/// For mono rendering (or ipd <= 0) the eye position itself is returned.
+Vec3 head_center(const CameraPose& eye, int draw_call_type, double ipd);
 
 /// Inverse of a rigid (rotation + translation) transform.
 Mat4 rigid_inverse(const Mat4& m);

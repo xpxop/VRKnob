@@ -7,7 +7,7 @@
 | Step | What | State |
 | --- | --- | --- |
 | 1 | Toolchain + scaffold (CMake/Ninja presets, clang-cl + xwin cross build, minimal plugin) | ✅ done: builds on Linux; plugin loads in X-Plane 12.4.3 on Windows, VR enter/exit seen |
-| 2 | Spike A: head pose in VR (`headprobe`) | ▶ built; waiting for the user's VR + desktop test log |
+| 2 | Spike A: head pose in VR (`headprobe`) | ▶ reticle + target highlight added after first VR try; waiting for the test log |
 | 3 | Spike B: OBJ8/ACF parser + `obj8dump`, checked against the C172 | ✅ done; verified in the sim (172 ms, 42/42 objects, 155 manipulators) |
 | 4 | Milestone 1 MVP (C172, desktop then VR) | ⬜ |
 | 5+ | Milestones 2–5 (animation, all manipulator types, marker, profiles, eye tracking, polish) | ⬜ |
@@ -36,6 +36,11 @@
   - New: `core/frames` (aircraft↔world transforms from local_xyz + psi/theta/phi, camera pose from modelview, heading/pitch → direction; 6 tests) and `xplane/src/headprobe.*` plus `dataref.h`.
   - New `Plugins > VRKnob` menu.
   - Fix: `XPLM302` was missing from the SDK defines; `xplm_Phase_Modern3D` needs it.
+- **2026-11-14:** First VR try. Aiming at a control without a visual reference was impractical, and no log was produced. Added visual aids, drawn with OpenGL from the Modern3D callback (`xplane/src/gl_draw.*`; links `opengl32`/libGL):
+  - **Green head-locked reticle** at the centre of the HMD view. It's computed from the per-eye modelview, so it follows the headset by construction. It sits at the head centre (eye position ± IPD/2, with IPD measured from the left/right eye pair), at the target's distance, so both eyes converge on it.
+  - **Pulsing highlight** of the next target for both frame hypotheses: **yellow** = OBJ frame is the aircraft frame, **magenta** = OBJ = aircraft + CG offset.
+  - The desktop window crosshair is gone; the reticle covers desktop too.
+  - New core helper `head_center()` with a test (24 tests).
 
 ---
 
@@ -190,17 +195,21 @@ Presets, toolchain, SDK module, core lib with version, doctest, and a minimal pl
 
   Marks also log the raw modelview matrices and every VR/head dataref found by introspection (`HP DREF` list on start).
 - The live window shows the same errors for the next target. When you look straight at a target, the right source/hypothesis drops to about 0°.
+- Overlays (reticle, highlight) are drawn with OpenGL in the same Modern3D callback (`xplane/src/gl_draw.*`). Fallback if they don't show up in VR: `XPLMInstance` OBJs.
+
+**Visual aids** (while the probe is active):
+- a **green cross** fixed at the centre of the headset (or screen) view;
+- the **next target highlighted**, pulsing, in **yellow** (hypothesis "OBJ = aircraft frame") and **magenta** (hypothesis "OBJ relative to CG"). Normally only one sits on the real control.
 
 **User protocol** (C172; cold and dark is fine):
 1. Bind `vrknob/headprobe/mark` (and optionally `toggle`) to a joystick button. The menu works too, but a button is easier in VR.
 2. **VR:**
-   - Start the probe (menu or toggle).
-   - Look straight at each target so it sits in the centre of your view, and press mark. Targets: ① heading bug knob, ② OBS1 knob, ③ baro knob, ④ battery switch, ⑤ fuel selector (floor, between the seats).
-   - The window shows which one is next. Do the round **twice**: marks 1–10.
-3. **Desktop 3D cockpit:**
-   - Leave VR and press `reset`, so the targets start again at ①.
-   - Use mouse-look to put the green `+` on each target and mark it. One round: marks 11–15.
-4. Stop the probe and copy `Log.txt` into `xp12_files/`.
+   - Start the probe.
+   - **Note which colour (yellow/magenta) sits on the heading bug knob**, and whether the cross looks single, not doubled.
+   - Put the green cross on the highlighted control and press mark; the highlight moves to the next target. Targets: ① heading bug knob, ② OBS1 knob, ③ baro knob, ④ battery switch, ⑤ fuel selector (floor, between the seats).
+   - Do the round **twice**: marks 1–10.
+3. **Desktop 3D cockpit:** leave VR and press `reset`. Put the green cross on each highlighted target with mouse-look and mark it. One round: marks 11–15.
+4. Stop the probe, copy `Log.txt` into `xp12_files/`, and report the colour observation.
 
 **Outcome:** which source follows the HMD; the `obj` or `cg` hypothesis (or the residual offset to fit); and the typical aiming error, which sizes the snap cone.
 

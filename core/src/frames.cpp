@@ -44,7 +44,16 @@ CameraPose camera_from_modelview(const float m[16]) {
     CameraPose c;
     c.position = inv.transform_point({0, 0, 0});
     c.forward = normalize(inv.transform_dir({0, 0, -1}));
+    c.right = normalize(inv.transform_dir({1, 0, 0}));
+    c.up = normalize(inv.transform_dir({0, 1, 0}));
     return c;
+}
+
+Vec3 head_center(const CameraPose& eye, int draw_call_type, double ipd) {
+    if (ipd <= 0) return eye.position;
+    if (draw_call_type == kDrawLeftEye) return eye.position + eye.right * (ipd / 2);
+    if (draw_call_type == kDrawRightEye) return eye.position - eye.right * (ipd / 2);
+    return eye.position;
 }
 
 } // namespace vrknob

@@ -3,9 +3,18 @@ add_library(vrknob_xplane SHARED
     src/plugin.cpp
     src/log.cpp
     src/aircraft_loader.cpp
-    src/headprobe.cpp)
+    src/headprobe.cpp
+    src/gl_draw.cpp)
 
 target_link_libraries(vrknob_xplane PRIVATE vrknob::core XPLM::SDK)
+
+# OpenGL for 3D overlays (drawn from xplm_Phase_Modern3D; works under Vulkan via X-Plane's interop).
+if(WIN32)
+    target_link_libraries(vrknob_xplane PRIVATE opengl32)
+elseif(UNIX AND NOT APPLE)
+    find_package(OpenGL REQUIRED)
+    target_link_libraries(vrknob_xplane PRIVATE OpenGL::GL)
+endif()
 vrknob_set_warnings(vrknob_xplane)
 
 # Fat-plugin layout (SDK 3.0+): VRKnob/<platform>_x64/VRKnob.xpl

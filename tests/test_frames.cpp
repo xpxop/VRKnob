@@ -61,3 +61,22 @@ TEST_CASE("camera pose from a modelview matrix") {
     CHECK(c.position.z == doctest::Approx(3).epsilon(1e-5));
     CHECK(c.forward.x == doctest::Approx(1).epsilon(1e-5));
 }
+
+TEST_CASE("head centre lies between the two eyes") {
+    // Head at (0,1,0) looking north; eyes 64 mm apart along +x.
+    const double ipd = 0.064;
+    auto eye_pose = [](double x) {
+        const Mat4 mv = rigid_inverse(Mat4::translation({x, 1, 0}));
+        float f[16];
+        for (int i = 0; i < 16; ++i) f[i] = static_cast<float>(mv.m[i]);
+        return camera_from_modelview(f);
+    };
+    const CameraPose left = eye_pose(-ipd / 2), right = eye_pose(ipd / 2);
+    CHECK(left.right.x == doctest::Approx(1));
+    CHECK(left.up.y == doctest::Approx(1));
+    const Vec3 cl = head_center(left, kDrawLeftEye, ipd);
+    const Vec3 cr = head_center(right, kDrawRightEye, ipd);
+    CHECK(cl.x == doctest::Approx(0).epsilon(1e-6));
+    CHECK(cr.x == doctest::Approx(0).epsilon(1e-6));
+    CHECK(head_center(left, kDrawMono, ipd) == left.position);
+}

@@ -40,6 +40,7 @@ ctest --preset tests
 - Log through `vrknob::xp::log(...)` (`xplane/src/log.h`). Every line is prefixed `VRKnob: ` so it's easy to grep in Log.txt.
 - Read datarefs through `vrknob::xp::Dataref` (`xplane/src/dataref.h`). Plugin commands use the prefix `vrknob/` and also get an item in the `Plugins > VRKnob` menu (created in `plugin.cpp`).
 - Draw callbacks (especially `xplm_Phase_Modern3D`) are expensive. Register them only while they're actually needed, as the head probe does.
+- 3D overlays use immediate-mode OpenGL through `xplane/src/gl_draw.h` (`gl::WorldScope` loads X-Plane's projection/modelview from the draw-callback datarefs, with depth test off). Draw only inside `xplm_Phase_Modern3D`; never touch instances or datarefs-for-writing there.
 - Paths coming from X-Plane can mix `\` and `/`; always handle both.
 - Tests use doctest (`tests/`). Tests that need `xp12_files/` must skip when the files are absent. Hand-written fixtures go in `tests/fixtures/`.
 - The parsers must be as lenient as X-Plane: real files contain malformed numbers and optional fields. Warn, don't fail.

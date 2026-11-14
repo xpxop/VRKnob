@@ -1,6 +1,7 @@
 #include "headprobe.h"
 
 #include "dataref.h"
+#include "gl_draw.h"
 #include "log.h"
 #include "vrknob/frames.h"
 #include "vrknob/obj8.h"
@@ -13,6 +14,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cctype>
 #include <format>
 #include <map>
@@ -64,6 +66,18 @@ struct ModelviewSample {
     std::array<float, 16> raw{};
 };
 
+/// Rest-pose geometry of a probe target in the OBJ frame.
+struct TargetGeom {
+    std::vector<Triangle> tris;
+    Sphere bounds;
+};
+
+constexpr gl::Color kReticleColor{0.2f, 1.0f, 0.2f, 0.95f};
+constexpr gl::Color kObjColor{1.0f, 0.9f, 0.1f, 1.0f};   // yellow: OBJ frame == aircraft frame
+constexpr gl::Color kCgColor{1.0f, 0.2f, 1.0f, 1.0f};    // magenta: OBJ = aircraft + CG offset
+constexpr double kReticleArmDeg = 1.0;
+constexpr double kDefaultReticleDistance = 0.7;
+
 } // namespace
 
 struct HeadProbe::Impl {
@@ -71,7 +85,6 @@ struct HeadProbe::Impl {
     XPLMCommandRef cmd_toggle = nullptr, cmd_mark = nullptr, cmd_reset = nullptr;
     XPLMFlightLoopID loop = nullptr;
     XPLMWindowID window = nullptr;
-    XPLMWindowID crosshair = nullptr;
     bool draw_cb_registered = false;
 
     // --- datarefs
@@ -87,6 +100,7 @@ struct HeadProbe::Impl {
         phi{"sim/flightmodel/position/phi"};
     // Only valid inside draw callbacks:
     Dataref modelview{"sim/graphics/view/modelview_matrix"};
+    Dataref projection{"sim/graphics/view/projection_matrix"};
     Dataref draw_call_type{"sim/graphics/view/draw_call_type"};
     Dataref world_render_type{"sim/graphics/view/world_render_type"};
     std::vector<Dataref> discovered; ///< VR/head datarefs found by introspection, sampled at marks
@@ -97,10 +111,11 @@ struct HeadProbe::Impl {
     int next_target = 0;
     int mark_count = 0;
     std::shared_ptr<const AircraftModel> model;
-    std::array<std::optional<Vec3>, kTargets.size()> target_centers{};
+    std::array<std::optional<TargetGeom>, kTargets.size()> targets{};
     Vec3 cg_offset;                 ///< (0, cgY, cgZ) in metres, OBJ = aircraft + cg_offset (hypothesis)
     std::optional<Vec3> pilot_eye;  ///< _pe_xyz in metres
     std::map<int, ModelviewSample> mv; ///< by draw_call_type
+    double ipd = 0;                    ///< metres, from the last left/right eye pair
     std::string last_sample_line;
     std::vector<std::string> window_lines;
 
@@ -122,12 +137,16 @@ struct HeadProbe::Impl {
     std::string error_summary(int target, const std::vector<Source>& srcs, bool compact) const;
     void sample(bool is_mark);
     void do_mark();
+    void draw_overlay(int draw_type, const ModelviewSample& eye, const float proj[16]);
+    [[nodiscard]] std::optional<Vec3> target_center(int t) const {
+        const auto& g = targets[static_cast<std::size_t>(t)];
+        return g ? std::optional<Vec3>(g->bounds.center) : std::nullopt;
+    }
 
     static int command_cb(XPLMCommandRef cmd, XPLMCommandPhase phase, void* refcon);
     static float loop_cb(float, float, int, void* refcon);
     static int draw3d_cb(XPLMDrawingPhase, int, void* refcon);
     static void draw_window_cb(XPLMWindowID id, void* refcon);
-    static void draw_crosshair_cb(XPLMWindowID id, void* refcon);
     static int click_cb(XPLMWindowID, int, int, XPLMMouseStatus, void*) { return 0; }
     static void key_cb(XPLMWindowID, char, XPLMKeyFlags, char, void*, int) {}
     static XPLMCursorStatus cursor_cb(XPLMWindowID, int, int, void*) { return xplm_CursorDefault; }
@@ -165,7 +184,7 @@ HeadProbe::Impl::~Impl() {
 void HeadProbe::Impl::find_datarefs() {
     for (Dataref* d : {&vr_enabled, &view_type, &head_x, &head_y, &head_z, &head_psi, &head_the,
                        &head_phi, &local_x, &local_y, &local_z, &psi, &theta, &phi, &modelview,
-                       &draw_call_type, &world_render_type}) {
+                       &projection, &draw_call_type, &world_render_type}) {
         if (!d->find()) log("HP missing dataref {}", d->name());
     }
 }
@@ -205,7 +224,7 @@ void HeadProbe::Impl::discover_datarefs() {
 
 void HeadProbe::Impl::set_model(std::shared_ptr<const AircraftModel> m) {
     model = std::move(m);
-    target_centers.fill(std::nullopt);
+    targets.fill(std::nullopt);
     cg_offset = {};
     pilot_eye.reset();
     if (!model) return;
@@ -216,19 +235,19 @@ void HeadProbe::Impl::set_model(std::shared_ptr<const AircraftModel> m) {
         if (!o.ok() || o.obj.manips.empty()) continue;
         const auto geo = build_manip_geometry(o.obj, zero_value);
         for (std::size_t t = 0; t < kTargets.size(); ++t) {
-            if (target_centers[t]) continue;
+            if (targets[t]) continue;
             for (std::size_t i = 0; i < o.obj.manips.size(); ++i) {
                 const auto& man = o.obj.manips[i];
                 if (!man.commands.empty() && man.commands.front() == kTargets[t].command &&
                     !geo[i].triangles.empty()) {
-                    target_centers[t] = geo[i].bounds.center;
+                    targets[t] = TargetGeom{geo[i].triangles, geo[i].bounds};
                     break;
                 }
             }
         }
     }
     int found = 0;
-    for (const auto& c : target_centers) found += c ? 1 : 0;
+    for (const auto& g : targets) found += g ? 1 : 0;
     log("HP {} of {} probe targets found in this aircraft", found, kTargets.size());
 }
 
@@ -260,7 +279,7 @@ std::vector<Source> HeadProbe::Impl::sources() const {
 
 std::string HeadProbe::Impl::error_summary(int target, const std::vector<Source>& srcs,
                                            bool compact) const {
-    const auto& c = target_centers[static_cast<std::size_t>(target)];
+    const auto c = target_center(target);
     if (!c) return "no target geometry";
     std::string s;
     for (const auto& src : srcs) {
@@ -299,6 +318,8 @@ void HeadProbe::Impl::sample(bool is_mark) {
                                        v3({head_x.get(), head_y.get(), head_z.get()}),
                                        head_psi.get(), head_the.get()));
     window_lines.push_back(std::format("cam  hdg {:.1f} pitch {:.1f}", cam.heading, cam.pitch));
+    window_lines.push_back(std::format("green + = view centre, yellow = obj frame, magenta = cg frame"
+                                       "   ipd={:.1f} mm", ipd * 1000));
     window_lines.push_back("error to target (deg) obj/cg:");
     window_lines.push_back(error_summary(next_target, srcs, true));
     (void)is_mark;
@@ -308,7 +329,7 @@ void HeadProbe::Impl::do_mark() {
     if (!active) set_active(true);
     ++mark_count;
     const int t = next_target;
-    const auto& c = target_centers[static_cast<std::size_t>(t)];
+    const auto c = target_center(t);
     const auto srcs = sources();
     log("MARK {} target={} \"{}\" center={}{}", mark_count, t + 1,
         kTargets[static_cast<std::size_t>(t)].label, c ? v3(*c) : std::string("n/a"),
@@ -377,19 +398,9 @@ void HeadProbe::Impl::create_windows() {
     p.left = l + 50;
     p.top = t - 100;
     p.right = p.left + 560;
-    p.bottom = p.top - 150;
+    p.bottom = p.top - 170;
     window = XPLMCreateWindowEx(&p);
     XPLMSetWindowTitle(window, "VRKnob head probe");
-
-    // Desktop-only centre crosshair (no decoration -> clicks pass through).
-    const int cx = (l + r) / 2, cy = (t + b) / 2;
-    p.drawWindowFunc = draw_crosshair_cb;
-    p.decorateAsFloatingWindow = xplm_WindowDecorationNone;
-    p.left = cx - 15;
-    p.right = cx + 15;
-    p.top = cy + 15;
-    p.bottom = cy - 15;
-    crosshair = XPLMCreateWindowEx(&p);
 
     place_window(vr_enabled.geti() != 0);
 }
@@ -398,19 +409,16 @@ void HeadProbe::Impl::place_window(bool vr) {
     if (!window) return;
     if (vr) {
         XPLMSetWindowPositioningMode(window, xplm_WindowVR, -1);
-        XPLMSetWindowGeometryVR(window, 560, 150);
+        XPLMSetWindowGeometryVR(window, 560, 170);
     } else {
         XPLMSetWindowPositioningMode(window, xplm_WindowPositionFree, -1);
     }
-    if (crosshair) XPLMSetWindowIsVisible(crosshair, vr ? 0 : 1);
 }
 
 void HeadProbe::Impl::destroy_windows() {
-    for (XPLMWindowID* w : {&window, &crosshair}) {
-        if (*w) {
-            XPLMDestroyWindow(*w);
-            *w = nullptr;
-        }
+    if (window) {
+        XPLMDestroyWindow(window);
+        window = nullptr;
     }
 }
 
@@ -445,8 +453,65 @@ int HeadProbe::Impl::draw3d_cb(XPLMDrawingPhase, int, void* refcon) {
     std::copy(m.begin(), m.end(), s.raw.begin());
     s.pose = camera_from_modelview(s.raw.data());
     s.time = XPLMGetElapsedTime();
-    self->mv[self->draw_call_type.geti()] = s;
+    const int type = self->draw_call_type.geti();
+    self->mv[type] = s;
+
+    // IPD from the latest left/right pair (both eyes are rendered in the same frame).
+    if (type == kDrawRightEye) {
+        auto left = self->mv.find(kDrawLeftEye);
+        if (left != self->mv.end() && s.time - left->second.time < 0.05)
+            self->ipd = length(s.pose.position - left->second.pose.position);
+    }
+
+    std::vector<float> proj;
+    if (self->projection.get_floats(proj, 16) == 16) self->draw_overlay(type, s, proj.data());
     return 1;
+}
+
+void HeadProbe::Impl::draw_overlay(int draw_type, const ModelviewSample& eye, const float proj[16]) {
+    const CameraPose& cam = eye.pose;
+    const Mat4 a2w = aircraft_to_world(aircraft_pose());
+    const Vec3 head = head_center(cam, draw_type, ipd);
+
+    gl::WorldScope scope(proj, eye.raw.data());
+
+    // Target highlight for both frame hypotheses.
+    double distance = kDefaultReticleDistance;
+    if (const auto& g = targets[static_cast<std::size_t>(next_target)]) {
+        const double pulse = 0.5 + 0.5 * std::sin(XPLMGetElapsedTime() * 2 * kPi * 1.5);
+        struct Hyp {
+            Mat4 obj_to_world;
+            gl::Color color;
+        };
+        const Hyp hyps[] = {
+            {a2w, kObjColor},
+            {a2w * Mat4::translation(-cg_offset), kCgColor},
+        };
+        for (const auto& h : hyps) {
+            std::vector<Triangle> tris;
+            tris.reserve(g->tris.size());
+            for (const auto& t : g->tris)
+                tris.push_back({h.obj_to_world.transform_point(t.a),
+                                h.obj_to_world.transform_point(t.b),
+                                h.obj_to_world.transform_point(t.c)});
+            gl::Color fill = h.color;
+            fill.a = static_cast<float>(0.25 + 0.35 * pulse);
+            gl::triangles(tris, fill);
+            const Vec3 c = h.obj_to_world.transform_point(g->bounds.center);
+            gl::circle(c, cam.right, cam.up, g->bounds.radius * 1.3 + 0.005, h.color, 3.0f);
+        }
+        const double d = length(a2w.transform_point(g->bounds.center) - head);
+        if (d > 0.2 && d < 3.0) distance = d;
+    }
+
+    // Head-locked reticle at the target's distance, so both eyes converge on it.
+    const Vec3 p = head + cam.forward * distance;
+    const double arm = distance * std::tan(deg_to_rad(kReticleArmDeg));
+    const double gap = arm * 0.3;
+    gl::lines({p + cam.right * gap, p + cam.right * arm, p - cam.right * gap, p - cam.right * arm,
+               p + cam.up * gap, p + cam.up * arm, p - cam.up * gap, p - cam.up * arm},
+              kReticleColor, 3.0f);
+    gl::disc(p, cam.right, cam.up, arm * 0.12, kReticleColor);
 }
 
 void HeadProbe::Impl::draw_window_cb(XPLMWindowID id, void* refcon) {
@@ -461,15 +526,6 @@ void HeadProbe::Impl::draw_window_cb(XPLMWindowID id, void* refcon) {
                        xplmFont_Proportional);
         y -= 18;
     }
-}
-
-void HeadProbe::Impl::draw_crosshair_cb(XPLMWindowID id, void*) {
-    XPLMSetGraphicsState(0, 0, 0, 0, 1, 1, 0);
-    int l = 0, t = 0, r = 0, b = 0;
-    XPLMGetWindowGeometry(id, &l, &t, &r, &b);
-    float green[3] = {0.2f, 1.0f, 0.2f};
-    char plus[] = "+";
-    XPLMDrawString(green, (l + r) / 2 - 4, (t + b) / 2 - 5, plus, nullptr, xplmFont_Basic);
 }
 
 // ---------------------------------------------------------------------------------------------
