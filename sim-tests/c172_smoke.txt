@@ -3,9 +3,9 @@ A
 CLI_SCRIPT
 
 acf "Aircraft/Laminar Research/Cessna 172 SP/Cessna_172SP.acf"
-wait 20
+wait 45
 command sim/view/3d_cockpit_cmnd_look
-wait 3
+wait 10
 expect vrknob/status/ready == 1
 
 dref set sim/cockpit2/autopilot/heading_dial_deg_mag_pilot 100

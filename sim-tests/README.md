@@ -24,4 +24,9 @@ sends the `vrknob/*` commands and checks the effect:
 4. battery switch: `vrknob/cw` → on, `vrknob/ccw` → off;
 5. `vrknob/toggle` off: inputs are ignored; toggled back on.
 
+Timing: the script format has no "wait until", so it waits 45 s after `acf` plus 10 s after
+switching to the 3D cockpit. On 2026-11-14 the C172 took about 22 s to load in the sim and VRKnob
+needed another ~4 s to build the cockpit and load the overlays. A failed `expect` stops the run,
+saves `Expected ….png` / `.rep` in the X-Plane folder, and quits.
+
 The script has no comments because the CLI script format doesn't document any.

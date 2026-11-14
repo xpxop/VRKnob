@@ -9,12 +9,12 @@
 | 1 | Toolchain + scaffold (CMake/Ninja presets, clang-cl + xwin cross build, minimal plugin) | ✅ done: builds on Linux; plugin loads in X-Plane 12.4.3 on Windows, VR enter/exit seen |
 | 2 | Spike A: head pose in VR (`headprobe`) | ✅ done: gaze = `pilots_head_*` (HMD pose, CG-relative); 15 aimed marks, mean error 0.5°, max 1.1°, no bias; instance overlays work in VR and desktop |
 | 3 | Spike B: OBJ8/ACF parser + `obj8dump`, checked against the C172 | ✅ done; verified in the sim (172 ms, 42/42 objects, 155 manipulators) |
-| 4 | Milestone 1 MVP (C172, desktop then VR) | ▶ 4a–4c ✅; 4d (info window, sim smoke test) built, waiting for the in-sim test |
+| 4 | Milestone 1 MVP (C172, desktop then VR) | ▶ 4a–4c ✅; 4d: info window ✅ verified; smoke test: first run failed on timing (fixed), rerun pending |
 | 5+ | Milestones 2–5 (animation, all manipulator types, marker, profiles, eye tracking, polish) | ⬜ |
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
-1. **User:** run the Step 4d test (§8, 4d protocol): the info window in VR and on the desktop, and the smoke script; then put `Log.txt` into `xp12_files/`.
+1. **User:** rerun the smoke script (`X-Plane.exe --script="Resources/plugins/VRKnob/sim-tests/c172_smoke.txt"`) and put `Log.txt` (and any `Expected *.png`) into `xp12_files/`.
 2. **Claude:** close Milestone 1 (MVP), then Milestone 2, starting with the per-aircraft profile (see Later milestones).
 
 ### Status log
@@ -156,6 +156,13 @@
     - toggle off ignores input.
 
     Unverified assumptions: X-Plane keeps written `pilots_head_*` values in the 3D cockpit view, and the CLI script supports `>`/`<` in `expect` and blank lines.
+- **2026-11-14:** Step 4d in-sim results.
+  - **Info window works well** in VR and on the desktop (user; `xp12_files/Log_manual_test.txt`: 149 actions, locks/timeouts, both modes, toggle, VR enter/exit, no warnings).
+  - **Smoke test, first run** (`xp12_files/Log.txt` + `Expected vrknobstatusready == 1.png/.rep`):
+    - The script was accepted: the header, blank lines and `acf` parse.
+    - It **failed its first check** `vrknob/status/ready == 1` at 32.9 s. The C172 took about 22 s to load (the sim starts flying only then), the cockpit was built at about 32.8 s, and the overlays finished loading at 33.6 s, 0.7 s too late.
+    - A failed `expect` aborts the run, saves a screenshot and replay, and quits. So the rest (pose writes, `>`/`<`) is still untested.
+    - Fix: wait 45 s after `acf` and 10 s after the view command (README explains the timing).
 
 ---
 
