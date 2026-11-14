@@ -40,7 +40,8 @@ ctest --preset tests
 - Log through `vrknob::xp::log(...)` (`xplane/src/log.h`). Every line is prefixed `VRKnob: ` so it's easy to grep in Log.txt.
 - Read datarefs through `vrknob::xp::Dataref` (`xplane/src/dataref.h`). Plugin commands use the prefix `vrknob/` and also get an item in the `Plugins > VRKnob` menu (created in `plugin.cpp`).
 - Draw callbacks (especially `xplm_Phase_Modern3D`) are expensive. Register them only while they're actually needed, as the head probe does.
-- 3D overlays use immediate-mode OpenGL through `xplane/src/gl_draw.h` (`gl::WorldScope` loads X-Plane's projection/modelview from the draw-callback datarefs, with depth test off). Draw only inside `xplm_Phase_Modern3D`; never touch instances or datarefs-for-writing there.
+- **3D overlays use XPLMInstance**, not OpenGL: OpenGL drawing from `xplm_Phase_Modern3D` showed nothing in X-Plane 12 Vulkan/VR. Generate OBJ/PNG at runtime with `core/obj_writer.h` into `<plugin>/generated/`, load them with a path **relative to the X-Plane folder** and **unique per generation** (X-Plane caches objects by path), and position instances from a flight loop.
+- **Gaze/head pose:** `sim/graphics/view/pilots_head_{x,y,z,psi,the,phi}` follows the HMD in VR and is **relative to the CG** in the aircraft frame. OBJ coordinates = aircraft frame + (0, cgY, cgZ)·0.3048.
 - Paths coming from X-Plane can mix `\` and `/`; always handle both.
 - Tests use doctest (`tests/`). Tests that need `xp12_files/` must skip when the files are absent. Hand-written fixtures go in `tests/fixtures/`.
 - The parsers must be as lenient as X-Plane: real files contain malformed numbers and optional fields. Warn, don't fail.

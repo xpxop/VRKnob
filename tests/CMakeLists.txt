@@ -14,7 +14,8 @@ add_executable(vrknob_tests
     test_obj8.cpp
     test_acf.cpp
     test_c172.cpp
-    test_frames.cpp)
+    test_frames.cpp
+    test_obj_writer.cpp)
 target_link_libraries(vrknob_tests PRIVATE vrknob::core doctest::doctest)
 vrknob_set_warnings(vrknob_tests)
 

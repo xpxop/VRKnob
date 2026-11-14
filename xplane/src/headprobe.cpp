@@ -1,14 +1,18 @@
 #include "headprobe.h"
 
 #include "dataref.h"
-#include "gl_draw.h"
 #include "log.h"
 #include "vrknob/frames.h"
 #include "vrknob/obj8.h"
+#include "vrknob/obj_writer.h"
+#include "vrknob/paths.h"
 
 #include <XPLMCamera.h>
 #include <XPLMDisplay.h>
 #include <XPLMGraphics.h>
+#include <XPLMInstance.h>
+#include <XPLMPlugin.h>
+#include <XPLMScenery.h>
 #include <XPLMProcessing.h>
 #include <XPLMUtilities.h>
 
@@ -16,6 +20,8 @@
 #include <array>
 #include <cmath>
 #include <cctype>
+#include <filesystem>
+#include <fstream>
 #include <format>
 #include <map>
 #include <optional>
@@ -72,11 +78,23 @@ struct TargetGeom {
     Sphere bounds;
 };
 
-constexpr gl::Color kReticleColor{0.2f, 1.0f, 0.2f, 0.95f};
-constexpr gl::Color kObjColor{1.0f, 0.9f, 0.1f, 1.0f};   // yellow: OBJ frame == aircraft frame
-constexpr gl::Color kCgColor{1.0f, 0.2f, 1.0f, 1.0f};    // magenta: OBJ = aircraft + CG offset
-constexpr double kReticleArmDeg = 1.0;
-constexpr double kDefaultReticleDistance = 0.7;
+// Overlays are XPLMInstance objects generated at runtime (OpenGL drawing from the Modern3D
+// phase did not show up in X-Plane 12 / Vulkan / VR).
+constexpr double kReticleArm = 0.010;       // metres; ~1 deg at 0.6 m
+constexpr double kReticleGap = 0.003;
+constexpr double kReticleThickness = 0.0012;
+constexpr double kDefaultReticleDistance = 0.6;
+constexpr double kReticleDepthFactor = 0.9; // sit slightly in front of the target surface
+constexpr std::array<UV, 2> kHypColors{Palette::kYellow, Palette::kMagenta}; // obj, cg
+constexpr std::array<const char*, 2> kHypNames{"y", "m"};
+
+/// Counters to find out whether/how the Modern3D draw callback is dispatched.
+struct DrawDiag {
+    long calls = 0;
+    int last_render_type = -1;
+    int last_call_type = -1;
+    int last_matrix_count = -1;
+};
 
 } // namespace
 
@@ -84,7 +102,20 @@ struct HeadProbe::Impl {
     // --- XPLM handles
     XPLMCommandRef cmd_toggle = nullptr, cmd_mark = nullptr, cmd_reset = nullptr;
     XPLMFlightLoopID loop = nullptr;
+    XPLMFlightLoopID overlay_loop = nullptr;
     XPLMWindowID window = nullptr;
+
+    // --- overlay objects/instances
+    std::filesystem::path assets_dir;   ///< absolute
+    std::string assets_rel;             ///< relative to the X-Plane folder, '/' separators
+    bool assets_ready = false;
+    int generation = 0;
+    XPLMObjectRef reticle_obj = nullptr;
+    std::array<std::array<XPLMObjectRef, 2>, kTargets.size()> target_objs{};
+    XPLMInstanceRef reticle_inst = nullptr;
+    std::array<XPLMInstanceRef, 2> hl_inst{};
+    int hl_target = -1;
+    DrawDiag d3d;
     bool draw_cb_registered = false;
 
     // --- datarefs
@@ -100,7 +131,6 @@ struct HeadProbe::Impl {
         phi{"sim/flightmodel/position/phi"};
     // Only valid inside draw callbacks:
     Dataref modelview{"sim/graphics/view/modelview_matrix"};
-    Dataref projection{"sim/graphics/view/projection_matrix"};
     Dataref draw_call_type{"sim/graphics/view/draw_call_type"};
     Dataref world_render_type{"sim/graphics/view/world_render_type"};
     std::vector<Dataref> discovered; ///< VR/head datarefs found by introspection, sampled at marks
@@ -115,7 +145,6 @@ struct HeadProbe::Impl {
     Vec3 cg_offset;                 ///< (0, cgY, cgZ) in metres, OBJ = aircraft + cg_offset (hypothesis)
     std::optional<Vec3> pilot_eye;  ///< _pe_xyz in metres
     std::map<int, ModelviewSample> mv; ///< by draw_call_type
-    double ipd = 0;                    ///< metres, from the last left/right eye pair
     std::string last_sample_line;
     std::vector<std::string> window_lines;
 
@@ -137,7 +166,12 @@ struct HeadProbe::Impl {
     std::string error_summary(int target, const std::vector<Source>& srcs, bool compact) const;
     void sample(bool is_mark);
     void do_mark();
-    void draw_overlay(int draw_type, const ModelviewSample& eye, const float proj[16]);
+    bool prepare_assets();
+    void load_target_objects();
+    void unload_target_objects();
+    void destroy_instances();
+    void update_overlays();
+    static float overlay_loop_cb(float, float, int, void* refcon);
     [[nodiscard]] std::optional<Vec3> target_center(int t) const {
         const auto& g = targets[static_cast<std::size_t>(t)];
         return g ? std::optional<Vec3>(g->bounds.center) : std::nullopt;
@@ -173,18 +207,23 @@ HeadProbe::Impl::Impl(XPLMMenuID menu) {
     params.callbackFunc = loop_cb;
     params.refcon = this;
     loop = XPLMCreateFlightLoop(&params);
+    params.callbackFunc = overlay_loop_cb;
+    overlay_loop = XPLMCreateFlightLoop(&params);
 }
 
 HeadProbe::Impl::~Impl() {
     set_active(false);
     for (auto* c : {cmd_toggle, cmd_mark, cmd_reset}) XPLMUnregisterCommandHandler(c, command_cb, 1, this);
     if (loop) XPLMDestroyFlightLoop(loop);
+    if (overlay_loop) XPLMDestroyFlightLoop(overlay_loop);
+    unload_target_objects();
+    if (reticle_obj) XPLMUnloadObject(reticle_obj);
 }
 
 void HeadProbe::Impl::find_datarefs() {
     for (Dataref* d : {&vr_enabled, &view_type, &head_x, &head_y, &head_z, &head_psi, &head_the,
                        &head_phi, &local_x, &local_y, &local_z, &psi, &theta, &phi, &modelview,
-                       &projection, &draw_call_type, &world_render_type}) {
+                       &draw_call_type, &world_render_type}) {
         if (!d->find()) log("HP missing dataref {}", d->name());
     }
 }
@@ -224,6 +263,8 @@ void HeadProbe::Impl::discover_datarefs() {
 
 void HeadProbe::Impl::set_model(std::shared_ptr<const AircraftModel> m) {
     model = std::move(m);
+    destroy_instances();
+    unload_target_objects();
     targets.fill(std::nullopt);
     cg_offset = {};
     pilot_eye.reset();
@@ -249,6 +290,7 @@ void HeadProbe::Impl::set_model(std::shared_ptr<const AircraftModel> m) {
     int found = 0;
     for (const auto& g : targets) found += g ? 1 : 0;
     log("HP {} of {} probe targets found in this aircraft", found, kTargets.size());
+    if (assets_ready) load_target_objects();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -306,6 +348,9 @@ void HeadProbe::Impl::sample(bool is_mark) {
         v3({cam.x, cam.y, cam.z}), cam.heading, cam.pitch, cam.roll, cam.zoom, v3(ap.local), ap.psi,
         ap.theta, ap.phi);
     for (const auto& s : srcs) line += std::format(" {}:o={} d={}", s.name, v3(s.origin), v3(s.dir));
+    line += std::format(" d3d=calls:{},rt:{},dt:{},n:{} inst=r:{},h:{}", d3d.calls, d3d.last_render_type,
+                        d3d.last_call_type, d3d.last_matrix_count, reticle_inst != nullptr,
+                        hl_inst[0] != nullptr);
     log("HP {}", line);
 
     // Live view for the window.
@@ -318,8 +363,7 @@ void HeadProbe::Impl::sample(bool is_mark) {
                                        v3({head_x.get(), head_y.get(), head_z.get()}),
                                        head_psi.get(), head_the.get()));
     window_lines.push_back(std::format("cam  hdg {:.1f} pitch {:.1f}", cam.heading, cam.pitch));
-    window_lines.push_back(std::format("green + = view centre, yellow = obj frame, magenta = cg frame"
-                                       "   ipd={:.1f} mm", ipd * 1000));
+    window_lines.push_back("green + = view centre, yellow = obj frame, magenta = cg frame");
     window_lines.push_back("error to target (deg) obj/cg:");
     window_lines.push_back(error_summary(next_target, srcs, true));
     (void)is_mark;
@@ -367,12 +411,16 @@ void HeadProbe::Impl::set_active(bool on) {
         draw_cb_registered = XPLMRegisterDrawCallback(draw3d_cb, xplm_Phase_Modern3D, 0, this) != 0;
         if (!draw_cb_registered) log("HP could not register the Modern3D draw callback");
         create_windows();
+        if (prepare_assets() && !target_objs[0][0]) load_target_objects();
         XPLMScheduleFlightLoop(loop, kSampleInterval, 1);
+        XPLMScheduleFlightLoop(overlay_loop, -1.0f, 1);
         log("HP started (marks so far: {}, next target {})", mark_count, next_target + 1);
     } else {
         if (draw_cb_registered) XPLMUnregisterDrawCallback(draw3d_cb, xplm_Phase_Modern3D, 0, this);
         draw_cb_registered = false;
         XPLMScheduleFlightLoop(loop, 0, 1);
+        XPLMScheduleFlightLoop(overlay_loop, 0, 1);
+        destroy_instances();
         destroy_windows();
         mv.clear();
         log("HP stopped");
@@ -445,73 +493,158 @@ float HeadProbe::Impl::loop_cb(float, float, int, void* refcon) {
 }
 
 int HeadProbe::Impl::draw3d_cb(XPLMDrawingPhase, int, void* refcon) {
+    // Diagnostics only: record whether and how X-Plane dispatches this phase.
     auto* self = static_cast<Impl*>(refcon);
-    if (self->world_render_type.geti() != 0) return 1; // only the regular pass
+    ++self->d3d.calls;
+    self->d3d.last_render_type = self->world_render_type.geti();
+    self->d3d.last_call_type = self->draw_call_type.geti();
     ModelviewSample s;
     std::vector<float> m;
-    if (self->modelview.get_floats(m, 16) != 16) return 1;
+    self->d3d.last_matrix_count = self->modelview.get_floats(m, 16);
+    if (self->d3d.last_render_type != 0 || self->d3d.last_matrix_count != 16) return 1;
     std::copy(m.begin(), m.end(), s.raw.begin());
     s.pose = camera_from_modelview(s.raw.data());
     s.time = XPLMGetElapsedTime();
-    const int type = self->draw_call_type.geti();
-    self->mv[type] = s;
-
-    // IPD from the latest left/right pair (both eyes are rendered in the same frame).
-    if (type == kDrawRightEye) {
-        auto left = self->mv.find(kDrawLeftEye);
-        if (left != self->mv.end() && s.time - left->second.time < 0.05)
-            self->ipd = length(s.pose.position - left->second.pose.position);
-    }
-
-    std::vector<float> proj;
-    if (self->projection.get_floats(proj, 16) == 16) self->draw_overlay(type, s, proj.data());
+    self->mv[self->d3d.last_call_type] = s;
     return 1;
 }
 
-void HeadProbe::Impl::draw_overlay(int draw_type, const ModelviewSample& eye, const float proj[16]) {
-    const CameraPose& cam = eye.pose;
-    const Mat4 a2w = aircraft_to_world(aircraft_pose());
-    const Vec3 head = head_center(cam, draw_type, ipd);
+// ---------------------------------------------------------------------------------------------
+// Overlays (XPLMInstance)
 
-    gl::WorldScope scope(proj, eye.raw.data());
-
-    // Target highlight for both frame hypotheses.
-    double distance = kDefaultReticleDistance;
-    if (const auto& g = targets[static_cast<std::size_t>(next_target)]) {
-        const double pulse = 0.5 + 0.5 * std::sin(XPLMGetElapsedTime() * 2 * kPi * 1.5);
-        struct Hyp {
-            Mat4 obj_to_world;
-            gl::Color color;
-        };
-        const Hyp hyps[] = {
-            {a2w, kObjColor},
-            {a2w * Mat4::translation(-cg_offset), kCgColor},
-        };
-        for (const auto& h : hyps) {
-            std::vector<Triangle> tris;
-            tris.reserve(g->tris.size());
-            for (const auto& t : g->tris)
-                tris.push_back({h.obj_to_world.transform_point(t.a),
-                                h.obj_to_world.transform_point(t.b),
-                                h.obj_to_world.transform_point(t.c)});
-            gl::Color fill = h.color;
-            fill.a = static_cast<float>(0.25 + 0.35 * pulse);
-            gl::triangles(tris, fill);
-            const Vec3 c = h.obj_to_world.transform_point(g->bounds.center);
-            gl::circle(c, cam.right, cam.up, g->bounds.radius * 1.3 + 0.005, h.color, 3.0f);
-        }
-        const double d = length(a2w.transform_point(g->bounds.center) - head);
-        if (d > 0.2 && d < 3.0) distance = d;
+bool HeadProbe::Impl::prepare_assets() {
+    if (assets_ready) return true;
+    namespace fs = std::filesystem;
+    char xpl[1024] = {};
+    XPLMGetPluginInfo(XPLMGetMyID(), nullptr, xpl, nullptr, nullptr);
+    char sys[1024] = {};
+    XPLMGetSystemPath(sys);
+    const fs::path plugin_dir = fs::path(normalize_separators(xpl)).parent_path().parent_path();
+    assets_dir = plugin_dir / "generated";
+    std::error_code ec;
+    fs::remove_all(assets_dir, ec); // stale files from earlier sessions
+    fs::create_directories(assets_dir, ec);
+    if (ec) {
+        log("HP cannot create {}: {}", assets_dir.string(), ec.message());
+        return false;
+    }
+    assets_rel = normalize_separators(
+        fs::relative(assets_dir, fs::path(normalize_separators(sys)), ec).generic_string());
+    if (ec || assets_rel.empty() || assets_rel.starts_with("..")) {
+        log("HP plugin folder {} is not inside the X-Plane folder {}", assets_dir.string(), sys);
+        return false;
     }
 
-    // Head-locked reticle at the target's distance, so both eyes converge on it.
-    const Vec3 p = head + cam.forward * distance;
-    const double arm = distance * std::tan(deg_to_rad(kReticleArmDeg));
-    const double gap = arm * 0.3;
-    gl::lines({p + cam.right * gap, p + cam.right * arm, p - cam.right * gap, p - cam.right * arm,
-               p + cam.up * gap, p + cam.up * arm, p - cam.up * gap, p - cam.up * arm},
-              kReticleColor, 3.0f);
-    gl::disc(p, cam.right, cam.up, arm * 0.12, kReticleColor);
+    auto write = [&](const std::string& name, const void* data, std::size_t size) {
+        std::ofstream f(assets_dir / name, std::ios::binary);
+        f.write(static_cast<const char*>(data), static_cast<std::streamsize>(size));
+        return f.good();
+    };
+    const auto png = Palette::png();
+    const std::string reticle =
+        make_obj8(make_reticle(kReticleArm, kReticleGap, kReticleThickness), "palette.png",
+                  Palette::kGreen);
+    if (!write("palette.png", png.data(), png.size()) ||
+        !write("reticle.obj", reticle.data(), reticle.size())) {
+        log("HP cannot write overlay files to {}", assets_dir.string());
+        return false;
+    }
+    reticle_obj = XPLMLoadObject((assets_rel + "/reticle.obj").c_str());
+    log("HP overlay assets in {} (reticle {})", assets_rel, reticle_obj ? "loaded" : "FAILED");
+    assets_ready = reticle_obj != nullptr;
+    return assets_ready;
+}
+
+void HeadProbe::Impl::load_target_objects() {
+    unload_target_objects();
+    ++generation;
+    int loaded = 0;
+    for (std::size_t t = 0; t < kTargets.size(); ++t) {
+        if (!targets[t]) continue;
+        const auto shell = inflate(targets[t]->tris, targets[t]->bounds.center, 1.15, 0.002);
+        for (std::size_t h = 0; h < 2; ++h) {
+            const std::string name = std::format("target_g{}_t{}_{}.obj", generation, t + 1, kHypNames[h]);
+            const std::string text = make_obj8(shell, "palette.png", kHypColors[h]);
+            std::ofstream(assets_dir / name, std::ios::binary) << text;
+            target_objs[t][h] = XPLMLoadObject((assets_rel + "/" + name).c_str());
+            loaded += target_objs[t][h] ? 1 : 0;
+        }
+    }
+    log("HP loaded {} target highlight objects", loaded);
+}
+
+void HeadProbe::Impl::unload_target_objects() {
+    for (auto& per : target_objs)
+        for (auto& o : per) {
+            if (o) XPLMUnloadObject(o);
+            o = nullptr;
+        }
+}
+
+void HeadProbe::Impl::destroy_instances() {
+    if (reticle_inst) XPLMDestroyInstance(reticle_inst);
+    reticle_inst = nullptr;
+    for (auto& i : hl_inst) {
+        if (i) XPLMDestroyInstance(i);
+        i = nullptr;
+    }
+    hl_target = -1;
+}
+
+void HeadProbe::Impl::update_overlays() {
+    static const char* no_datarefs[] = {nullptr};
+    const float no_data = 0;
+    XPLMCameraPosition_t cam{};
+    XPLMReadCameraPosition(&cam);
+    const AircraftPose ap = aircraft_pose();
+    const Mat4 a2w = aircraft_to_world(ap);
+    const Vec3 head{cam.x, cam.y, cam.z};
+    const Vec3 fwd = dir_from_heading_pitch(cam.heading, cam.pitch);
+
+    auto place = [&](XPLMInstanceRef inst, const Vec3& pos, double pitch, double heading, double roll) {
+        XPLMDrawInfo_t di{};
+        di.structSize = sizeof(di);
+        di.x = static_cast<float>(pos.x);
+        di.y = static_cast<float>(pos.y);
+        di.z = static_cast<float>(pos.z);
+        di.pitch = static_cast<float>(pitch);
+        di.heading = static_cast<float>(heading);
+        di.roll = static_cast<float>(roll);
+        XPLMInstanceSetPosition(inst, &di, &no_data);
+    };
+
+    // Target highlights (both frame hypotheses), aircraft-attached.
+    const auto& g = targets[static_cast<std::size_t>(next_target)];
+    if (hl_target != next_target) {
+        for (auto& i : hl_inst) {
+            if (i) XPLMDestroyInstance(i);
+            i = nullptr;
+        }
+        for (std::size_t h = 0; h < 2; ++h) {
+            XPLMObjectRef o = target_objs[static_cast<std::size_t>(next_target)][h];
+            if (o) hl_inst[h] = XPLMCreateInstance(o, no_datarefs);
+        }
+        hl_target = next_target;
+    }
+    const std::array<Vec3, 2> origins{Vec3{}, -cg_offset}; // OBJ origin in the aircraft frame
+    for (std::size_t h = 0; h < 2; ++h)
+        if (hl_inst[h]) place(hl_inst[h], a2w.transform_point(origins[h]), ap.theta, ap.psi, ap.phi);
+
+    // Head-locked reticle, just in front of the target (cg hypothesis, which the first VR log favours).
+    double distance = kDefaultReticleDistance;
+    if (g) {
+        const double d = length(a2w.transform_point(g->bounds.center - cg_offset) - head);
+        if (d > 0.2 && d < 2.0) distance = d * kReticleDepthFactor;
+    }
+    if (!reticle_inst && reticle_obj) reticle_inst = XPLMCreateInstance(reticle_obj, no_datarefs);
+    if (reticle_inst) place(reticle_inst, head + fwd * distance, cam.pitch, cam.heading, cam.roll);
+}
+
+float HeadProbe::Impl::overlay_loop_cb(float, float, int, void* refcon) {
+    auto* self = static_cast<Impl*>(refcon);
+    if (!self->active || !self->assets_ready) return 0;
+    self->update_overlays();
+    return -1.0f; // every frame
 }
 
 void HeadProbe::Impl::draw_window_cb(XPLMWindowID id, void* refcon) {

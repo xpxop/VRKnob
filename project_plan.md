@@ -7,7 +7,7 @@
 | Step | What | State |
 | --- | --- | --- |
 | 1 | Toolchain + scaffold (CMake/Ninja presets, clang-cl + xwin cross build, minimal plugin) | ✅ done: builds on Linux; plugin loads in X-Plane 12.4.3 on Windows, VR enter/exit seen |
-| 2 | Spike A: head pose in VR (`headprobe`) | ▶ reticle + target highlight added after first VR try; waiting for the test log |
+| 2 | Spike A: head pose in VR (`headprobe`) | ▶ main question answered (`pilots_head_*` follows the HMD, CG-relative). Overlays rebuilt as XPLMInstance; waiting for an aimed-marks log |
 | 3 | Spike B: OBJ8/ACF parser + `obj8dump`, checked against the C172 | ✅ done; verified in the sim (172 ms, 42/42 objects, 155 manipulators) |
 | 4 | Milestone 1 MVP (C172, desktop then VR) | ⬜ |
 | 5+ | Milestones 2–5 (animation, all manipulator types, marker, profiles, eye tracking, polish) | ⬜ |
@@ -41,6 +41,18 @@
   - **Pulsing highlight** of the next target for both frame hypotheses: **yellow** = OBJ frame is the aircraft frame, **magenta** = OBJ = aircraft + CG offset.
   - The desktop window crosshair is gone; the reticle covers desktop too.
   - New core helper `head_center()` with a test (24 tests).
+- **2026-11-14:** Second VR test (`xp12_files/Log.txt`).
+  - **No overlays were visible.** The diagnosis: the Modern3D draw callback never delivered a matrix; no `mv` source appeared in 1,584 samples. The SDK docs strongly recommend instancing for in-world markers anyway.
+  - **Key results:**
+    - **`pilots_head_*` follows the HMD in VR**: heading covers the full circle, pitch −42…+37°, roll ±21°, and the position moves.
+    - In the aircraft frame it equals `XPLMReadCameraPosition` to within 0.1 mm, with the same direction. So **the gaze ray can be taken from `pilots_head_*` in the flight loop**; no draw callback is needed. This also validates `aircraft_to_world()`.
+    - **`pilots_head_*` is CG-relative.** In the desktop default view, `pilots_head + (0, cgY, cgZ)·0.3048` = (−0.244, ~0.46, ~1.0) m, matching ACF `_pe_xyz` (−0.244, 0.460, 1.067). The SDK docs also say the aircraft matrix's origin is "the aircraft's nominal CG". → **OBJ coordinates = aircraft (CG) frame + cg_offset** (the "cg"/magenta hypothesis). Aimed marks will confirm the residual.
+    - Dataref introspection found no further HMD-pose datarefs under `sim/graphics/VR/`.
+  - **Change:** the overlays are now **XPLMInstance objects**, generated at runtime (`core/obj_writer`: OBJ8 writer, uncompressed PNG palette writer, reticle and inflated-shell geometry; 3 tests, 27 in total).
+    - They're written to `<plugin>/generated/` and loaded through a path relative to the X-Plane folder.
+    - The highlight is instanced for both hypotheses; the reticle is placed every frame from `XPLMReadCameraPosition`, 0.9 × the target distance ahead.
+    - OpenGL drawing (`gl_draw.*`) and the OpenGL link were removed.
+    - The Modern3D callback stays only as a diagnostic counter (`d3d=` in HP lines).
 
 ---
 
@@ -73,7 +85,7 @@ Neither sim gives plugins eye gaze. An OpenXR API layer would read `XR_EXT_eye_g
    - No XPLM calls in global initialisers.
    - Aircraft work runs in the first flight loop and on `PLANE_LOADED`/`PLANE_UNLOADED`/`LIVERY_LOADED`.
    - Datarefs may only be touched on the main thread; parsing (pure core code) may run on a worker thread.
-5. **Head-pose sources** to compare in Spike A:
+5. **Head-pose sources** compared in Spike A (result: `pilots_head_*` follows the HMD and is CG-relative; see the status log):
    - `sim/graphics/view/pilots_head_*`;
    - `XPLMReadCameraPosition`;
    - `modelview_matrix` inside a 3D draw callback, with `draw_call_type` 3/4 meaning the left/right eye in VR. Draw callbacks are costly, so this one is for the spike or as a fallback only.
@@ -195,9 +207,9 @@ Presets, toolchain, SDK module, core lib with version, doctest, and a minimal pl
 
   Marks also log the raw modelview matrices and every VR/head dataref found by introspection (`HP DREF` list on start).
 - The live window shows the same errors for the next target. When you look straight at a target, the right source/hypothesis drops to about 0°.
-- Overlays (reticle, highlight) are drawn with OpenGL in the same Modern3D callback (`xplane/src/gl_draw.*`). Fallback if they don't show up in VR: `XPLMInstance` OBJs.
+- Overlays (reticle, highlight) are XPLMInstance objects whose OBJ/PNG files are generated at runtime. OpenGL drawing from Modern3D produced nothing in X-Plane 12 Vulkan; the callback is kept only as a diagnostic counter.
 
-**Visual aids** (while the probe is active):
+**Visual aids** (while the probe is active; XPLMInstance objects generated into `dist/VRKnob/generated/` at runtime):
 - a **green cross** fixed at the centre of the headset (or screen) view;
 - the **next target highlighted**, pulsing, in **yellow** (hypothesis "OBJ = aircraft frame") and **magenta** (hypothesis "OBJ relative to CG"). Normally only one sits on the real control.
 
