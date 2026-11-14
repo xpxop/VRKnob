@@ -46,7 +46,8 @@ double drag_step(const Manipulator& m, double a, double b) {
 
 } // namespace
 
-std::vector<Action> plan_actions(const Manipulator& m, Input in, const ValueFn& current, double step) {
+std::vector<Action> plan_actions(const Manipulator& m, Input in, const ValueFn& current, double step,
+                                 double scale) {
     const bool turn = in == Input::Cw || in == Input::Ccw;
     switch (m.type) {
     case ManipType::CommandKnob:
@@ -74,20 +75,20 @@ std::vector<Action> plan_actions(const Manipulator& m, Input in, const ValueFn& 
         const double s = step > 0 ? step
                          : m.wheel_delta && *m.wheel_delta != 0 ? std::abs(*m.wheel_delta)
                                                                 : std::abs(param(m, 2));
-        return step_clamped(m, 0, in, s, param(m, 0), param(m, 1), current);
+        return step_clamped(m, 0, in, s * scale, param(m, 0), param(m, 1), current);
     }
     case ManipType::DragAxis:
     case ManipType::DragAxisPix: // params: dx dy dz|dx step exp, v1 v2
-        return step_clamped(m, 0, in, step > 0 ? step : drag_step(m, param(m, 3), param(m, 4)),
+        return step_clamped(m, 0, in, (step > 0 ? step : drag_step(m, param(m, 3), param(m, 4))) * scale,
                             param(m, 3), param(m, 4), current);
     case ManipType::DragRotate: // params: xyz, axis, angle1 angle2, lift, v1min v1max, v2min v2max
-        return step_clamped(m, 0, in, step > 0 ? step : drag_step(m, param(m, 9), param(m, 10)),
+        return step_clamped(m, 0, in, (step > 0 ? step : drag_step(m, param(m, 9), param(m, 10))) * scale,
                             param(m, 9), param(m, 10), current);
     case ManipType::Wrap: { // params: click hold min max
         const DataRef* d = dref(m, 0);
         if (!d || !turn) return {};
         const double lo = param(m, 2), hi = param(m, 3), range = hi - lo;
-        const double d_step = step > 0 ? step : param(m, 0);
+        const double d_step = (step > 0 ? step : param(m, 0)) * scale;
         double v = current(*d) + (in == Input::Cw ? d_step : -d_step);
         if (range > 0) {
             if (v > hi) v -= range;
@@ -156,7 +157,8 @@ InputSlot input_slot(Channel channel, Input in) {
 
 std::vector<Action> plan_input(const Control& c, const AircraftModel& model, Channel channel, Input in,
                                ConcentricPrimary concentric, int gazed_part, const ValueFn& current,
-                               int* part_out) {
+                               int* part_out, double scale) {
+    scale = std::max(1.0, scale);
     if (part_out) *part_out = -1;
     const ControlConfig& cfg = c.config;
     const bool turn = in == Input::Cw || in == Input::Ccw;
@@ -171,9 +173,10 @@ std::vector<Action> plan_input(const Control& c, const AircraftModel& model, Cha
         const ControlPart& part = c.parts[static_cast<std::size_t>(p)];
         const Manipulator& m = model.objects[static_cast<std::size_t>(part.object)]
                                    .obj.manips[static_cast<std::size_t>(part.manip)];
-        auto acts = plan_actions(m, input, current, step);
-        // Command knobs: "step" = how many times the command runs per click.
-        const auto repeat = static_cast<int>(std::lround(step));
+        const bool turning = input == Input::Cw || input == Input::Ccw;
+        auto acts = plan_actions(m, input, current, step, turning ? scale : 1.0);
+        // Command knobs: "step" = how many times the command runs per click (times acceleration).
+        const auto repeat = static_cast<int>(std::lround(std::max(1.0, step) * (turning ? scale : 1.0)));
         if (repeat > 1 && acts.size() == 1 && acts[0].kind == Action::Kind::CommandOnce)
             acts.assign(static_cast<std::size_t>(repeat), acts[0]);
         return acts;
@@ -197,11 +200,11 @@ std::vector<Action> plan_input(const Control& c, const AircraftModel& model, Cha
     case InputBinding::Kind::Command:
         if (in == Input::PushBegin) return {{Action::Kind::CommandBegin, b.command, {}, 0}};
         if (in == Input::PushEnd) return {{Action::Kind::CommandEnd, b.command, {}, 0}};
-        return std::vector<Action>(static_cast<std::size_t>(std::max(1L, std::lround(step))),
+        return std::vector<Action>(static_cast<std::size_t>(std::max(1L, std::lround(std::max(1.0, step) * scale))),
                                    Action{Action::Kind::CommandOnce, b.command, {}, 0});
     case InputBinding::Kind::Add:
         if (!press) return {};
-        return {set(b.dataref, clamp_wrap(current(b.dataref) + b.value))};
+        return {set(b.dataref, clamp_wrap(current(b.dataref) + b.value * (turn ? scale : 1.0)))};
     case InputBinding::Kind::Set:
         if (!press) return {};
         return {set(b.dataref, b.value)};

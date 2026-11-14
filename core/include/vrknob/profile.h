@@ -22,6 +22,8 @@
 //   "invert": true            swap cw/ccw (and cw2/ccw2)
 //   "step": n, "step2": n     per click: dataref delta for value knobs/levers, or how many times a
 //                             command runs for command knobs (primary / secondary channel)
+//   "accel_max", "repeat_hz", "repeat_delay_s", "debounce_s", "reverse_window_s":
+//                             encoder overrides for this control (see settings.json)
 //   "cw" "ccw" "cw2" "ccw2" "push" "push2": input binding, one of
 //       "default" | "none"
 //       { "command": "sim/..." }                      turn: once; push: held (begin/end)
@@ -61,6 +63,8 @@ struct ControlConfig {
     bool invert = false;
     double step = 0, step2 = 0; ///< 0 = manipulator default
     std::array<InputBinding, 6> inputs{};
+    /// Encoder overrides (unset = global setting).
+    std::optional<double> accel_max, repeat_hz, repeat_delay_s, debounce_s, reverse_window_s;
     bool from_profile = false;  ///< set when a profile entry selected this control
 };
 

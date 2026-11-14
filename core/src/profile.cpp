@@ -115,6 +115,18 @@ bool parse_profile(std::string_view text, Profile& out, std::vector<std::string>
             } else if (key == "ignore" || key == "invert") {
                 if (!v.is_boolean()) err = "must be true or false";
                 else (key == "ignore" ? e.config.ignore : e.config.invert) = v.get<bool>();
+            } else if (key == "accel_max" || key == "repeat_hz" || key == "repeat_delay_s" ||
+                       key == "debounce_s" || key == "reverse_window_s") {
+                if (!v.is_number() || v.get<double>() < 0) err = "must be a number >= 0";
+                else {
+                    auto& c = e.config;
+                    auto& field = key == "accel_max"        ? c.accel_max
+                                  : key == "repeat_hz"      ? c.repeat_hz
+                                  : key == "repeat_delay_s" ? c.repeat_delay_s
+                                  : key == "debounce_s"     ? c.debounce_s
+                                                            : c.reverse_window_s;
+                    field = v.get<double>();
+                }
             } else if (key == "step" || key == "step2") {
                 if (!v.is_number() || v.get<double>() < 0) err = "must be a number >= 0";
                 else (key == "step" ? e.config.step : e.config.step2) = v.get<double>();

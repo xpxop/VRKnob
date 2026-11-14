@@ -10,12 +10,12 @@
 | 2 | Spike A: head pose in VR (`headprobe`) | ✅ done: gaze = `pilots_head_*` (HMD pose, CG-relative); 15 aimed marks, mean error 0.5°, max 1.1°, no bias; instance overlays work in VR and desktop |
 | 3 | Spike B: OBJ8/ACF parser + `obj8dump`, checked against the C172 | ✅ done; verified in the sim (172 ms, 42/42 objects, 155 manipulators) |
 | 4 | Milestone 1 MVP (C172, desktop then VR) | ✅ done: gaze targeting, highlight/cross, lock, encoder actuation, info window, push-to-lock; smoke test passes in the sim (12/12) |
-| 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ▶ M2a ✅ (verified in the sim); M2b (encoder handling) next |
+| 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ▶ M2a ✅; M2b (encoder handling) built, waiting for the in-sim test |
 | 6+ | Milestones 3–5 (eye tracking, MSFS, polish) | ⬜ |
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
-1. **Claude (after the user's go):** M2b: auto-repeat while held, smoothing, acceleration (global defaults in settings.json + per-control in profiles).
+1. **User:** M2b test (Later milestones, M2b protocol) and `Log.txt` into `xp12_files/`.
 2. **User:** rerun `sim-tests/c172_smoke.txt` after larger changes (regression check).
 
 ### Status log
@@ -206,6 +206,19 @@
   - Two reloads worked; the OBS1 direction changed after the user edited the profile.
   - Push-to-flip toggled the beacon and bus 2 on/off, and switched on the generator and bus 1.
   - **Correction:** the C172 OBS1, OBS2 and DG drift knobs **already turn correctly without `invert`** (cw = `obs1_down` / `DG_sync_down` is right for these knobs). The earlier assumption that cw must run the "up" command was wrong. The inverts were removed from `profiles/Cessna_172SP.json`, including the ADF card's, which lists its commands the same way and wasn't tested. The profile now has 12 entries: 11 rocker flips + 1 ignore. **Lesson:** don't guess knob direction from command names; only add `invert` after the user reports a wrong direction.
+- **2026-11-14:** **M2b built** (host; 58 tests pass, `./build.sh all` clean; not yet tested in the sim).
+  - Core `encoder` (`EncoderFilter`, one per channel, injected time):
+    - debounce (`debounce_s`, default 0 = off);
+    - reverse-jitter drop (`reverse_window_s` 0.05 s);
+    - acceleration from the smoothed same-direction click interval: ×1 at ≥ `accel_slow_s` 0.15 s, ×`accel_max` 4 at ≤ `accel_fast_s` 0.05 s, linear in between, reset after a pause or reversal;
+    - auto-repeat while a turn command is held (`repeat_delay_s` 0.4, `repeat_hz` 10, at most 10 steps per frame).
+  - `plan_input(…, scale)`: acceleration multiplies value steps and command repeats of turns, never pushes.
+  - Profile per-control overrides: `accel_max`, `repeat_hz`, `repeat_delay_s`, `debounce_s`, `reverse_window_s`. The parameters come from the control that receives the input (locked, else in focus).
+  - Plugin:
+    - turn commands go through the filter: begin = click, continue = repeat, end = release;
+    - `ACT cw x2.5 …` shows acceleration; `INPUT cw dropped (debounce / reverse jitter)`;
+    - `settings.defaults.json` is written on every start (all keys with defaults; existing `settings.json` files don't get new keys).
+  - 5 new tests (encoder 4, acceleration in plan_input 1, plus profile parse checks).
 
 ---
 
@@ -493,7 +506,14 @@ Split so that **target selection is tested in the sim before anything is actuate
        - the info window shows `[inverted]` / `[profile: flip …]`.
     4. Edit `profiles/Cessna_172SP.json` (e.g. remove `"invert": true` from OBS1), use **Plugins > VRKnob > Reload settings and profile**, and check that OBS1 turns the other way again.
     5. Look at `profiles/templates/Cessna_172SP.json` (all controls). Optionally change `settings.json`, e.g. `"lock_timeout_s": 3`, and reload.
-  - **M2b: encoder handling:** auto-repeat while held, smoothing, acceleration (global defaults + per-control).
+  - **M2b: encoder handling** ▶ built, waiting for test: auto-repeat while held, smoothing, acceleration (global defaults + per-control). Test protocol:
+    1. Copy the new `dist/VRKnob/` (back up your profile edits first). `settings.defaults.json` appears and lists the new keys.
+    2. **Heading bug:** turn slowly (one step per click), then spin fast: the bug moves up to 4× per click, and the log shows `ACT cw x… `.
+    3. **COM volume or throttle** (value controls): same, the steps grow when spinning fast.
+    4. **Auto-repeat:** bind a plain (non-encoder) button to `vrknob/cw`, hold it on the heading bug: after 0.4 s it repeats about 10 steps per second.
+    5. **Reverse jitter:** if your encoders sometimes "tick back", the log shows `dropped` lines and the knob doesn't jump back.
+    6. **Tuning:** try `"accel_max": 1` (no acceleration) or other values in `settings.json`, reload; optionally a per-control override in the profile, e.g. `"accel_max": 8` on the heading bug.
+    7. Rerun `sim-tests/c172_smoke.txt` (its clicks are 0.3 s apart, so no acceleration) and send `Log.txt`.
   - **M2c: moving parts:** live re-posing of animated manipulators/highlights (levers, covers, `CMND=`).
   - **M2d: remaining types:** detents, `drag_xy`, vrconfig hints.
   - **M2e: Zibo mod 737-800 stress test** (+ smoke test).

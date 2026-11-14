@@ -43,6 +43,15 @@ struct Settings {
     double max_control_radius_m = 0.15;
     ConcentricPrimary concentric_primary = ConcentricPrimary::Outer;
 
+    // Encoder handling for turn inputs (see core/include/vrknob/encoder.h)
+    double debounce_s = 0.0;         ///< drop same-direction clicks closer than this (0 = off)
+    double reverse_window_s = 0.05;  ///< drop a reverse click this soon after a click (0 = off)
+    double accel_max = 4.0;          ///< step multiplier when spinning fast (1 = off)
+    double accel_slow_s = 0.15;      ///< click interval at/above which there is no acceleration
+    double accel_fast_s = 0.05;      ///< click interval at/below which the multiplier is accel_max
+    double repeat_delay_s = 0.4;     ///< held turn button: delay before auto-repeat
+    double repeat_hz = 10.0;         ///< held turn button: steps per second (0 = off)
+
     // Visual feedback
     bool highlight = true;
     Rgba focus_color{0.55f, 0.80f, 1.0f, 0.5f};  ///< light blue, 50 %

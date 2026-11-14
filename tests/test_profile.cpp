@@ -53,7 +53,7 @@ TEST_CASE("profile parsing: bindings, selectors and warnings") {
     REQUIRE(parse_profile(R"({
       "version": 1,
       "controls": [
-        { "match": "command_knob a b", "invert": true, "step": 2 },
+        { "match": "command_knob a b", "invert": true, "step": 2, "accel_max": 1, "repeat_hz": 15 },
         { "label": "Beacon", "object": "cockpit", "push": { "flip": "sim/beacon_on" },
           "cw": { "command": "sim/x" }, "ccw": "none",
           "cw2": { "dataref": "sim/v[1]", "add": 0.5, "min": 0, "max": 2, "wrap": true },
@@ -66,6 +66,9 @@ TEST_CASE("profile parsing: bindings, selectors and warnings") {
     REQUIRE(p.entries.size() == 3);
     CHECK(p.entries[0].config.invert);
     CHECK(p.entries[0].config.step == 2);
+    CHECK(p.entries[0].config.accel_max == 1);
+    CHECK(p.entries[0].config.repeat_hz == 15);
+    CHECK_FALSE(p.entries[0].config.debounce_s.has_value());
     const auto& e = p.entries[1].config;
     CHECK(p.entries[1].object == "cockpit");
     CHECK(e.inputs[static_cast<std::size_t>(InputSlot::Push)].kind == InputBinding::Kind::Flip);
@@ -164,6 +167,22 @@ TEST_CASE("plan_input: invert, step, bindings and flip") {
     CHECK(v[0].value == doctest::Approx(1.0)); // 4 wraps to 1
     c.config.inputs[static_cast<std::size_t>(InputSlot::Ccw2)].kind = InputBinding::Kind::None;
     CHECK(run(Channel::Secondary, Input::Ccw).empty());
+}
+
+TEST_CASE("plan_input: acceleration scales value steps and command repeats") {
+    AircraftModel model;
+    Manipulator m;
+    Control c = knob_control(m, model, ManipType::CommandKnob, {"sim/up", "sim/down"});
+    CHECK(plan_input(c, model, Channel::Primary, Input::Cw, ConcentricPrimary::Outer, -1, zero_value, nullptr, 3.0).size() == 3);
+    CHECK(plan_input(c, model, Channel::Primary, Input::PushBegin, ConcentricPrimary::Outer, -1, zero_value, nullptr, 3.0).empty());
+
+    AircraftModel model2;
+    Manipulator m2;
+    Control k = knob_control(m2, model2, ManipType::AxisKnob, {}, {0, 1, 0.1, 0.5}, {"sim/vol"});
+    const auto a = plan_input(k, model2, Channel::Primary, Input::Cw, ConcentricPrimary::Outer, -1,
+                              [](const DataRef&) { return 0.2; }, nullptr, 2.0);
+    REQUIRE(a.size() == 1);
+    CHECK(a[0].value == doctest::Approx(0.4));
 }
 
 TEST_CASE("plan_input: step overrides the value step of axis knobs") {

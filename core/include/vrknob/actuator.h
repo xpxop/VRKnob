@@ -39,7 +39,9 @@ struct Action {
 
 /// Actions for one input on one manipulator. `current` reads present dataref values.
 /// `step` > 0 replaces the manipulator's own step for value knobs/levers (axis, drag, wrap).
-std::vector<Action> plan_actions(const Manipulator& m, Input in, const ValueFn& current, double step = 0);
+/// `scale` multiplies the step (default or override) of value knobs/levers.
+std::vector<Action> plan_actions(const Manipulator& m, Input in, const ValueFn& current, double step = 0,
+                                 double scale = 1.0);
 
 /// Which input channel a command belongs to: 1 = vrknob/cw|ccw|push, 2 = vrknob/cw2|ccw2|push2.
 enum class Channel { Primary, Secondary };
@@ -59,8 +61,9 @@ InputSlot input_slot(Channel channel, Input in);
 /// invert -> binding override for the slot -> default (select_part + plan_actions with the
 /// configured step; command knobs repeat their command `step` times).
 /// `part_out` receives the part used by the default path (-1 for bindings).
+/// `scale` (>= 1, from encoder acceleration) multiplies value steps and command repeats of turns.
 std::vector<Action> plan_input(const Control& c, const AircraftModel& model, Channel channel, Input in,
                                ConcentricPrimary concentric, int gazed_part, const ValueFn& current,
-                               int* part_out = nullptr);
+                               int* part_out = nullptr, double scale = 1.0);
 
 } // namespace vrknob

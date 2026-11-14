@@ -39,6 +39,9 @@ Per-control fields:
 | `invert` | `true`: swap cw/ccw (and cw2/ccw2) |
 | `step`, `step2` | per click: value delta for value knobs/levers, or how many times a command runs for command knobs (primary / secondary channel) |
 | `cw` `ccw` `cw2` `ccw2` `push` `push2` | input binding (below) |
+| `accel_max` | encoder acceleration for this control: step multiplier when spinning fast (`1` = off) |
+| `repeat_hz`, `repeat_delay_s` | auto-repeat while a turn button is held: steps per second (`0` = off) and delay |
+| `debounce_s`, `reverse_window_s` | drop same-direction clicks closer than this / a reverse click this soon after a click (`0` = off) |
 
 Input bindings:
 
@@ -52,3 +55,16 @@ Input bindings:
 | `{ "flip": "x" }` | run the control's own cw action if `x` is 0, else its ccw action (push on a rocker switch) |
 
 Keys starting with `_` are ignored (notes). Problems are reported in `Log.txt` (`VRKnob: profile …`).
+
+## Global settings (`settings.json`)
+
+`settings.json` in the plugin folder holds the global defaults; `settings.defaults.json` (rewritten
+on every start) lists every key with its default value. Encoder keys:
+
+| key | default | meaning |
+| --- | --- | --- |
+| `accel_max` | 4 | step multiplier when spinning fast (1 = no acceleration) |
+| `accel_slow_s` / `accel_fast_s` | 0.15 / 0.05 | click interval for multiplier 1 / `accel_max` (linear in between) |
+| `repeat_hz` / `repeat_delay_s` | 10 / 0.4 | auto-repeat while a turn button is held (0 = off) |
+| `debounce_s` | 0 | drop same-direction clicks closer than this (bouncing contacts) |
+| `reverse_window_s` | 0.05 | drop a reverse click arriving this soon after a click (encoder jitter) |

@@ -17,7 +17,7 @@ Look at a cockpit control in VR, turn a joystick encoder, and the plugin drives 
 - **Install:** copy `dist/VRKnob/` to `C:\X-Plane 12\Resources\plugins\VRKnob\`.
 - **Test aircraft:** Laminar Cessna 172 SP (a copy is in `xp12_files/Cessna 172 SP/`). Stress test in M2e: the Zibo mod 737-800 (files will arrive in `xp12_files/`).
 - **Runtime files in the plugin folder:**
-  - `settings.json`: written with the defaults when missing;
+  - `settings.json`: written with the defaults when missing; `settings.defaults.json`: rewritten on every start with every key and its default;
   - `profiles/<acf stem>.json`: per-aircraft profile; the example `profiles/Cessna_172SP.json` and `profiles/README.md` are shipped from the repo's `profiles/`;
   - `profiles/templates/<acf stem>.json`: written on each aircraft load;
   - `generated/`: overlay objects.

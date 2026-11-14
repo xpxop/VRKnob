@@ -4,6 +4,7 @@
 #include "log.h"
 #include "vrknob/actuator.h"
 #include "vrknob/cockpit.h"
+#include "vrknob/encoder.h"
 #include "vrknob/frames.h"
 #include "vrknob/lock.h"
 #include "vrknob/obj_writer.h"
@@ -280,6 +281,7 @@ struct Controller::Impl {
         int control = -1;
     };
     std::array<Pressed, 2> pressed{};
+    std::array<EncoderFilter, 2> filters{}; ///< per channel
     std::unordered_map<std::string, XPLMCommandRef> command_cache;
     std::vector<std::string> unwritable_logged;
     XPLMInstanceRef hl_inst = nullptr;
@@ -315,7 +317,8 @@ struct Controller::Impl {
     static void draw_window_cb(XPLMWindowID id, void* refcon);
     static int status_int(void* refcon);   // refcon: StatusRef
     static float status_float(void* refcon);
-    void handle_input(Channel channel, Input in);
+    void handle_input(Channel channel, Input in, double scale = 1.0);
+    [[nodiscard]] EncoderParams target_encoder_params() const;
     void execute(const std::vector<Action>& actions);
     void release_pressed();
     void log_lock_change(const char* why);
@@ -674,7 +677,15 @@ void Controller::Impl::execute(const std::vector<Action>& actions) {
     }
 }
 
-void Controller::Impl::handle_input(Channel channel, Input in) {
+EncoderParams Controller::Impl::target_encoder_params() const {
+    // Parameters of the control that will receive the input (locked, else in focus).
+    const int c = lock.locked() ? lock.control() : gaze.control;
+    if (cockpit && c >= 0 && static_cast<std::size_t>(c) < cockpit->controls.size())
+        return encoder_params(settings, cockpit->controls[static_cast<std::size_t>(c)].config);
+    return encoder_params(settings, ControlConfig{});
+}
+
+void Controller::Impl::handle_input(Channel channel, Input in, double scale) {
     if (!cockpit || !model) return;
     const float now = XPLMGetElapsedTime();
     const char* ch = channel == Channel::Primary ? "" : "2";
@@ -704,9 +715,10 @@ void Controller::Impl::handle_input(Channel channel, Input in) {
     const Control& ctl = cockpit->controls[static_cast<std::size_t>(c)];
     int part = -1;
     const auto acts = plan_input(ctl, *model, channel, in, settings.concentric_primary, lock.gazed_part(),
-                                 read_dataref, &part);
+                                 read_dataref, &part, scale);
     execute(acts);
-    log("ACT {}{} #{} \"{}\" {} -> {}", to_string(in), ch, c, ctl.label,
+    log("ACT {}{}{} #{} \"{}\" {} -> {}", to_string(in), ch,
+        scale > 1.001 ? std::format(" x{:.1f}", scale) : std::string{}, c, ctl.label,
         part >= 0 ? std::format("part {} ({})", part,
                                 std::string(vrknob::to_string(ctl.parts[static_cast<std::size_t>(part)].type)))
                   : std::string("profile binding"),
@@ -743,6 +755,8 @@ void Controller::Impl::load_settings() {
     } else {
         log("settings: cannot read {}, using defaults", path.string());
     }
+    // Reference copy with every key and its default (new keys appear here after updates).
+    std::ofstream(plugin_dir / "settings.defaults.json", std::ios::binary) << settings_json(Settings{});
     settings = fresh; // resolver and lock keep pointing at this object
 }
 
@@ -887,8 +901,22 @@ int Controller::Impl::command_cb(XPLMCommandRef cmd, XPLMCommandPhase phase, voi
         if (ic.push) {
             if (phase == xplm_CommandBegin) self->handle_input(ic.channel, Input::PushBegin);
             if (phase == xplm_CommandEnd) self->handle_input(ic.channel, Input::PushEnd);
-        } else if (phase == xplm_CommandBegin) {
-            self->handle_input(ic.channel, ic.turn);
+            return 0;
+        }
+        // Turns go through the channel's encoder filter (debounce, reverse jitter,
+        // acceleration, auto-repeat while held).
+        auto& f = self->filters[ic.channel == Channel::Primary ? 0 : 1];
+        const double now = XPLMGetElapsedTime();
+        const EncoderParams p = self->target_encoder_params();
+        if (phase == xplm_CommandBegin) {
+            const double scale = f.click(now, ic.turn == Input::Cw, p);
+            if (scale > 0) self->handle_input(ic.channel, ic.turn, scale);
+            else log("INPUT {}{} dropped (debounce / reverse jitter)", to_string(ic.turn),
+                     ic.channel == Channel::Primary ? "" : "2");
+        } else if (phase == xplm_CommandContinue) {
+            for (int n = f.held(now, p); n > 0; --n) self->handle_input(ic.channel, ic.turn);
+        } else {
+            f.release();
         }
         return 0; // handled; nothing else needs our commands
     }
