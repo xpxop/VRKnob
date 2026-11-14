@@ -2,20 +2,20 @@
 
 > **Living document.** Claude updates the status sections whenever a step finishes, a test result comes in, or the plan changes, and tells the user each time. Working rules and build commands are in `CLAUDE.md`.
 
-## Status at a glance (last updated 2026-11-14, Step 2 built, waiting for the in-sim test)
+## Status at a glance (last updated 2026-11-14, Step 2 done, Step 4 next)
 
 | Step | What | State |
 | --- | --- | --- |
 | 1 | Toolchain + scaffold (CMake/Ninja presets, clang-cl + xwin cross build, minimal plugin) | ✅ done: builds on Linux; plugin loads in X-Plane 12.4.3 on Windows, VR enter/exit seen |
-| 2 | Spike A: head pose in VR (`headprobe`) | ▶ main question answered (`pilots_head_*` follows the HMD, CG-relative). Overlays rebuilt as XPLMInstance; waiting for an aimed-marks log |
+| 2 | Spike A: head pose in VR (`headprobe`) | ✅ done: gaze = `pilots_head_*` (HMD pose, CG-relative); 15 aimed marks, mean error 0.5°, max 1.1°, no bias; instance overlays work in VR and desktop |
 | 3 | Spike B: OBJ8/ACF parser + `obj8dump`, checked against the C172 | ✅ done; verified in the sim (172 ms, 42/42 objects, 155 manipulators) |
 | 4 | Milestone 1 MVP (C172, desktop then VR) | ⬜ |
 | 5+ | Milestones 2–5 (animation, all manipulator types, marker, profiles, eye tracking, polish) | ⬜ |
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
-1. **User:** run the head-probe protocol (§8, Step 2) in VR and on the desktop, then put `Log.txt` into `xp12_files/`.
-2. **Claude:** analyse the MARK lines, choose the gaze source and frame, then start Step 4 (MVP).
+1. **Claude:** Step 4 (MVP): LockStateMachine, `vrknob/*` commands, TargetResolver (ray hit test on posed manipulator geometry, controls grouped from co-located manipulators), actuator, overlay.
+2. **User (optional, any time):** run the probe once more to confirm the `E/PLG … post-flightloop` warning is gone.
 
 ### Status log
 - **2026-11-14:** Project laid out. MSFS put on hold, X-Plane first. The SDK docs (`XPSDK430/XPlane-Plugin-SDK.md`) and the C172 files were reviewed, and their findings are folded into this plan (§3, §4). Toolchain set up: clang/lld 20, ninja and xwin. clang 18 was rejected because the current MSVC STL needs clang ≥ 19.
@@ -53,6 +53,19 @@
     - The highlight is instanced for both hypotheses; the reticle is placed every frame from `XPLMReadCameraPosition`, 0.9 × the target distance ahead.
     - OpenGL drawing (`gl_draw.*`) and the OpenGL link were removed.
     - The Modern3D callback stays only as a diagnostic counter (`d3d=` in HP lines).
+- **2026-11-14:** Third test (`xp12_files/Log.txt`): **Step 2 done.**
+  - The green cross was visible in VR and on the desktop and felt steady. The highlights rendered; **magenta (cg hypothesis) sat on the heading bug and the other controls.** `d3d=calls:0` in every sample confirms the Modern3D callback is never invoked here.
+  - 15 aimed marks (10 VR, 5 desktop). Error between the `pilots_head_*` ray and the target centroid:
+
+    | | cg hypothesis | obj hypothesis |
+    | --- | --- | --- |
+    | VR (marks 1–10) | mean 0.57°, max 0.95° | 61–135° |
+    | Desktop (11–15) | mean 0.43°, max 0.70° | 54–131° |
+
+    Signed: mean yaw −0.05°, pitch −0.14°, so there is **no systematic offset to fit**. The residual (≤ 1.1°) is human aiming plus centroid-vs-visual-centre. `pilots_head_*` and `XPLMReadCameraPosition` agree to ≤ 0.03°.
+  - **Decision:** gaze ray = `pilots_head_{x,y,z,psi,the}` + (0, cgY, cgZ)·0.3048 in the OBJ frame, read in the flight loop. No draw callback in the product.
+  - **Snap-cone sizing (C172, from `obj8dump`):** of 148 interactive manipulators, 73 have a neighbour centroid < 1° away, but these are mostly the same physical knob (rotate + push, e.g. COM volume + squelch, baro adjust + 2992) or concentric GPS knobs. Distinct buttons in dense rows (GPS, autopilot) are 1–1.5° apart, about the aiming error. → The TargetResolver must **group co-located manipulators into one control** and **hit-test the gaze ray against posed manipulator triangles first**, using a small angular cone (≈ 2°) only as a fallback, plus hysteresis.
+  - Log warning `XPLMCreateInstance … during a post-flightloop callback. This is discouraged`. Fixed: instances are now created/destroyed in a separate `BeforeFlightModel` flight loop and only positioned in the `AfterFlightModel` loop (positioning after the FM keeps them in step with the moving aircraft).
 
 ---
 
@@ -90,7 +103,7 @@ Neither sim gives plugins eye gaze. An OpenXR API layer would read `XR_EXT_eye_g
    - `XPLMReadCameraPosition`;
    - `modelview_matrix` inside a 3D draw callback, with `draw_call_type` 3/4 meaning the left/right eye in VR. Draw callbacks are costly, so this one is for the spike or as a fallback only.
 6. **VR window:** use `XPLMCreateWindowEx`, switch to `xplm_WindowVR` on `XPLM_MSG_ENTERED_VR` and back on `EXITING_VR`.
-7. **Marker:** create the `XPLMInstance` from a flight loop, never from a draw callback. Its custom datarefs must be registered before `XPLMLoadObject`. Use `XPLMInstanceSetPositionDouble`.
+7. **Marker:** create the `XPLMInstance` from a flight loop, never from a draw callback; create/destroy **pre**-flightloop (`BeforeFlightModel`), otherwise X-Plane logs an `E/PLG` warning. Its custom datarefs must be registered before `XPLMLoadObject`. Use `XPLMInstanceSetPositionDouble`.
 8. **Packaging:**
    - Layout: `VRKnob/{win_x64,lin_x64,mac_x64}/VRKnob.xpl`.
    - Windows uses the dynamic CRT (`/MD`), as Laminar recommends; a static CRT uses up TLS slots.
@@ -189,7 +202,9 @@ fs_vr_controls/
 ### Step 1: Toolchain + scaffold ✅
 Presets, toolchain, SDK module, core lib with version, doctest, and a minimal plugin. The plugin enables features, logs its version, does its init after the sim is running, and logs plane-loaded and VR messages. Verified in the sim on 2026-11-14.
 
-### Step 2: Spike A, head pose in VR ▶ (built, waiting for test)
+### Step 2: Spike A, head pose in VR ✅
+**Result:** gaze = `pilots_head_*` + CG offset (OBJ frame); aiming error ≤ 1.1°, no bias (status log, third test). Protocol below kept for re-checking other aircraft.
+
 **What the probe does** (`xplane/src/headprobe.*`):
 - **Controls:** commands `vrknob/headprobe/toggle | mark | reset`, also under `Plugins > VRKnob`.
 - **While active:**
@@ -240,8 +255,11 @@ Presets, toolchain, SDK module, core lib with version, doctest, and a minimal pl
 ### Step 4: Milestone 1 MVP
 1. LockStateMachine (injected clock) + tests.
 2. Commands `vrknob/cw|ccw|push|btn1..n`.
-3. TargetResolver (static geometry, cone, hysteresis) + tests, including the synthetic gaze test on the C172.
-4. Gaze from Spike A, plus a desktop crosshair.
+3. TargetResolver + tests, including the synthetic gaze test on the C172:
+   - group co-located manipulators (same knob: rotate + push; concentric knobs) into one control;
+   - ray–triangle hit test on posed manipulator geometry first, ≈ 2° cone on centroids/bounding spheres as fallback;
+   - hysteresis so the selection doesn't flicker between neighbours 1–1.5° apart.
+4. Gaze from Spike A (`pilots_head_*` + CG offset, flight loop), plus the instanced green cross (reused from the probe) for VR and desktop.
 5. Actuator (MVP mapping, §5).
 6. VR overlay.
 7. `sim-tests/c172_smoke.txt`.

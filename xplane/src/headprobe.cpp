@@ -102,7 +102,8 @@ struct HeadProbe::Impl {
     // --- XPLM handles
     XPLMCommandRef cmd_toggle = nullptr, cmd_mark = nullptr, cmd_reset = nullptr;
     XPLMFlightLoopID loop = nullptr;
-    XPLMFlightLoopID overlay_loop = nullptr;
+    XPLMFlightLoopID overlay_loop = nullptr;  // after FM: positions instances
+    XPLMFlightLoopID instance_loop = nullptr; // before FM: creates/destroys instances
     XPLMWindowID window = nullptr;
 
     // --- overlay objects/instances
@@ -172,6 +173,8 @@ struct HeadProbe::Impl {
     void destroy_instances();
     void update_overlays();
     static float overlay_loop_cb(float, float, int, void* refcon);
+    static float instance_loop_cb(float, float, int, void* refcon);
+    void sync_instances();
     [[nodiscard]] std::optional<Vec3> target_center(int t) const {
         const auto& g = targets[static_cast<std::size_t>(t)];
         return g ? std::optional<Vec3>(g->bounds.center) : std::nullopt;
@@ -209,6 +212,10 @@ HeadProbe::Impl::Impl(XPLMMenuID menu) {
     loop = XPLMCreateFlightLoop(&params);
     params.callbackFunc = overlay_loop_cb;
     overlay_loop = XPLMCreateFlightLoop(&params);
+    // X-Plane wants instances created/destroyed pre-flightloop (Log.txt E/PLG warning otherwise).
+    params.phase = xplm_FlightLoop_Phase_BeforeFlightModel;
+    params.callbackFunc = instance_loop_cb;
+    instance_loop = XPLMCreateFlightLoop(&params);
 }
 
 HeadProbe::Impl::~Impl() {
@@ -216,6 +223,7 @@ HeadProbe::Impl::~Impl() {
     for (auto* c : {cmd_toggle, cmd_mark, cmd_reset}) XPLMUnregisterCommandHandler(c, command_cb, 1, this);
     if (loop) XPLMDestroyFlightLoop(loop);
     if (overlay_loop) XPLMDestroyFlightLoop(overlay_loop);
+    if (instance_loop) XPLMDestroyFlightLoop(instance_loop);
     unload_target_objects();
     if (reticle_obj) XPLMUnloadObject(reticle_obj);
 }
@@ -414,12 +422,14 @@ void HeadProbe::Impl::set_active(bool on) {
         if (prepare_assets() && !target_objs[0][0]) load_target_objects();
         XPLMScheduleFlightLoop(loop, kSampleInterval, 1);
         XPLMScheduleFlightLoop(overlay_loop, -1.0f, 1);
+        XPLMScheduleFlightLoop(instance_loop, -1.0f, 1);
         log("HP started (marks so far: {}, next target {})", mark_count, next_target + 1);
     } else {
         if (draw_cb_registered) XPLMUnregisterDrawCallback(draw3d_cb, xplm_Phase_Modern3D, 0, this);
         draw_cb_registered = false;
         XPLMScheduleFlightLoop(loop, 0, 1);
         XPLMScheduleFlightLoop(overlay_loop, 0, 1);
+        XPLMScheduleFlightLoop(instance_loop, 0, 1);
         destroy_instances();
         destroy_windows();
         mv.clear();
@@ -591,8 +601,30 @@ void HeadProbe::Impl::destroy_instances() {
     hl_target = -1;
 }
 
-void HeadProbe::Impl::update_overlays() {
+void HeadProbe::Impl::sync_instances() {
     static const char* no_datarefs[] = {nullptr};
+    if (hl_target != next_target) {
+        for (auto& i : hl_inst) {
+            if (i) XPLMDestroyInstance(i);
+            i = nullptr;
+        }
+        for (std::size_t h = 0; h < 2; ++h) {
+            XPLMObjectRef o = target_objs[static_cast<std::size_t>(next_target)][h];
+            if (o) hl_inst[h] = XPLMCreateInstance(o, no_datarefs);
+        }
+        hl_target = next_target;
+    }
+    if (!reticle_inst && reticle_obj) reticle_inst = XPLMCreateInstance(reticle_obj, no_datarefs);
+}
+
+float HeadProbe::Impl::instance_loop_cb(float, float, int, void* refcon) {
+    auto* self = static_cast<Impl*>(refcon);
+    if (!self->active || !self->assets_ready) return 0;
+    self->sync_instances();
+    return -1.0f; // every frame
+}
+
+void HeadProbe::Impl::update_overlays() {
     const float no_data = 0;
     XPLMCameraPosition_t cam{};
     XPLMReadCameraPosition(&cam);
@@ -614,18 +646,9 @@ void HeadProbe::Impl::update_overlays() {
     };
 
     // Target highlights (both frame hypotheses), aircraft-attached.
-    const auto& g = targets[static_cast<std::size_t>(next_target)];
-    if (hl_target != next_target) {
-        for (auto& i : hl_inst) {
-            if (i) XPLMDestroyInstance(i);
-            i = nullptr;
-        }
-        for (std::size_t h = 0; h < 2; ++h) {
-            XPLMObjectRef o = target_objs[static_cast<std::size_t>(next_target)][h];
-            if (o) hl_inst[h] = XPLMCreateInstance(o, no_datarefs);
-        }
-        hl_target = next_target;
-    }
+    // Instances are created in sync_instances() (pre-flightloop); here they are only positioned.
+    if (hl_target < 0) return;
+    const auto& g = targets[static_cast<std::size_t>(hl_target)];
     const std::array<Vec3, 2> origins{Vec3{}, -cg_offset}; // OBJ origin in the aircraft frame
     for (std::size_t h = 0; h < 2; ++h)
         if (hl_inst[h]) place(hl_inst[h], a2w.transform_point(origins[h]), ap.theta, ap.psi, ap.phi);
@@ -636,7 +659,6 @@ void HeadProbe::Impl::update_overlays() {
         const double d = length(a2w.transform_point(g->bounds.center - cg_offset) - head);
         if (d > 0.2 && d < 2.0) distance = d * kReticleDepthFactor;
     }
-    if (!reticle_inst && reticle_obj) reticle_inst = XPLMCreateInstance(reticle_obj, no_datarefs);
     if (reticle_inst) place(reticle_inst, head + fwd * distance, cam.pitch, cam.heading, cam.roll);
 }
 
