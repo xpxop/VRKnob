@@ -1,0 +1,50 @@
+#pragma once
+// All user-tunable behaviour in one place. Defaults only for now; a settings file and UI follow in
+// Milestone 5, so code must read these values instead of hard-coding them.
+
+namespace vrknob {
+
+struct Rgba {
+    float r = 1, g = 1, b = 1, a = 1;
+};
+
+enum class TargetingMode {
+    Always,     ///< gaze targeting runs whenever the feature is enabled
+    PushToLock, ///< targeting only while vrknob/hold is held; release locks the focused control
+};
+
+/// Which knob of a concentric pair the primary commands (vrknob/cw, ccw) act on.
+enum class ConcentricPrimary {
+    Outer, ///< outer (larger) knob = primary, inner = secondary (vrknob/cw2, ccw2)
+    Inner, ///< inner knob = primary, outer = secondary
+    Gazed, ///< primary = the knob the gaze ray actually hits; secondary = the other one
+};
+
+struct Settings {
+    bool enabled = true;
+    TargetingMode mode = TargetingMode::Always;
+    double lock_timeout_s = 1.5;
+
+    // Target resolution
+    double cone_deg = 2.0;       ///< fallback when the gaze ray hits no hotspot
+    double hysteresis_deg = 0.5; ///< a cone candidate must beat the focused control by this much
+    /// A hotspot counts as visible if visible cockpit geometry is at most this much closer.
+    /// Invisible hotspots often sit behind the front face of the visible knob.
+    double occlusion_tolerance_m = 0.04;
+    /// Visible geometry farther than this from the pilot eye is ignored for gaze hits/occlusion.
+    double scene_radius_m = 2.5;
+    /// Hotspots larger than this (radius) are not gaze targets, e.g. the C172's invisible
+    /// "hide/show the yokes" area (r = 0.28 m) that would swallow the panel behind it.
+    double max_control_radius_m = 0.15;
+    ConcentricPrimary concentric_primary = ConcentricPrimary::Outer;
+
+    // Visual feedback
+    bool highlight = true;
+    Rgba focus_color{0.55f, 0.80f, 1.0f, 0.5f};  ///< light blue, 50 %
+    Rgba locked_color{0.55f, 0.80f, 1.0f, 0.8f}; ///< same blue, stronger
+    bool cross = true;
+    double cross_surface_offset_m = 0.01; ///< cross hovers this far in front of the hit surface
+    double cross_default_distance_m = 0.7;
+};
+
+} // namespace vrknob

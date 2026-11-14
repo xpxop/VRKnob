@@ -26,6 +26,9 @@ cmake --workflow --preset dev
 ctest --preset tests
 # dump manipulators (bindings, labels, centroids in the OBJ frame, metres) of an aircraft or OBJ:
 ./build/linux-debug/tools/obj8dump "xp12_files/Cessna 172 SP/Cessna_172SP.acf" [--summary] [--objects]
+# controls as VRKnob groups them / resolve one logged gaze sample (pilots_head_x y z psi the):
+./build/linux-debug/tools/obj8dump "xp12_files/Cessna 172 SP/Cessna_172SP.acf" --controls
+./build/linux-debug/tools/obj8dump "xp12_files/Cessna 172 SP/Cessna_172SP.acf" --gaze -0.21 0.39 0.07 359.9 -28.5
 ```
 - **Toolchain:**
   - clang/lld **20** (the MSVC STL from xwin rejects clang < 19), Ninja, CMake 3.28.
@@ -42,6 +45,7 @@ ctest --preset tests
 - Draw callbacks (especially `xplm_Phase_Modern3D`) are expensive. Register them only while they're actually needed, as the head probe does.
 - **3D overlays use XPLMInstance**, not OpenGL: OpenGL drawing from `xplm_Phase_Modern3D` showed nothing in X-Plane 12 Vulkan/VR. Generate OBJ/PNG at runtime with `core/obj_writer.h` into `<plugin>/generated/`, load them with a path **relative to the X-Plane folder** and **unique per generation** (X-Plane caches objects by path), and position instances from a flight loop. Create/destroy instances in a `BeforeFlightModel` flight loop (X-Plane warns otherwise); set their positions in an `AfterFlightModel` loop.
 - **Gaze/head pose:** `sim/graphics/view/pilots_head_{x,y,z,psi,the,phi}` follows the HMD in VR and is **relative to the CG** in the aircraft frame (confirmed by 15 aimed marks: ≤ 1.1° error, no bias). Read it in the flight loop; don't rely on draw callbacks (Modern3D is never called in XP12 Vulkan/VR). OBJ coordinates = aircraft frame + (0, cgY, cgZ)·0.3048.
+- **Tunables** (colours, timeouts, cone, modes) live in `vrknob::Settings` (`core/include/vrknob/settings.h`); read them from there and never hard-code them. A settings file comes in M5.
 - Paths coming from X-Plane can mix `\` and `/`; always handle both.
 - Tests use doctest (`tests/`). Tests that need `xp12_files/` must skip when the files are absent. Hand-written fixtures go in `tests/fixtures/`.
 - The parsers must be as lenient as X-Plane: real files contain malformed numbers and optional fields. Warn, don't fail.

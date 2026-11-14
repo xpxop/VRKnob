@@ -8,7 +8,10 @@ add_library(vrknob_core STATIC
     src/paths.cpp
     src/aircraft.cpp
     src/frames.cpp
-    src/obj_writer.cpp)
+    src/obj_writer.cpp
+    src/raycast.cpp
+    src/cockpit.cpp
+    src/resolver.cpp)
 add_library(vrknob::core ALIAS vrknob_core)
 
 target_include_directories(vrknob_core PUBLIC

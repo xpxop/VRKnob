@@ -1,14 +1,21 @@
 // obj8dump: print the manipulators of an aircraft (.acf) or a single OBJ8 file.
 //
 //   obj8dump <aircraft.acf | object.obj> [--summary] [--objects]
+//   obj8dump <aircraft.acf> --controls                     controls as VRKnob groups them
+//   obj8dump <aircraft.acf> --gaze x y z psi the           resolve one gaze sample
+//            (x y z psi the = sim/graphics/view/pilots_head_*, as logged by the plugin)
 //
 // Coordinates are in the OBJ frame (metres, rest pose with all datarefs = 0).
 
 #include "vrknob/aircraft.h"
+#include "vrknob/cockpit.h"
+#include "vrknob/resolver.h"
 #include "vrknob/obj8.h"
 #include "vrknob/paths.h"
 
+#include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <format>
 #include <map>
@@ -59,6 +66,53 @@ void dump_object(const std::string& title, const Obj8& obj, bool summary,
     }
 }
 
+const char* kind_name(PartKind k) {
+    switch (k) {
+    case PartKind::Rotary: return "rotary";
+    case PartKind::Push: return "push";
+    case PartKind::Switch: return "switch";
+    default: return "other";
+    }
+}
+
+int dump_controls(const AircraftModel& model, const double* gaze) {
+    const Settings settings;
+    const auto t0 = std::chrono::steady_clock::now();
+    const Cockpit cp = build_cockpit(model, zero_value, settings);
+    const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    for (const auto& w : cp.warnings) print(std::format("warning: {}\n", w));
+    print(std::format("{} controls, {} hotspot triangles, {} scene triangles (built in {:.0f} ms)\n",
+                      cp.controls.size(), cp.hotspots.size(), cp.scene.size(), ms));
+    if (gaze) {
+        TargetResolver resolver(cp, settings);
+        const Ray ray = gaze_ray({gaze[0], gaze[1], gaze[2]}, gaze[3], gaze[4], cp.cg_offset);
+        const GazeResult r = resolver.resolve(ray);
+        if (r.control < 0) print("gaze: no control in focus\n");
+        else
+            print(std::format("gaze: control #{} \"{}\" {} part={} angle={:.2f}\n", r.control,
+                              cp.controls[static_cast<std::size_t>(r.control)].label,
+                              r.direct ? "direct" : "cone", r.part, r.angle_deg));
+        if (r.hit)
+            print(std::format("gaze hit at ({:.4f}, {:.4f}, {:.4f}), {:.3f} m\n", r.hit->x, r.hit->y,
+                              r.hit->z, r.hit_distance));
+        return 0;
+    }
+    for (std::size_t i = 0; i < cp.controls.size(); ++i) {
+        const Control& c = cp.controls[i];
+        print(std::format("#{:<3} \"{}\" center=({:.4f}, {:.4f}, {:.4f}) r={:.4f} primary={} "
+                          "secondary={} push={}\n",
+                          i, c.label, c.bounds.center.x, c.bounds.center.y, c.bounds.center.z,
+                          c.bounds.radius, c.primary, c.secondary, c.push));
+        if (c.parts.size() < 2) continue;
+        for (std::size_t p = 0; p < c.parts.size(); ++p) {
+            const auto& part = c.parts[p];
+            print(std::format("       part {} {:<7} {:<26} r={:.4f} \"{}\"\n", p, kind_name(part.kind),
+                              std::string(to_string(part.type)), part.bounds.radius, part.label));
+        }
+    }
+    return 0;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -67,11 +121,18 @@ int main(int argc, char** argv) {
         return 2;
     }
     const std::filesystem::path path = argv[1];
-    bool summary = false, list_objects = false;
+    bool summary = false, list_objects = false, controls = false;
+    double gaze[5] = {};
+    bool have_gaze = false;
     for (int i = 2; i < argc; ++i) {
         const std::string_view a = argv[i];
         if (a == "--summary") summary = true;
         else if (a == "--objects") list_objects = true;
+        else if (a == "--controls") controls = true;
+        else if (a == "--gaze" && i + 5 < argc) {
+            for (double& g : gaze) g = std::strtod(argv[++i], nullptr);
+            have_gaze = controls = true;
+        }
     }
 
     std::map<std::string, int> type_counts;
@@ -84,6 +145,7 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "error: %s\n", err->c_str());
             return 1;
         }
+        if (controls) return dump_controls(model, have_gaze ? gaze : nullptr);
         print(std::format("aircraft {} (ACF {}), {} attached objects\n", path.filename().string(),
                           model.acf.version, model.objects.size()));
         if (model.acf.pilot_eye_ft) {

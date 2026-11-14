@@ -1,0 +1,50 @@
+#pragma once
+// Picks the control the user is looking at from a gaze ray in the OBJ frame.
+//
+//  1. Direct hit: the front-most hotspot triangle on the ray (like X-Plane's mouse picking),
+//     unless visible cockpit geometry is clearly in front of it (occluded).
+//  2. Otherwise the control with the smallest angle between the ray and its bounding sphere,
+//     within the cone, if the line of sight to it is not occluded. Hysteresis keeps the current
+//     focus against slightly better cone candidates.
+
+#include "vrknob/cockpit.h"
+
+#include <optional>
+
+namespace vrknob {
+
+/// Gaze ray in the OBJ frame from sim/graphics/view/pilots_head_* (CG-relative aircraft frame).
+Ray gaze_ray(const Vec3& head_cg, double head_psi_deg, double head_the_deg, const Vec3& cg_offset);
+
+struct GazeResult {
+    int control = -1;            ///< index into Cockpit::controls, -1 = nothing in focus
+    int part = -1;               ///< part hit by the ray (direct hit), -1 for cone picks
+    bool direct = false;         ///< true for a hotspot hit, false for a cone pick
+    double angle_deg = 0;        ///< 0 for direct hits
+    std::optional<Vec3> hit;     ///< where the ray meets hotspot or scene geometry (OBJ frame)
+    double hit_distance = 0;     ///< metres along the ray, valid when `hit` is set
+};
+
+class TargetResolver {
+public:
+    TargetResolver(const Cockpit& cockpit, const Settings& settings)
+        : cockpit_(&cockpit), settings_(&settings) {}
+
+    /// Resolves one gaze sample and updates the hysteresis state.
+    GazeResult resolve(const Ray& ray);
+    /// Forgets the current focus (e.g. after the feature was switched off).
+    void reset() { focus_ = -1; }
+    [[nodiscard]] int focus() const { return focus_; }
+
+    /// Angle between the ray and the control's bounding sphere (0 if the ray passes through it).
+    [[nodiscard]] double angle_to(const Ray& ray, const Control& c) const;
+    /// True if visible geometry blocks the line of sight from `origin` to the control.
+    [[nodiscard]] bool occluded(const Vec3& origin, const Control& c) const;
+
+private:
+    const Cockpit* cockpit_;
+    const Settings* settings_;
+    int focus_ = -1;
+};
+
+} // namespace vrknob

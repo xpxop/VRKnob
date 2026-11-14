@@ -9,12 +9,13 @@
 | 1 | Toolchain + scaffold (CMake/Ninja presets, clang-cl + xwin cross build, minimal plugin) | ✅ done: builds on Linux; plugin loads in X-Plane 12.4.3 on Windows, VR enter/exit seen |
 | 2 | Spike A: head pose in VR (`headprobe`) | ✅ done: gaze = `pilots_head_*` (HMD pose, CG-relative); 15 aimed marks, mean error 0.5°, max 1.1°, no bias; instance overlays work in VR and desktop |
 | 3 | Spike B: OBJ8/ACF parser + `obj8dump`, checked against the C172 | ✅ done; verified in the sim (172 ms, 42/42 objects, 155 manipulators) |
-| 4 | Milestone 1 MVP (C172, desktop then VR) | ⬜ |
+| 4 | Milestone 1 MVP (C172, desktop then VR) | ▶ 4a (core) ✅ done; 4b (focus display in the sim) next; split 4a–4d in §8 |
 | 5+ | Milestones 2–5 (animation, all manipulator types, marker, profiles, eye tracking, polish) | ⬜ |
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
-1. **Claude:** Step 4 (MVP): LockStateMachine, `vrknob/*` commands, TargetResolver (ray hit test on posed manipulator geometry, controls grouped from co-located manipulators), actuator, overlay.
+1. **Claude:** Step 4b: plugin Controller, focus highlight, gaze cross, `vrknob/toggle` + `vrknob/hold`.
+2. **User:** the 4b in-sim focus test (after Claude delivers 4b). Then 4c (lock + actuation) and 4d.
 2. **User (optional, any time):** run the probe once more to confirm the `E/PLG … post-flightloop` warning is gone.
 
 ### Status log
@@ -66,6 +67,39 @@
   - **Decision:** gaze ray = `pilots_head_{x,y,z,psi,the}` + (0, cgY, cgZ)·0.3048 in the OBJ frame, read in the flight loop. No draw callback in the product.
   - **Snap-cone sizing (C172, from `obj8dump`):** of 148 interactive manipulators, 73 have a neighbour centroid < 1° away, but these are mostly the same physical knob (rotate + push, e.g. COM volume + squelch, baro adjust + 2992) or concentric GPS knobs. Distinct buttons in dense rows (GPS, autopilot) are 1–1.5° apart, about the aiming error. → The TargetResolver must **group co-located manipulators into one control** and **hit-test the gaze ray against posed manipulator triangles first**, using a small angular cone (≈ 2°) only as a fallback, plus hysteresis.
   - Log warning `XPLMCreateInstance … during a post-flightloop callback. This is discouraged`. Fixed: instances are now created/destroyed in a separate `BeforeFlightModel` flight loop and only positioned in the `AfterFlightModel` loop (positioning after the FM keeps them in step with the moving aircraft).
+- **2026-11-14:** User feature requests for Step 4. The user agrees with the close-controls approach (grouping plus hit test). New requests:
+  - separate buttons for **primary/secondary** (outer/inner) knobs;
+  - **light-blue 50 %** highlight on the focused control (future setting: on/off, colour);
+  - a **toggle** for the whole feature;
+  - **push-to-lock** (hold a button);
+  - the **green cross hovering at the gaze hit point** on the cockpit model while the feature is active.
+
+  Future: a per-aircraft list of responsive or ignored controls (added to M2). A sequencing proposal was sent; it is waiting for the user's OK before Step 4 starts.
+- **2026-11-14:** The user approved the Step 4 split (4a–4d, §8) with these decisions:
+  - push-to-lock **locks on release**;
+  - concentric knobs: **outer = primary** by default, configurable;
+  - **stronger blue (≈ 80 %) when locked**.
+  - C172 finding: every manipulator in `Cessna_172SP_cockpit.obj` is an invisible hotspot (`ATTR_draw_disable`). The visible cockpit comes from `cockpit_1/2`, `cockpit_panel`, the instruments and others, so the gaze-hit and occlusion tests use those objects.
+- **2026-11-14:** **Step 4a done** (host; 36 tests pass, `./build.sh all` clean).
+  - New core:
+    - `settings.h`: all tunables, including colours, mode, `concentric_primary` = outer | inner | gazed, cone 2°, hysteresis 0.5°, occlusion tolerance 4 cm, scene radius 2.5 m, max hotspot radius 0.15 m;
+    - `raycast` (Möller–Trumbore + median-split BVH);
+    - `cockpit` (`build_cockpit`: hotspots, scene, control grouping, roles);
+    - `resolver` (`gaze_ray`, `TargetResolver`).
+  - `obj8dump --controls` lists the grouped controls; `--gaze x y z psi the` resolves one `pilots_head_*` sample.
+  - **C172 numbers:**
+    - 122 controls from 147 interactive manipulators;
+    - 1,524 hotspot and 109k scene triangles within 2.5 m of the eye;
+    - build 0.4 s and resolve 39 µs per gaze sample, both in a debug build.
+  - **Grouping rule:** parts are merged when their centres coincide, or when the smaller part's centre lies inside a rotary part and it is an inner knob (30–80 % of the outer radius) or a push.
+    - G430 outer/inner/push become one control (primary = chapter/coarse = outer, secondary = page/fine, push = cursor/nav-com).
+    - Each volume knob is grouped with its push ID/squelch, the dimmer pairs with each other, and baro adjust with 29.92.
+    - Same-size switch rows stay separate. A test showed that inner knobs stick out of the outer knob's bounding sphere, so only the centre is tested.
+  - **Results:**
+    - **All 15 recorded probe marks resolve directly to their targets** (now a regression test).
+    - Synthetic gaze from the pilot eye to every control: **120/122 correct**. The misses are the joke bobblehead hotspot, shadowed by the overlapping "Something inside…", and the door handle at the side, which isn't reachable from the default eye.
+  - **Finding:** the C172 has an invisible "Hide/show the yokes" hotspot (r = 0.28 m) over the yoke area that swallowed panel buttons behind it. Hotspots larger than `max_control_radius_m` (0.15 m) are now ignored and listed as warnings. This is a candidate for the M2 per-aircraft ignore list.
+  - Simplifications for the MVP: moving geometry (yoke, levers) isn't used as a gaze surface or occluder, and hide states are evaluated once at aircraft load.
 
 ---
 
@@ -252,17 +286,59 @@ Presets, toolchain, SDK module, core lib with version, doctest, and a minimal pl
 - In-sim check (pending): the plugin parses the aircraft on load and logs `aircraft parsed in … ms: N/N objects, M manipulators`.
 - Moved to Step 4: the synthetic gaze test (ray from the pilot eye to each MVP manipulator's centroid must pick it), because it needs the TargetResolver.
 
-### Step 4: Milestone 1 MVP
-1. LockStateMachine (injected clock) + tests.
-2. Commands `vrknob/cw|ccw|push|btn1..n`.
-3. TargetResolver + tests, including the synthetic gaze test on the C172:
-   - group co-located manipulators (same knob: rotate + push; concentric knobs) into one control;
-   - ray–triangle hit test on posed manipulator geometry first, ≈ 2° cone on centroids/bounding spheres as fallback;
-   - hysteresis so the selection doesn't flicker between neighbours 1–1.5° apart.
-4. Gaze from Spike A (`pilots_head_*` + CG offset, flight loop), plus the instanced green cross (reused from the probe) for VR and desktop.
-5. Actuator (MVP mapping, §5).
-6. VR overlay.
-7. `sim-tests/c172_smoke.txt`.
+### Step 4: Milestone 1 MVP (C172)
+Split so that **target selection is tested in the sim before anything is actuated**. All tunables live in one `Settings` struct (`core/settings.h`) now; a settings file and UI follow in M5.
+
+**4a: core (host only, unit tests)** ✅
+- `Settings`:
+  - `enabled`;
+  - `mode` = always | push-to-lock;
+  - lock timeout 1.5 s;
+  - fallback cone 2°;
+  - hysteresis;
+  - `concentric_primary` = outer (default) | inner | gazed;
+  - highlight on/off, focus colour light blue 50 %, locked colour light blue 80 %;
+  - cross surface offset, default distance.
+- **Controls:** group co-located manipulators (centres closer than about half the smaller radius) into one control with parts. Each rotary part gets a role: primary/secondary (outer/inner by radius, according to `concentric_primary`), plus push.
+- **Ray casting:** Möller–Trumbore on a BVH.
+  - **Hotspots:** the posed manipulator triangles, including `ATTR_draw_disable` ones.
+  - **Scene:** visible, non-animated triangles of all objects within about 2.5 m of the pilot eye. Glass objects are excluded. Object-level hide datarefs and ANIM hide/show are evaluated once with a `ValueFn`.
+- **TargetResolver:**
+  - the gaze ray (`pilots_head_*` + CG offset) picks the front-most hotspot hit, as X-Plane does for mouse clicks, unless the scene is closer, which means the control is occluded;
+  - otherwise the best control by angle within the cone, if it isn't occluded;
+  - hysteresis on the cone fallback;
+  - it returns the control, the part hit, and the hit point for the cross (nearest of the scene or hotspot hit).
+- **Tests:**
+  - the synthetic gaze test (pilot eye → each C172 control);
+  - the 15 recorded probe marks must resolve to their targets;
+  - grouping of concentric knobs and push knobs;
+  - BVH equals brute force.
+
+**4b: show the focus, no actuation (first in-sim test)**
+- Plugin `Controller`:
+  - gaze from `pilots_head_*` in the flight loop;
+  - `vrknob/toggle` (menu item with checkmark);
+  - `vrknob/hold` for push-to-lock.
+- Overlays (instances):
+  - **focus highlight** (light blue 50 %, shells generated once per aircraft load);
+  - **green cross on the gaze hit point**, about 1 cm in front of the surface, facing the viewer, constant angular size, default 0.7 m when nothing is hit. It's shown whenever targeting is active.
+- Log focus changes (`VRKnob: FOCUS …`) and ray-cast timing.
+- **User test:** look around the panel, check that the right control highlights and the cross sits on surfaces, then send the log.
+
+**4c: lock + actuation**
+- LockStateMachine (injected clock) + tests:
+  - IDLE → LOCKED on the first input (or on hold release in push-to-lock mode);
+  - each input resets the timeout;
+  - LOCKED shows the stronger blue.
+- Commands:
+  - `vrknob/cw|ccw|push` act on the primary part;
+  - `vrknob/cw2|ccw2|push2` act on the secondary part.
+- Actuator (MVP mapping, §5).
+- **User test:** turn knobs, flip switches and press buttons with the encoders.
+
+**4d: feedback + regression**
+- VR info window (label, value, lock countdown).
+- `sim-tests/c172_smoke.txt`.
 
 ### Later milestones
 - **M2, X-Plane complete:**
@@ -270,7 +346,7 @@ Presets, toolchain, SDK module, core lib with version, doctest, and a minimal pl
   - all manipulator types and detents;
   - vrconfig hints;
   - `XPLMInstance` marker;
-  - per-aircraft JSON profiles;
+  - per-aircraft JSON profiles, in which the user can **choose which controls respond to gaze and which are ignored**. This further reduces wrong picks among close controls (user request 2026-11-14);
   - more Laminar aircraft.
 - **M3, eye tracking:** OpenXR API layer + 1€ filter. Virtual Desktop's runtime advertises `XR_EXT_eye_gaze_interaction`.
 - **M4, MSFS bridge:** on hold.
