@@ -189,8 +189,8 @@ TEST_CASE("C172: the shipped profile and the generated template" *
     CHECK(w.empty());
     const Settings s;
     const Cockpit cp = build_cockpit(model, zero_value, s, &profile);
-    CHECK(cp.profile_entries == 16);
-    CHECK(cp.profile_matched == 16);
+    CHECK(cp.profile_entries == 12);
+    CHECK(cp.profile_matched == 12);
     CHECK(cp.profile_ignored == 1);
     for (const auto& warn : cp.warnings) CHECK_MESSAGE(warn.find("profile") == std::string::npos, warn);
 
@@ -203,11 +203,11 @@ TEST_CASE("C172: the shipped profile and the generated template" *
     const auto& ic = cp.controls[static_cast<std::size_t>(ignored)];
     CHECK(r.resolve({cp.pilot_eye, normalize(ic.bounds.center - cp.pilot_eye)}).control != ignored);
 
-    // OBS1 inverted: cw now runs obs1_up.
+    // OBS1 is not inverted (2026-11-14 sim test: cw = obs1_down turns it the right way).
     for (const auto& c : cp.controls)
         if (c.label == "OBS VOR - nav1")
             CHECK(plan_input(c, model, Channel::Primary, Input::Cw, s.concentric_primary, -1, zero_value)[0].command ==
-                  "sim/radios/obs1_up");
+                  "sim/radios/obs1_down");
 
     // The template is a valid profile that selects every control and changes nothing.
     const std::string tmpl = profile_template(build_cockpit(model, zero_value, s), "Cessna_172SP.acf");

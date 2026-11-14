@@ -17,7 +17,8 @@ profiles in this folder; keep your own edits under a different name or back them
 {
   "version": 1,
   "controls": [
-    { "label": "OBS VOR - nav1", "match": "command_knob sim/radios/obs1_down sim/radios/obs1_up", "invert": true }
+    { "label": "Heading bug (autopilot)", "match": "command_knob sim/autopilot/heading_up sim/autopilot/heading_down", "invert": true, "step": 5 },
+    { "label": "Rotating beacon light - located on the tail", "push": { "flip": "sim/cockpit2/switches/beacon_on" } }
   ]
 }
 ```

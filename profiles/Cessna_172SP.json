@@ -2,11 +2,6 @@
   "_about": "VRKnob profile for the Laminar Cessna 172 SP (steam gauges). See profiles/README.md.",
   "version": 1,
   "controls": [
-    { "label": "OBS VOR - nav1", "match": "command_knob sim/radios/obs1_down sim/radios/obs1_up", "invert": true },
-    { "label": "OBS VOR - nav2", "match": "command_knob sim/radios/copilot_obs2_down sim/radios/copilot_obs2_up", "invert": true },
-    { "label": "Directional gyro drift adjust", "match": "command_knob sim/instruments/DG_sync_down sim/instruments/DG_sync_up", "invert": true },
-    { "label": "ADF1 card", "match": "command_knob sim/radios/adf1_card_down sim/radios/adf1_card_up", "invert": true },
-
     { "_note": "Rocker switches only have on/off commands; push flips them using their state dataref.",
       "match": "command_switch_up_down sim/systems/avionics_on sim/systems/avionics_off",
       "push": { "flip": "sim/cockpit2/switches/avionics_power_on" } },

@@ -10,13 +10,13 @@
 | 2 | Spike A: head pose in VR (`headprobe`) | ✅ done: gaze = `pilots_head_*` (HMD pose, CG-relative); 15 aimed marks, mean error 0.5°, max 1.1°, no bias; instance overlays work in VR and desktop |
 | 3 | Spike B: OBJ8/ACF parser + `obj8dump`, checked against the C172 | ✅ done; verified in the sim (172 ms, 42/42 objects, 155 manipulators) |
 | 4 | Milestone 1 MVP (C172, desktop then VR) | ✅ done: gaze targeting, highlight/cross, lock, encoder actuation, info window, push-to-lock; smoke test passes in the sim (12/12) |
-| 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ▶ M2a built, waiting for the in-sim test |
+| 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ▶ M2a ✅ (verified in the sim); M2b (encoder handling) next |
 | 6+ | Milestones 3–5 (eye tracking, MSFS, polish) | ⬜ |
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
-1. **User:** M2a test (§8, Later milestones, M2a protocol): the C172 example profile, reload, the template; then put `Log.txt` into `xp12_files/`.
-2. **Claude:** M2b (encoder handling). **User:** rerun `sim-tests/c172_smoke.txt` after larger changes (regression check).
+1. **Claude (after the user's go):** M2b: auto-repeat while held, smoothing, acceleration (global defaults in settings.json + per-control in profiles).
+2. **User:** rerun `sim-tests/c172_smoke.txt` after larger changes (regression check).
 
 ### Status log
 - **2026-11-14:** Project laid out. MSFS put on hold, X-Plane first. The SDK docs (`XPSDK430/XPlane-Plugin-SDK.md`) and the C172 files were reviewed, and their findings are folded into this plan (§3, §4). Toolchain set up: clang/lld 20, ninja and xwin. clang 18 was rejected because the current MSVC STL needs clang ≥ 19.
@@ -200,6 +200,12 @@
 
     All 16 entries match (`obj8dump --controls --profile …`).
   - `obj8dump --profile-template` / `--profile <file>`.
+- **2026-11-14:** **M2a verified in the sim** (`xp12_files/Log.txt`).
+  - `settings.json` was written with the defaults on first start.
+  - The profile loaded: 16 entries, 16 controls configured, 1 ignored, and no `does not exist` lines, so all flip state datarefs exist.
+  - Two reloads worked; the OBS1 direction changed after the user edited the profile.
+  - Push-to-flip toggled the beacon and bus 2 on/off, and switched on the generator and bus 1.
+  - **Correction:** the C172 OBS1, OBS2 and DG drift knobs **already turn correctly without `invert`** (cw = `obs1_down` / `DG_sync_down` is right for these knobs). The earlier assumption that cw must run the "up" command was wrong. The inverts were removed from `profiles/Cessna_172SP.json`, including the ADF card's, which lists its commands the same way and wasn't tested. The profile now has 12 entries: 11 rocker flips + 1 ignore. **Lesson:** don't guess knob direction from command names; only add `invert` after the user reports a wrong direction.
 
 ---
 
@@ -478,7 +484,7 @@ Split so that **target selection is tested in the sim before anything is actuate
 
 ### Later milestones
 - **M2, X-Plane complete** (order approved 2026-11-14):
-  - **M2a: settings file + per-aircraft profiles** ▶ built, waiting for test. Delivered: ignore, invert, step/step2 and the per-input bindings below, plus `settings.json`, templates and `vrknob/reload`. Test protocol:
+  - **M2a: settings file + per-aircraft profiles** ✅. Delivered: ignore, invert, step/step2 and the per-input bindings below, plus `settings.json`, templates and `vrknob/reload`. Test protocol:
     1. Copy the new `dist/VRKnob/` (it now contains `profiles/` and, after the first start, `settings.json`).
     2. Load the C172. The log shows `profile Cessna_172SP.json: loaded` and `profile: 16 entries, 16 controls configured, 1 ignored`, with no `does not exist` lines.
     3. Check:
@@ -500,7 +506,7 @@ Split so that **target selection is tested in the sim before anything is actuate
       - nothing.
 
       This also lets a push on a rocker switch toggle it, or lets `cw2` drive another function;
-    - **invert turn direction** (swap cw/ccw): needed for the C172 OBS1/OBS2, DG drift and ADF card;
+    - **invert turn direction** (swap cw/ccw), only for knobs the user reports as wrong (the C172 OBS/DG turned out to be correct as they are);
     - **step size per click** (dataref delta, or repeat count for commands);
     - **steps per second while `cw`/`ccw` (`cw2`/`ccw2`) are held**: auto-repeat via the command's continue phase;
     - **encoder input smoothing**: debounce, and dropping stray reverse pulses from jittery encoders;
