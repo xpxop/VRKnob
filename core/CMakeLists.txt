@@ -11,7 +11,9 @@ add_library(vrknob_core STATIC
     src/obj_writer.cpp
     src/raycast.cpp
     src/cockpit.cpp
-    src/resolver.cpp)
+    src/resolver.cpp
+    src/actuator.cpp
+    src/lock.cpp)
 add_library(vrknob::core ALIAS vrknob_core)
 
 target_include_directories(vrknob_core PUBLIC

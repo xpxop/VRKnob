@@ -18,7 +18,9 @@ add_executable(vrknob_tests
     test_obj_writer.cpp
     test_raycast.cpp
     test_resolver.cpp
-    test_c172_gaze.cpp)
+    test_c172_gaze.cpp
+    test_lock.cpp
+    test_actuator.cpp)
 target_link_libraries(vrknob_tests PRIVATE vrknob::core doctest::doctest)
 vrknob_set_warnings(vrknob_tests)
 

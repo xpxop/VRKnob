@@ -2,8 +2,10 @@
 
 #include "dataref.h"
 #include "log.h"
+#include "vrknob/actuator.h"
 #include "vrknob/cockpit.h"
 #include "vrknob/frames.h"
+#include "vrknob/lock.h"
 #include "vrknob/obj_writer.h"
 #include "vrknob/paths.h"
 #include "vrknob/resolver.h"
@@ -18,13 +20,16 @@
 #include <XPLMUtilities.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <format>
 #include <fstream>
 #include <future>
 #include <map>
 #include <optional>
+#include <unordered_map>
 #include <string>
 #include <vector>
 
@@ -37,7 +42,7 @@ namespace fs = std::filesystem;
 /// Instance dataref selecting the variant of an overlay object (cross size, highlight colour).
 constexpr const char* kVariantRef = "vrknob/overlay/variant";
 constexpr std::size_t kCrossCell = 0, kFocusCell = 1, kLockedCell = 2; // palette cells
-constexpr float kFocusVariant = 0.0f;                                   // 1 = locked (Step 4c)
+constexpr float kFocusVariant = 0.0f, kLockedVariant = 1.0f;          // highlight colours
 constexpr int kObjectsLoadedPerFrame = 12;
 constexpr float kStatsInterval = 30.0f;
 
@@ -65,9 +70,50 @@ double read_dataref(const DataRef& d) {
     return 0.0;
 }
 
+/// Writes one dataref value (scalar or array element) with the matching accessor.
+/// Returns false if the dataref is missing or read-only.
+bool write_dataref(const DataRef& d, double v) {
+    XPLMDataRef ref = XPLMFindDataRef(d.name.c_str());
+    if (!ref || !XPLMCanWriteDataRef(ref)) return false;
+    const XPLMDataTypeID t = XPLMGetDataRefTypes(ref);
+    if (d.index >= 0) {
+        if (t & xplmType_FloatArray) {
+            float f = static_cast<float>(v);
+            XPLMSetDatavf(ref, &f, d.index, 1);
+            return true;
+        }
+        if (t & xplmType_IntArray) {
+            int i = static_cast<int>(std::lround(v));
+            XPLMSetDatavi(ref, &i, d.index, 1);
+            return true;
+        }
+        return false;
+    }
+    if (t & xplmType_Double) XPLMSetDatad(ref, v);
+    else if (t & xplmType_Float) XPLMSetDataf(ref, static_cast<float>(v));
+    else if (t & xplmType_Int) XPLMSetDatai(ref, static_cast<int>(std::lround(v)));
+    else return false;
+    return true;
+}
+
+std::string describe(const std::vector<Action>& acts) {
+    std::string s;
+    for (const auto& a : acts) {
+        if (!s.empty()) s += ", ";
+        switch (a.kind) {
+        case Action::Kind::CommandOnce: s += "once " + a.command; break;
+        case Action::Kind::CommandBegin: s += "begin " + a.command; break;
+        case Action::Kind::CommandEnd: s += "end " + a.command; break;
+        case Action::Kind::SetValue: s += std::format("{} = {:g}", a.dataref.to_string(), a.value); break;
+        }
+    }
+    return s.empty() ? "nothing" : s;
+}
+
 /// Everything the worker thread produces for one aircraft load.
 struct Prepared {
     int generation = 0;
+    std::shared_ptr<const AircraftModel> model;
     std::shared_ptr<const Cockpit> cockpit;
     std::string dir_rel;                  ///< relative to the X-Plane folder
     std::vector<std::string> highlight_files; ///< per control
@@ -121,6 +167,7 @@ Prepared prepare(int generation, std::shared_ptr<const AircraftModel> model,
     p.cross_file = "cross.obj";
     p.dir_rel = std::move(dir_rel);
     p.cockpit = std::move(cp);
+    p.model = std::move(model);
     p.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     return p;
 }
@@ -132,6 +179,14 @@ struct Controller::Impl {
     XPLMMenuID menu = nullptr;
     int item_toggle = -1, item_mode = -1;
     XPLMCommandRef cmd_toggle = nullptr, cmd_hold = nullptr, cmd_mode = nullptr;
+    /// Encoder commands: vrknob/cw, ccw, push (primary) and cw2, ccw2, push2 (secondary).
+    struct InputCommand {
+        XPLMCommandRef ref = nullptr;
+        Channel channel = Channel::Primary;
+        bool push = false;
+        Input turn = Input::Cw;
+    };
+    std::vector<InputCommand> input_cmds;
     XPLMDataRef variant_ref = nullptr;
     XPLMFlightLoopID pre_loop = nullptr, post_loop = nullptr;
 
@@ -154,6 +209,7 @@ struct Controller::Impl {
     std::optional<std::shared_ptr<const AircraftModel>> pending_model;
     int generation = 0;
     std::future<Prepared> pending;
+    std::shared_ptr<const AircraftModel> model;
     std::shared_ptr<const Cockpit> cockpit;
     std::unique_ptr<TargetResolver> resolver;
     std::string dir_rel;
@@ -170,6 +226,15 @@ struct Controller::Impl {
     Ray ray;
     int logged_focus = -1;
     int hl_control = -1;
+    LockStateMachine lock{settings};
+    int logged_lock = -1;
+    /// Part that received a push begin, per channel, so the release goes to the same part.
+    struct Pressed {
+        int control = -1, part = -1;
+    };
+    std::array<Pressed, 2> pressed{};
+    std::unordered_map<std::string, XPLMCommandRef> command_cache;
+    std::vector<std::string> unwritable_logged;
     XPLMInstanceRef hl_inst = nullptr;
     XPLMInstanceRef cross_inst = nullptr;
 
@@ -194,6 +259,13 @@ struct Controller::Impl {
     void update();
     void set_focus_logged(const Vec3& head, double hpsi, double hthe);
     void update_menu();
+    void handle_input(Channel channel, Input in);
+    void execute(const std::vector<Action>& actions);
+    void release_pressed();
+    void log_lock_change(const char* why);
+    [[nodiscard]] const Manipulator& manipulator(const ControlPart& p) const {
+        return model->objects[static_cast<std::size_t>(p.object)].obj.manips[static_cast<std::size_t>(p.manip)];
+    }
 
     static int command_cb(XPLMCommandRef cmd, XPLMCommandPhase phase, void* refcon);
     static float pre_cb(float, float, int, void* refcon);
@@ -215,6 +287,23 @@ Controller::Impl::Impl(XPLMMenuID m) : menu(m) {
     cmd_mode = XPLMCreateCommand("vrknob/mode_toggle",
                                  "VRKnob: switch targeting mode (always on / push-to-lock)");
     for (auto* c : {cmd_toggle, cmd_hold, cmd_mode}) XPLMRegisterCommandHandler(c, command_cb, 1, this);
+    struct Def {
+        const char* name;
+        const char* desc;
+        Channel channel;
+        bool push;
+        Input turn;
+    };
+    for (const Def& d : {Def{"vrknob/cw", "VRKnob: turn the looked-at control clockwise", Channel::Primary, false, Input::Cw},
+                         Def{"vrknob/ccw", "VRKnob: turn the looked-at control counter-clockwise", Channel::Primary, false, Input::Ccw},
+                         Def{"vrknob/push", "VRKnob: push the looked-at control", Channel::Primary, true, Input::Cw},
+                         Def{"vrknob/cw2", "VRKnob: turn the secondary (inner) knob clockwise", Channel::Secondary, false, Input::Cw},
+                         Def{"vrknob/ccw2", "VRKnob: turn the secondary (inner) knob counter-clockwise", Channel::Secondary, false, Input::Ccw},
+                         Def{"vrknob/push2", "VRKnob: secondary push", Channel::Secondary, true, Input::Cw}}) {
+        InputCommand ic{XPLMCreateCommand(d.name, d.desc), d.channel, d.push, d.turn};
+        XPLMRegisterCommandHandler(ic.ref, command_cb, 1, this);
+        input_cmds.push_back(ic);
+    }
     if (menu) {
         item_toggle = XPLMAppendMenuItemWithCommand(menu, "Gaze targeting on", cmd_toggle);
         item_mode = XPLMAppendMenuItemWithCommand(menu, "Push-to-lock mode", cmd_mode);
@@ -254,6 +343,7 @@ Controller::Impl::~Impl() {
     if (pending.valid()) pending.wait();
     clear_aircraft();
     for (auto* c : {cmd_toggle, cmd_hold, cmd_mode}) XPLMUnregisterCommandHandler(c, command_cb, 1, this);
+    for (const auto& ic : input_cmds) XPLMUnregisterCommandHandler(ic.ref, command_cb, 1, this);
     if (pre_loop) XPLMDestroyFlightLoop(pre_loop);
     if (post_loop) XPLMDestroyFlightLoop(post_loop);
     if (variant_ref) XPLMUnregisterDataAccessor(variant_ref);
@@ -274,6 +364,9 @@ void Controller::Impl::destroy_instances() {
 }
 
 void Controller::Impl::clear_aircraft() {
+    release_pressed();
+    lock.unlock();
+    logged_lock = -1;
     destroy_instances();
     for (auto& o : highlight_objs)
         if (o) XPLMUnloadObject(o);
@@ -282,6 +375,7 @@ void Controller::Impl::clear_aircraft() {
     cross_obj = nullptr;
     resolver.reset();
     cockpit.reset();
+    model.reset();
     highlight_files.clear();
     load_cursor = 0;
     objects_loaded = false;
@@ -289,17 +383,17 @@ void Controller::Impl::clear_aircraft() {
     logged_focus = -1;
 }
 
-void Controller::Impl::apply_model(std::shared_ptr<const AircraftModel> model) {
+void Controller::Impl::apply_model(std::shared_ptr<const AircraftModel> new_model) {
     clear_aircraft();
     ++generation; // a still-running build for an older aircraft is discarded when it finishes
-    if (!model || !assets_ok) return;
+    if (!new_model || !assets_ok) return;
 
     // Sample hide/ANIM datarefs here (main thread) so the build can run on a worker.
     std::map<std::string, double> values;
-    for (const auto& d : referenced_datarefs(*model)) values[d.to_string()] = read_dataref(d);
+    for (const auto& d : referenced_datarefs(*new_model)) values[d.to_string()] = read_dataref(d);
     const std::string sub = std::format("g{}", generation);
     if (pending.valid()) pending.wait();
-    pending = std::async(std::launch::async, prepare, generation, std::move(model), std::move(values),
+    pending = std::async(std::launch::async, prepare, generation, std::move(new_model), std::move(values),
                          settings, assets_root / sub, assets_root_rel + "/" + sub);
 }
 
@@ -314,6 +408,7 @@ void Controller::Impl::finish_prepare() {
     log("cockpit built in {:.0f} ms: {} controls, {} hotspot / {} scene triangles", p.ms,
         p.cockpit->controls.size(), p.cockpit->hotspots.size(), p.cockpit->scene.size());
     cockpit = p.cockpit;
+    model = p.model;
     resolver = std::make_unique<TargetResolver>(*cockpit, settings);
     dir_rel = p.dir_rel;
     highlight_files = std::move(p.highlight_files);
@@ -358,11 +453,13 @@ void Controller::Impl::sync_instances() {
         cross_inst = nullptr;
     }
 
+    // The locked control is shown (stronger colour) even when targeting is not running, e.g.
+    // after releasing vrknob/hold; otherwise the gaze focus.
+    const int shown = lock.locked() ? lock.control() : (active ? gaze.control : -1);
     int want_hl = -1;
-    if (active && settings.highlight && gaze.control >= 0 &&
-        static_cast<std::size_t>(gaze.control) < highlight_objs.size() &&
-        highlight_objs[static_cast<std::size_t>(gaze.control)])
-        want_hl = gaze.control;
+    if (settings.highlight && shown >= 0 && static_cast<std::size_t>(shown) < highlight_objs.size() &&
+        highlight_objs[static_cast<std::size_t>(shown)])
+        want_hl = shown;
     if (want_hl != hl_control) {
         if (hl_inst) XPLMDestroyInstance(hl_inst);
         hl_inst = want_hl >= 0
@@ -386,36 +483,36 @@ void Controller::Impl::set_focus_logged(const Vec3& head, double hpsi, double ht
 }
 
 void Controller::Impl::update() {
-    if (!targeting()) {
-        if (gaze.control >= 0 || logged_focus >= 0) {
-            gaze = {};
-            if (resolver) resolver->reset();
-            set_focus_logged({}, 0, 0);
-        }
-        return;
-    }
-
-    const Vec3 head{head_x.get(), head_y.get(), head_z.get()};
-    const double hpsi = head_psi.get(), hthe = head_the.get();
-    ray = gaze_ray(head, hpsi, hthe, cockpit->cg_offset);
-
-    const auto t0 = std::chrono::steady_clock::now();
-    gaze = resolver->resolve(ray);
-    const double us =
-        std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
-    stat_sum_us += us;
-    stat_max_us = std::max(stat_max_us, us);
-    ++stat_n;
     const float now = XPLMGetElapsedTime();
-    if (now - stat_t0 >= kStatsInterval) {
-        if (stat_n > 0)
-            log("GAZE {} samples, resolve avg {:.0f} us, max {:.0f} us", stat_n, stat_sum_us / stat_n,
-                stat_max_us);
-        stat_sum_us = stat_max_us = 0;
-        stat_n = 0;
-        stat_t0 = now;
+    if (lock.tick(now)) log_lock_change(settings.enabled ? "timeout" : "targeting off");
+
+    if (targeting()) {
+        const Vec3 head{head_x.get(), head_y.get(), head_z.get()};
+        const double hpsi = head_psi.get(), hthe = head_the.get();
+        ray = gaze_ray(head, hpsi, hthe, cockpit->cg_offset);
+
+        const auto t0 = std::chrono::steady_clock::now();
+        gaze = resolver->resolve(ray);
+        const double us =
+            std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
+        stat_sum_us += us;
+        stat_max_us = std::max(stat_max_us, us);
+        ++stat_n;
+        if (now - stat_t0 >= kStatsInterval) {
+            if (stat_n > 0)
+                log("GAZE {} samples, resolve avg {:.0f} us, max {:.0f} us", stat_n,
+                    stat_sum_us / stat_n, stat_max_us);
+            stat_sum_us = stat_max_us = 0;
+            stat_n = 0;
+            stat_t0 = now;
+        }
+        set_focus_logged(head, hpsi, hthe);
+    } else if (gaze.control >= 0 || logged_focus >= 0) {
+        gaze = {};
+        if (resolver) resolver->reset();
+        set_focus_logged({}, 0, 0);
     }
-    set_focus_logged(head, hpsi, hthe);
+    if (!cockpit || (!hl_inst && !cross_inst)) return;
 
     // Position overlays: OBJ frame -> aircraft (CG) frame -> local world frame.
     const AircraftPose ap{{local_x.get(), local_y.get(), local_z.get()}, psi.get(), theta.get(), phi.get()};
@@ -432,8 +529,10 @@ void Controller::Impl::update() {
         di.roll = static_cast<float>(roll);
         XPLMInstanceSetPosition(inst, &di, &variant);
     };
-    if (hl_inst) place(hl_inst, a2w.transform_point(-cockpit->cg_offset), ap.theta, ap.psi, ap.phi, kFocusVariant);
-    if (cross_inst) {
+    if (hl_inst)
+        place(hl_inst, a2w.transform_point(-cockpit->cg_offset), ap.theta, ap.psi, ap.phi,
+              lock.locked() && hl_control == lock.control() ? kLockedVariant : kFocusVariant);
+    if (cross_inst && targeting()) {
         double d = gaze.hit ? gaze.hit_distance - settings.cross_surface_offset_m
                             : settings.cross_default_distance_m;
         d = std::max(d, 0.05);
@@ -445,19 +544,122 @@ void Controller::Impl::update() {
     }
 }
 
+void Controller::Impl::log_lock_change(const char* why) {
+    if (lock.control() == logged_lock) return;
+    logged_lock = lock.control();
+    if (logged_lock < 0) log("UNLOCK ({})", why);
+    else
+        log("LOCK #{} \"{}\" ({})", logged_lock,
+            cockpit ? cockpit->controls[static_cast<std::size_t>(logged_lock)].label : std::string{}, why);
+}
+
+void Controller::Impl::execute(const std::vector<Action>& actions) {
+    for (const auto& a : actions) {
+        if (a.kind == Action::Kind::SetValue) {
+            if (!write_dataref(a.dataref, a.value)) {
+                const std::string name = a.dataref.to_string();
+                if (std::find(unwritable_logged.begin(), unwritable_logged.end(), name) == unwritable_logged.end()) {
+                    unwritable_logged.push_back(name);
+                    log("cannot write dataref {} (missing or read-only)", name);
+                }
+            }
+            continue;
+        }
+        auto it = command_cache.find(a.command);
+        if (it == command_cache.end()) it = command_cache.emplace(a.command, XPLMFindCommand(a.command.c_str())).first;
+        if (!it->second) {
+            log("command {} not found", a.command);
+            continue;
+        }
+        switch (a.kind) {
+        case Action::Kind::CommandOnce: XPLMCommandOnce(it->second); break;
+        case Action::Kind::CommandBegin: XPLMCommandBegin(it->second); break;
+        case Action::Kind::CommandEnd: XPLMCommandEnd(it->second); break;
+        default: break;
+        }
+    }
+}
+
+void Controller::Impl::handle_input(Channel channel, Input in) {
+    if (!cockpit || !model) return;
+    const float now = XPLMGetElapsedTime();
+    const char* ch = channel == Channel::Primary ? "" : "2";
+    Pressed& pr = pressed[channel == Channel::Primary ? 0 : 1];
+
+    if (in == Input::PushEnd) { // release goes to whatever the push began on
+        if (pr.control < 0) return;
+        const auto& part = cockpit->controls[static_cast<std::size_t>(pr.control)].parts[static_cast<std::size_t>(pr.part)];
+        const auto acts = plan_actions(manipulator(part), in, read_dataref);
+        execute(acts);
+        if (!acts.empty()) log("ACT release{} #{} -> {}", ch, pr.control, describe(acts));
+        lock.push_held(now, false);
+        pr = {};
+        return;
+    }
+
+    const int c = lock.input(now, gaze.control, gaze.part, hold);
+    log_lock_change("input");
+    if (c < 0) {
+        log("INPUT {}{} ignored: {}", to_string(in), ch,
+            !settings.enabled ? "targeting off"
+            : settings.mode == TargetingMode::PushToLock ? "no lock (hold vrknob/hold to target)"
+                                                         : "nothing in focus");
+        return;
+    }
+    const Control& ctl = cockpit->controls[static_cast<std::size_t>(c)];
+    const int p = select_part(ctl, channel, in, settings.concentric_primary, lock.gazed_part());
+    if (p < 0) {
+        log("INPUT {}{} on #{} \"{}\": no {} part", to_string(in), ch, c, ctl.label,
+            channel == Channel::Primary ? "primary" : "secondary");
+        return;
+    }
+    const auto& part = ctl.parts[static_cast<std::size_t>(p)];
+    const auto acts = plan_actions(manipulator(part), in, read_dataref);
+    execute(acts);
+    log("ACT {}{} #{} \"{}\" part {} ({}) -> {}", to_string(in), ch, c, ctl.label, p,
+        std::string(vrknob::to_string(part.type)), describe(acts));
+    if (in == Input::PushBegin) {
+        pr = {c, p};
+        lock.push_held(now, true);
+    }
+}
+
+void Controller::Impl::release_pressed() {
+    for (auto& pr : pressed) {
+        if (pr.control >= 0 && cockpit && model) {
+            const auto& part = cockpit->controls[static_cast<std::size_t>(pr.control)].parts[static_cast<std::size_t>(pr.part)];
+            execute(plan_actions(manipulator(part), Input::PushEnd, read_dataref));
+        }
+        pr = {};
+    }
+}
+
 int Controller::Impl::command_cb(XPLMCommandRef cmd, XPLMCommandPhase phase, void* refcon) {
     auto* self = static_cast<Impl*>(refcon);
+    for (const auto& ic : self->input_cmds) {
+        if (ic.ref != cmd) continue;
+        if (ic.push) {
+            if (phase == xplm_CommandBegin) self->handle_input(ic.channel, Input::PushBegin);
+            if (phase == xplm_CommandEnd) self->handle_input(ic.channel, Input::PushEnd);
+        } else if (phase == xplm_CommandBegin) {
+            self->handle_input(ic.channel, ic.turn);
+        }
+        return 0; // handled; nothing else needs our commands
+    }
     if (cmd == self->cmd_hold) {
-        if (phase == xplm_CommandBegin) self->hold = true;
+        if (phase == xplm_CommandBegin) {
+            self->hold = true;
+            if (self->settings.mode == TargetingMode::PushToLock) {
+                self->lock.hold_pressed();
+                self->log_lock_change("hold pressed");
+            }
+        }
         if (phase == xplm_CommandEnd) {
             self->hold = false;
             if (self->settings.mode == TargetingMode::PushToLock && self->settings.enabled) {
-                // Step 4c will lock this control here.
-                if (self->gaze.control >= 0 && self->cockpit)
-                    log("HOLD released: would lock #{} \"{}\"", self->gaze.control,
-                        self->cockpit->controls[static_cast<std::size_t>(self->gaze.control)].label);
-                else
+                if (!self->lock.hold_released(XPLMGetElapsedTime(), self->gaze.control, self->gaze.part))
                     log("HOLD released: nothing in focus");
+                self->log_lock_change("hold released");
             }
         }
         return 1;
@@ -466,9 +668,16 @@ int Controller::Impl::command_cb(XPLMCommandRef cmd, XPLMCommandPhase phase, voi
     if (cmd == self->cmd_toggle) {
         self->settings.enabled = !self->settings.enabled;
         log("gaze targeting {}", self->settings.enabled ? "on" : "off");
+        if (!self->settings.enabled) {
+            self->release_pressed();
+            self->lock.unlock();
+            self->log_lock_change("targeting off");
+        }
     } else if (cmd == self->cmd_mode) {
         self->settings.mode = self->settings.mode == TargetingMode::Always ? TargetingMode::PushToLock
                                                                            : TargetingMode::Always;
+        self->lock.unlock();
+        self->log_lock_change("mode change");
         log("targeting mode: {}",
             self->settings.mode == TargetingMode::Always ? "always on" : "push-to-lock (hold vrknob/hold)");
     }

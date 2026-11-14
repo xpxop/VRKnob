@@ -1,0 +1,65 @@
+#include "vrknob/lock.h"
+
+#include <algorithm>
+
+namespace vrknob {
+
+void LockStateMachine::lock(double now, int control, int part) {
+    control_ = control;
+    gazed_part_ = part;
+    last_input_ = now;
+    push_held_ = false;
+}
+
+int LockStateMachine::input(double now, int focus, int focus_part, bool holding) {
+    if (!settings_->enabled) return -1;
+    const bool push_to_lock = settings_->mode == TargetingMode::PushToLock;
+    if (push_to_lock && holding) {
+        // Targeting is running: the input goes to what the user looks at right now.
+        if (focus < 0) return -1;
+        if (focus != control_) lock(now, focus, focus_part);
+    } else if (control_ < 0) {
+        if (push_to_lock || focus < 0) return -1;
+        lock(now, focus, focus_part);
+    }
+    last_input_ = now;
+    return control_;
+}
+
+void LockStateMachine::push_held(double now, bool held) {
+    if (control_ < 0) return;
+    push_held_ = held;
+    last_input_ = now;
+}
+
+void LockStateMachine::hold_pressed() { unlock(); }
+
+bool LockStateMachine::hold_released(double now, int focus, int focus_part) {
+    if (!settings_->enabled || settings_->mode != TargetingMode::PushToLock || focus < 0) return false;
+    if (control_ != focus) lock(now, focus, focus_part);
+    last_input_ = now;
+    return true;
+}
+
+bool LockStateMachine::tick(double now) {
+    if (control_ < 0 || push_held_) return false;
+    if (!settings_->enabled || now - last_input_ >= settings_->lock_timeout_s) {
+        unlock();
+        return true;
+    }
+    return false;
+}
+
+void LockStateMachine::unlock() {
+    control_ = -1;
+    gazed_part_ = -1;
+    push_held_ = false;
+}
+
+double LockStateMachine::remaining(double now) const {
+    if (control_ < 0) return 0;
+    if (push_held_) return settings_->lock_timeout_s;
+    return std::max(0.0, settings_->lock_timeout_s - (now - last_input_));
+}
+
+} // namespace vrknob
