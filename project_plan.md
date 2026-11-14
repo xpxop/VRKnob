@@ -9,14 +9,13 @@
 | 1 | Toolchain + scaffold (CMake/Ninja presets, clang-cl + xwin cross build, minimal plugin) | ✅ done: builds on Linux; plugin loads in X-Plane 12.4.3 on Windows, VR enter/exit seen |
 | 2 | Spike A: head pose in VR (`headprobe`) | ✅ done: gaze = `pilots_head_*` (HMD pose, CG-relative); 15 aimed marks, mean error 0.5°, max 1.1°, no bias; instance overlays work in VR and desktop |
 | 3 | Spike B: OBJ8/ACF parser + `obj8dump`, checked against the C172 | ✅ done; verified in the sim (172 ms, 42/42 objects, 155 manipulators) |
-| 4 | Milestone 1 MVP (C172, desktop then VR) | ▶ 4a ✅, 4b ✅; 4c (lock + actuation) built, waiting for the in-sim test; then 4d |
+| 4 | Milestone 1 MVP (C172, desktop then VR) | ▶ 4a ✅, 4b ✅, 4c ✅ (lock + actuation verified in the sim); 4d (VR info window, sim smoke test) next |
 | 5+ | Milestones 2–5 (animation, all manipulator types, marker, profiles, eye tracking, polish) | ⬜ |
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
-1. **User:** run the Step 4c test (§8, 4c protocol) and put `Log.txt` into `xp12_files/`.
-2. **Claude:** analyse the LOCK/ACT lines, fix mapping problems, then 4d (VR info window, sim smoke test).
-2. **User (optional, any time):** run the probe once more to confirm the `E/PLG … post-flightloop` warning is gone.
+1. **Claude (after the user's go):** Step 4d: VR info window (label, value, lock countdown) and `sim-tests/c172_smoke.txt`.
+2. **Then:** Milestone 2, starting with the per-aircraft profile (see Later milestones).
 
 ### Status log
 - **2026-11-14:** Project laid out. MSFS put on hold, X-Plane first. The SDK docs (`XPSDK430/XPlane-Plugin-SDK.md`) and the C172 files were reviewed, and their findings are folded into this plan (§3, §4). Toolchain set up: clang/lld 20, ninja and xwin. clang 18 was rejected because the current MSVC STL needs clang ≥ 19.
@@ -133,6 +132,17 @@
     - the locked control is shown in the stronger blue, also after releasing `hold` in push-to-lock mode;
     - log lines `LOCK`, `UNLOCK (timeout|…)`, `ACT …` and `INPUT … ignored: …`.
   - **Known mapping caveat:** two-command manipulators map cw to the first command in the OBJ. Most C172 knobs list "up" first, but e.g. the ADF card lists "down" first, so it will turn the "wrong" way. Per-control flips belong to the M2 profiles.
+- **2026-11-14:** **Step 4c verified in the sim** (`xp12_files/Log.txt`). The user reports everything working.
+  - **Log numbers:**
+    - 746 actions on 30 different controls: heading bug, baro, OBS1/2, G430 outer/inner/push, TAS ruler, throttle/mixture/flaps, elevator trim, lights, ADF, OAT/EGT knobs, …;
+    - 50 timeout unlocks; 7 push-to-lock cycles;
+    - no missing commands, no read-only datarefs, no plugin warnings;
+    - resolve 14–19 µs per frame.
+  - **Observations for the profiles:**
+    - `cw` maps to the "down" command on **OBS1/OBS2** (`obs1_down`, `copilot_obs2_down`) and the **DG drift knob** (`DG_sync_down`), as on the ADF card, because the OBJ lists the down command first;
+    - **push on rocker switches** (`command_switch_up_down`: beacon, landing light) does nothing, because they only have on/off commands;
+    - `cw2`/`push2` on single-part controls is ignored (`no secondary part`), which is correct.
+  - **User request:** a per-control behaviour configuration in the per-aircraft profile (added to M2 below).
 
 ---
 
@@ -366,7 +376,7 @@ Split so that **target selection is tested in the sim before anything is actuate
   5. Switch to push-to-lock mode: nothing shows until you hold `vrknob/hold`; releasing logs `HOLD released: would lock …`.
   6. Repeat a short sweep on the desktop (mouse-look), then put `Log.txt` into `xp12_files/` with your notes.
 
-**4c: lock + actuation** ▶ built, waiting for test
+**4c: lock + actuation** ✅
 - LockStateMachine (injected clock) + tests:
   - IDLE → LOCKED on the first input (or on hold release in push-to-lock mode);
   - each input resets the timeout;
@@ -401,11 +411,24 @@ Split so that **target selection is tested in the sim before anything is actuate
   - all manipulator types and detents;
   - vrconfig hints;
   - `XPLMInstance` marker;
-  - per-aircraft JSON profiles, in which the user can **choose which controls respond to gaze and which are ignored**. This further reduces wrong picks among close controls (user request 2026-11-14);
+  - **per-aircraft JSON profiles** (user requests 2026-11-14). Controls are identified robustly (object file + manipulator bindings/label, not indices). Global defaults live in `vrknob::Settings`; a profile overrides them per control:
+    - **responsive / ignored:** choose which controls react to gaze, to further reduce wrong picks among close controls;
+    - **per-input behaviour** for `cw`, `ccw`, `cw2`, `ccw2`, `push` and `push2`. Each input can be:
+      - the default (from the manipulator);
+      - a command (once, or begin/end);
+      - a dataref step or set;
+      - nothing.
+
+      This also lets a push on a rocker switch toggle it, or lets `cw2` drive another function;
+    - **invert turn direction** (swap cw/ccw): needed for the C172 OBS1/OBS2, DG drift and ADF card;
+    - **step size per click** (dataref delta, or repeat count for commands);
+    - **steps per second while `cw`/`ccw` (`cw2`/`ccw2`) are held**: auto-repeat via the command's continue phase;
+    - **encoder input smoothing**: debounce, and dropping stray reverse pulses from jittery encoders;
+    - **encoder acceleration**: fast spinning multiplies the step, with a configurable curve. Global default in Settings, per-control override.
   - more Laminar aircraft.
 - **M3, eye tracking:** OpenXR API layer + 1€ filter. Virtual Desktop's runtime advertises `XR_EXT_eye_gaze_interaction`.
 - **M4, MSFS bridge:** on hold.
-- **M5, polish:** a settings file + UI for everything in `vrknob::Settings` (enable, mode, timeout, colours, highlight/cross on-off, concentric primary, moving parts occlude, cone, …), encoder acceleration, sounds, community profiles, CI, macOS build.
+- **M5, polish:** a settings file + UI for everything in `vrknob::Settings` (enable, mode, timeout, colours, highlight/cross on-off, concentric primary, moving parts occlude, cone, global smoothing/acceleration/repeat defaults, …), a profile editor (perhaps in the VR window: "invert this knob", "ignore this control"), sounds, community profiles, CI, macOS build.
 
 ## 9. Verification
 - **Host:** `./build.sh all` produces both plugins plus the PDB, and the tests pass. `obj8dump` on the C172 matches §4.
