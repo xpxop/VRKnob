@@ -1,0 +1,47 @@
+# VRKnob — "look-and-turn" VR knob plugin for X-Plane 12
+
+Look at a cockpit control in VR, turn a joystick encoder, and the plugin drives that control's dataref or command. It locks onto the control until an input timeout runs out.
+
+**Plan, findings and current status:** see [project_plan.md](project_plan.md). Its "Status at a glance" table and "Status log" are the single source of truth for where the project stands.
+
+## Working rules (from the user)
+- **Git:** the user makes all commits. Never commit or push unless explicitly told to.
+- **Keep the docs current:** after every finished step, test result, or plan change, update `project_plan.md` (status table, status log, affected sections) and this file if the rules or commands changed. **Tell the user** in the reply which file(s) were updated and what changed.
+- **Files from X-Plane:** Log.txt, headprobe logs and aircraft files arrive in `xp12_files/` (gitignored, copyrighted Laminar content). Never copy them into tracked files, except as small trimmed test fixtures.
+- **MSFS is on hold.** Work only on X-Plane unless the user says otherwise.
+- **`~/xpl_dev`:** the user's older BetterPushback project there should not drive decisions here.
+
+## Test setup
+- **Dev:** Linux (Ubuntu 24.04). Claude can't run X-Plane.
+- **Test:** the user runs Windows 11 with X-Plane 12.4.3 (Vulkan) at `C:\X-Plane 12`. VR goes through Virtual Desktop (VDXR OpenXR runtime) with Oculus Touch controllers. Input comes from the existing joysticks; their encoders show up as button presses and get bound to `vrknob/*` commands.
+- **Install:** copy `dist/VRKnob/` to `C:\X-Plane 12\Resources\plugins\VRKnob\`.
+- **Test aircraft:** Laminar Cessna 172 SP (a copy is in `xp12_files/Cessna 172 SP/`).
+
+## Build & test
+```bash
+./build.sh all        # dev (Linux debug + unit tests), linux-release, windows-release
+./build.sh dev        # Linux debug + ctest only
+./build.sh windows    # dist/VRKnob/win_x64/VRKnob.xpl + VRKnob.pdb
+cmake --workflow --preset dev
+ctest --preset tests
+# dump manipulators (bindings, labels, centroids in the OBJ frame, metres) of an aircraft or OBJ:
+./build/linux-debug/tools/obj8dump "xp12_files/Cessna 172 SP/Cessna_172SP.acf" [--summary] [--objects]
+```
+- **Toolchain:**
+  - clang/lld **20** (the MSVC STL from xwin rejects clang < 19), Ninja, CMake 3.28.
+  - Windows is cross-built with `clang-cl-20` + `lld-link-20` against `~/.xwin` (xwin 0.10). See `cmake/toolchain-clangcl-xwin.cmake`.
+- **Output:** release builds land directly in `dist/VRKnob/{lin_x64,win_x64}/`. Debug builds stay in `build/`.
+- **SDK:** `XPSDK430/SDK` (gitignored); override with `-DXPSDK_ROOT=`. The full SDK docs are in `XPSDK430/XPlane-Plugin-SDK.md`; check them before using an XPLM API.
+
+## Code rules
+- `core/` (`vrknob::core`) is sim-independent C++20 and must **never include XPLM headers**, so everything in it stays unit-testable on the host. Only `xplane/` talks to XPLM.
+- Define every SDK level up to 4.0 (`XPLM200, 210, 300, 301, 302, 303, 400`; done in `cmake/XPlaneSDK.cmake`). Don't use APIs newer than SDK 4.0 (`XPLM410+`) without discussing it first.
+- No XPLM calls in static initialisers. Aircraft-dependent work goes in the deferred first flight loop or the `XPLM_MSG_PLANE_LOADED` handler. XPLM and dataref calls run on the main thread only.
+- Log through `vrknob::xp::log(...)` (`xplane/src/log.h`). Every line is prefixed `VRKnob: ` so it's easy to grep in Log.txt.
+- Read datarefs through `vrknob::xp::Dataref` (`xplane/src/dataref.h`). Plugin commands use the prefix `vrknob/` and also get an item in the `Plugins > VRKnob` menu (created in `plugin.cpp`).
+- Draw callbacks (especially `xplm_Phase_Modern3D`) are expensive. Register them only while they're actually needed, as the head probe does.
+- Paths coming from X-Plane can mix `\` and `/`; always handle both.
+- Tests use doctest (`tests/`). Tests that need `xp12_files/` must skip when the files are absent. Hand-written fixtures go in `tests/fixtures/`.
+- The parsers must be as lenient as X-Plane: real files contain malformed numbers and optional fields. Warn, don't fail.
+- **Frames:** OBJ/aircraft coordinates are metres with +x right, +y up, −z forward. ACF lengths (`_pe_xyz`, CG) are in feet.
+- Style: `.clang-format` (LLVM base, 4 spaces, 100 columns), `.clang-tidy`.

@@ -1,185 +1,246 @@
-# Plan: "Look-and-turn" VR knob plugin for X-Plane 12 and MSFS 2024
+# Plan: "Look-and-turn" VR knob plugin (VRKnob), X-Plane 12 first, MSFS 2024 on hold
 
-## Context
-In VR, using cockpit knobs with controllers or a mouse is fiddly. The goal is a plugin that:
-1. works out which cockpit control (knob, button, lever) the pilot is looking at, from the head-centre ray or eye tracking;
-2. works out what that control changes (dataref, command, or MSFS input event);
-3. sends input from a physical device (one encoder plus a few buttons) to that control;
-4. **locks** onto that control when the encoder or a button is first used, and keeps it locked while input keeps coming in. The lock lasts until a configurable timeout passes with no input, wherever the pilot looks in the meantime.
+> **Living document.** Claude updates the status sections whenever a step finishes, a test result comes in, or the plan changes, and tells the user each time. Working rules and build commands are in `CLAUDE.md`.
 
-This is a greenfield project. There is no existing code to reuse.
+## Status at a glance (last updated 2026-11-14, Step 2 built, waiting for the in-sim test)
 
-> Research note: this cloud session could not reach developer.x-plane.com (the network blocks it), so I could not read the SDK pages directly. The API facts below come from web-search excerpts of the official docs plus my own knowledge of XPLM 4.x. Items marked **[verify]** must be confirmed in spike 0.
+| Step | What | State |
+| --- | --- | --- |
+| 1 | Toolchain + scaffold (CMake/Ninja presets, clang-cl + xwin cross build, minimal plugin) | ✅ done: builds on Linux; plugin loads in X-Plane 12.4.3 on Windows, VR enter/exit seen |
+| 2 | Spike A: head pose in VR (`headprobe`) | ▶ built; waiting for the user's VR + desktop test log |
+| 3 | Spike B: OBJ8/ACF parser + `obj8dump`, checked against the C172 | ✅ done; verified in the sim (172 ms, 42/42 objects, 155 manipulators) |
+| 4 | Milestone 1 MVP (C172, desktop then VR) | ⬜ |
+| 5+ | Milestones 2–5 (animation, all manipulator types, marker, profiles, eye tracking, polish) | ⬜ |
+| – | MSFS 2024 adapter | ⏸ on hold |
 
----
+**Next action:**
+1. **User:** run the head-probe protocol (§8, Step 2) in VR and on the desktop, then put `Log.txt` into `xp12_files/`.
+2. **Claude:** analyse the MARK lines, choose the gaze source and frame, then start Step 4 (MVP).
 
-## 1. Feasibility verdict
-
-### X-Plane 12: feasible, but not through the plugin API alone
-What the XPLM SDK (4.x) **does** provide:
-- **Head and camera pose:** `XPLMReadCameraPosition()` (XPLMCamera) and the datarefs `sim/graphics/view/pilots_head_x/y/z` and `pilots_head_psi/the/phi`. The docs say to move the pilot's head through these datarefs rather than the camera API. `sim/graphics/VR/enabled` tells you whether VR is active. **[verify]** that the head datarefs, or the camera read, follow the live HMD pose in VR rather than only the seated eye point.
-- **Reading and writing any dataref, including other plugins' datarefs:** `XPLMFindDataRef` and `XPLMGet/SetData*`.
-- **Firing any command:** `XPLMFindCommand`, `XPLMCommandOnce/Begin/End`.
-- **Creating your own commands:** `XPLMCreateCommand`, so the physical device can be bound through X-Plane's normal joystick or keyboard settings.
-- **VR windows:** `xplm_WindowVR` for an on-screen display. You can't choose where the window appears in VR; the user places it.
-- **3D markers:** `XPLMInstance` can place OBJ instances, for example a highlight ring.
-
-What the SDK does **not** provide (your suspicion is right):
-- There is no API for "which manipulator is under this ray or the cursor".
-- There is no way to list the cockpit's manipulators or their geometry.
-- There is no eye-tracking API.
-- There is no hover or click callback for 3D cockpit manipulators.
-
-**The workaround that makes it possible:** X-Plane aircraft are open text files.
-- The `.acf` file lists the aircraft's objects and where they sit.
-- The cockpit `.obj` files (OBJ8 format, publicly documented) hold every clickable area as:
-  - triangles (`TRIS`), with
-  - the transforms that animate them (`ANIM_rotate`, `ANIM_trans`, `ANIM_hide`, `ANIM_show`, each driven by a dataref), and
-  - an `ATTR_manip_*` line that names the **exact dataref or command** the control uses. Examples: `ATTR_manip_command_knob cw ccw`, `ATTR_manip_axis_knob min max click wheel dataref`, `ATTR_manip_toggle`, `ATTR_manip_push`, `ATTR_manip_drag_rotate`, `ATTR_manip_wheel`.
-
-The plugin can therefore parse the cockpit OBJ, rebuild the clickable geometry each frame from live datarefs, and cast its own gaze ray against it. This gives target identification **and** the dataref binding together, which is exactly what you want.
-
-Risks:
-- Some payware moves logic into plugins, for example custom commands handled in SASL or Lua. That is fine: the OBJ still names the command.
-- A few aircraft build their geometry or panels at runtime, or obfuscate their files. These need manual profiles.
-
-### MSFS 2024: partly feasible, and harder
-- There is no in-process plugin with access to the scene. You get **SimConnect**, an external application, plus sandboxed **WASM** modules.
-- **Driving controls is good:** the Input Events API (`SimConnect_EnumerateInputEvents`, `SetInputEvent`, `SubscribeInputEvent`), and in WASM, `execute_calculator_code` for `B:`, `K:` and `L:` variables. Known problems:
-  - enumeration only lists SET-type events and needs Developer Mode;
-  - enumeration has thrown an exception on some aircraft, such as the PMDG 737.
-- **Head pose:** there is a new Camera API, but it is still a draft, has breaking changes, and its behaviour in VR is unclear. **[verify]**
-- **Finding the target from geometry is mostly not possible:** marketplace and streamed aircraft are encrypted, so the glTF models and behaviour XML can't be read.
-- **Workable route: a "teach mode".** While aircraft-specific data is being recorded:
-  1. The pilot looks at a control and operates it once with a VR controller or the mouse.
-  2. The bridge sees which input event or variable changed, through `SubscribeInputEvent` or by watching L-vars.
-  3. It saves the gaze direction in cockpit coordinates against that event.
-
-  At runtime, the nearest recorded entry by angle wins. Profiles can be shared per aircraft.
-
-### Eye tracking (both sims)
-Neither sim gives plugins access to eye gaze. The workaround is an **OpenXR API layer** (Windows) that sits between the sim and the VR runtime:
-- It reads `XR_EXT_eye_gaze_interaction`, or vendor eye-tracking extensions, and the HMD pose.
-- It publishes the **gaze direction relative to the head** through shared memory.
-- The plugin applies that direction to the sim's own head pose, so no calibration between coordinate spaces is needed.
-
-Prior art: mbucchia's OpenXR-Eye-Trackers layer, now archived, which supported Quest Pro, Varjo, Pimax and others. X-Plane 12 runs OpenXR on Vulkan; a layer that only reads poses doesn't need to touch rendering, so it should work. **[verify]**
-
-Eye trackers are accurate to about 1–2°, so target selection must snap to the nearest control within an angular cone instead of needing an exact triangle hit. Head-centre gaze needs this too.
+### Status log
+- **2026-11-14:** Project laid out. MSFS put on hold, X-Plane first. The SDK docs (`XPSDK430/XPlane-Plugin-SDK.md`) and the C172 files were reviewed, and their findings are folded into this plan (§3, §4). Toolchain set up: clang/lld 20, ninja and xwin. clang 18 was rejected because the current MSVC STL needs clang ≥ 19.
+- **2026-11-14:** Step 1 done.
+  - `./build.sh all` builds `dist/VRKnob/{lin_x64,win_x64}/VRKnob.xpl` plus `VRKnob.pdb`; the unit test passes.
+  - Windows `Log.txt` (`xp12_files/Log.txt`): `VRKnob: version 0.1.0 starting (X-Plane 12431, XPLM 430)`. Then the enable, plane-loaded, livery-loaded, deferred-init, entered-VR, exiting-VR, disable and stop messages all appear as expected.
+  - Note from the log: `XPLMGetNthAircraftModel` returns mixed separators (`C:\X-Plane 12/Aircraft/...`) even with native paths on. Path handling must accept both `\` and `/`.
+  - Note from the log: the VR runtime is Virtual Desktop's VDXR 1.1.0 through OpenXR, with Oculus Touch controllers. It advertises `XR_EXT_eye_gaze_interaction` and `XR_FB_eye_tracking_social`, which is relevant for Milestone 3 (eye tracking).
+- **2026-11-14:** Step 3 done on the host.
+  - New core code: `core/obj8` (geometry, ANIM stack with keyframes, `CMND=`, `[idx]`, hide/show, LOD, the full `ATTR_manip_*` grammar with tooltips, detents/wheel/keyframe modifiers, posed manipulator geometry), `core/acf`, `core/paths` (mixed separators, `..`, case-insensitive fallback), `core/aircraft` (ACF plus every attached OBJ).
+  - `tools/obj8dump` and 17 unit tests: fixtures, plus 4 C172 regression tests with 229 assertions.
+  - Results: all 42 C172 objects parse. The cockpit has 159 `ATTR_manip` lines, which give **154 manipulator definitions** (147 interactive + 7 noop); the 5 other lines are `none`/`wheel`/`keyframe` modifiers. The bobblehead adds one `command` manipulator. The type counts match §4.3. The heading bug is bound to `sim/autopilot/heading_up/down`, centre (−0.217, 0.171, 0.368) m.
+  - Real-world quirks found and handled: a malformed number `-2.5.000000` in `vor1_gs_ag.obj` is read leniently as −2.5, like X-Plane's atof. `ANIM_trans`/`ANIM_rotate` without values or a dataref (static transforms) appear in `lights.obj`.
+  - **Frame finding:** ACF `_pe_xyz` × 0.3048 = (−0.244, 0.460, 1.067) m is the pilot eye **in the cockpit-OBJ frame**: +x right, +y up, −z forward; the panel is at z ≈ 0.37, the front seats at z 0.7–1.55. The heading bug is seen about 22° below level from there. Spike A now only has to confirm how the head datarefs relate to this frame.
+  - Plugin: on `PLANE_LOADED` it loads the aircraft on a worker thread (`xplane/src/aircraft_loader.*`) and logs a summary. Full parse ≈ 0.5 s in a debug build.
+- **2026-11-14:** Step 3 verified in the sim. Log: `aircraft parsed in 172 ms: 42/42 objects, 155 manipulators (148 interactive)` with the expected type counts, so the real Windows paths resolve.
+- **2026-11-14:** Step 2 (head probe) built.
+  - New: `core/frames` (aircraft↔world transforms from local_xyz + psi/theta/phi, camera pose from modelview, heading/pitch → direction; 6 tests) and `xplane/src/headprobe.*` plus `dataref.h`.
+  - New `Plugins > VRKnob` menu.
+  - Fix: `XPLM302` was missing from the SDK defines; `xplm_Phase_Modern3D` needs it.
 
 ---
 
-## 2. Architecture
+## 1. Goal
+In VR, using cockpit knobs with controllers or a mouse is fiddly. The plugin:
+1. works out which cockpit control (knob, button, lever) the pilot is looking at, from the head-centre ray or, later, eye tracking;
+2. works out what that control changes (dataref or command);
+3. sends input from a physical device to that control. Today that's the encoders and buttons on the user's existing joysticks, which X-Plane sees as button presses and which are bound to the plugin's commands;
+4. **locks** onto that control on the first encoder tick or button press, and keeps it locked while input keeps coming. The lock lasts until a configurable timeout passes with no input, wherever the pilot looks in the meantime.
 
+## 2. Feasibility
+### X-Plane 12: feasible, by parsing the aircraft files
+The SDK has no "which manipulator is under this ray" API, no manipulator list, no hover callbacks and no eye-tracking API. But aircraft are open text files:
+- The `.acf` lists the attached objects (`P _obja/N/...`).
+- The cockpit `.obj` files (OBJ8) hold every clickable area: triangles, the animation transforms (each driven by a dataref or `CMND=`), and an `ATTR_manip_*` line naming the **exact dataref or command**.
+
+So the plugin parses the cockpit OBJ, rebuilds the clickable geometry from live datarefs, and casts its own gaze ray against it. Risk: payware with encrypted or runtime-built geometry will need manual profiles.
+
+### MSFS 2024: on hold
+Only partly feasible: SimConnect plus WASM; marketplace models are encrypted, so a "teach mode" would map gaze direction to input events instead. The design stays as it was (see git history of this file); no work until the X-Plane plugin is usable. Placeholder: `msfs/README.md`.
+
+### Eye tracking (later)
+Neither sim gives plugins eye gaze. An OpenXR API layer would read `XR_EXT_eye_gaze_interaction` and publish gaze relative to the head through shared memory; the plugin applies it to its own head pose. Gaze accuracy is about 1–2°, so target selection snaps within an angular cone.
+
+## 3. Findings from the SDK docs (`XPSDK430/XPlane-Plugin-SDK.md`)
+1. **SDK level:** define `XPLM200, 210, 300, 301, 302, 303, 400` only (every level up to 4.0 must be listed; 302 enables `xplm_Phase_Modern3D`). Nothing we need is newer, and the plugin then loads on any X-Plane 12. (The bundled SDK is 4.3; X-Plane 12.4.0 wrongly reports its SDK as 421.)
+2. **Commands in animations:** `ANIM_* … CMND=sim/...` animates on a command's pressed state, and datarefs may carry an index (`name[3]`). The parser and evaluator handle both. Command state is tracked with pass-through command handlers.
+3. **Late datarefs:** xlua/SASL datarefs appear late. Enable `XPLM_WANTS_DATAREF_NOTIFICATIONS` and re-resolve on `XPLM_MSG_DATAREFS_ADDED`. Use `XPLMCanWriteDataRef`/`XPLMGetDataRefTypes` to choose the setter and to flag read-only targets.
+4. **Init and threading:**
+   - No XPLM calls in global initialisers.
+   - Aircraft work runs in the first flight loop and on `PLANE_LOADED`/`PLANE_UNLOADED`/`LIVERY_LOADED`.
+   - Datarefs may only be touched on the main thread; parsing (pure core code) may run on a worker thread.
+5. **Head-pose sources** to compare in Spike A:
+   - `sim/graphics/view/pilots_head_*`;
+   - `XPLMReadCameraPosition`;
+   - `modelview_matrix` inside a 3D draw callback, with `draw_call_type` 3/4 meaning the left/right eye in VR. Draw callbacks are costly, so this one is for the spike or as a fallback only.
+6. **VR window:** use `XPLMCreateWindowEx`, switch to `xplm_WindowVR` on `XPLM_MSG_ENTERED_VR` and back on `EXITING_VR`.
+7. **Marker:** create the `XPLMInstance` from a flight loop, never from a draw callback. Its custom datarefs must be registered before `XPLMLoadObject`. Use `XPLMInstanceSetPositionDouble`.
+8. **Packaging:**
+   - Layout: `VRKnob/{win_x64,lin_x64,mac_x64}/VRKnob.xpl`.
+   - Windows uses the dynamic CRT (`/MD`), as Laminar recommends; a static CRT uses up TLS slots.
+   - Linux uses hidden visibility and a version script that exports only `XPlugin*`.
+9. **Automated in-sim tests:** `X-Plane.exe --script=<file>` runs `acf`, `command`, `dref set`, `expect`, `wait` and `quit`, and logs pass/fail to Log.txt.
+
+## 4. Findings from the Laminar C172 (`xp12_files/Cessna 172 SP/`)
+1. **Where the manipulators are:** all 159 `ATTR_manip` lines (= 154 definitions plus 5 modifier lines) are in `Cessna_172SP_cockpit.obj` (5,485 vertices, about 6.5k triangles, 157 TRIS batches).
+   - The ACF lists that file as `_obja/0`, with a path relative to `objects/` (`../Cessna_172SP_cockpit.obj`). The 27 instrument OBJs have no manipulators.
+   - The loader still scans every `_obja` entry.
+   - Honour `_obj_hide_dataref`; ignore `_v10_is_internal`, which holds garbage values.
+2. **Size:** brute-force ray tests are cheap, so **no BVH in the MVP**.
+3. **Manipulator mix:**
+
+   | Type | Count |
+   | --- | --- |
+   | `command` | 87 |
+   | `command_knob` | 20 (heading bug, OBS, baro, DG, ADF, VS, G430, fuel selector, magnetos) |
+   | `command_switch_up_down` / `left_right` | 16 |
+   | `axis_knob` | 13 |
+   | `toggle` | 3 |
+   | `noop` | 7 (occluders: block the ray, do nothing) |
+   | `none` | 3 (ends the previous manipulator; not clickable, not an occluder) |
+   | `drag_axis` | 4 |
+   | `drag_rotate` | 1 |
+   | `drag_xy` | 2 |
+   | `wrap` | 1 |
+   | `wheel` | 1 (modifier of the previous manipulator) |
+   | `keyframe` | 1 (modifier of the previous manipulator) |
+
+   The MVP covers 139 of the 159.
+4. **Line grammar:** `ATTR_manip_<type> <cursor> <params…> <dataref|cmd…> <tooltip…>`. Fields are separated by tabs or spaces. The tooltip becomes the overlay label, with the command name as the fallback.
+5. **Animation:** `ANIM_rotate/trans`, `*_key` tables, `ANIM_hide`, `CMND=`, detents and `ATTR_manip_keyframe` are all present (most of it is M2).
+6. **xlua:** `laminar/c172/*` datarefs and commands are created by xlua, so they need late resolution (§3.3).
+7. **`*_vrconfig.txt`:** `BEGIN_MANIP … DEG_PER_ACTION / HOLD_MANIP`. `HOLD_MANIP` means the push must be held (the ignition, to crank). Parse these as optional hints in M2.
+8. **Coordinate frames:** ACF `_pe_xyz` is in feet **in the same frame as the cockpit OBJ** (confirmed in Step 3: −0.244, 0.460, 1.067 m sits in the front-seat volume). vrconfig `PRESET_XYZ` uses another origin (its z is 0.07). The CG keys are in feet. Attached-object offsets (`_v10_att_*_acf_prt_ref`) are all zero for the C172; their units are unverified (probably feet). Spike A confirms how `pilots_head_*` relates to this frame.
+9. **Parser robustness:** real files contain malformed numbers (`-2.5.000000`, read like atof) and value-less static `ANIM_trans`/`ANIM_rotate`. [verify] Keyframe interpolation clamps at the table ends; whether X-Plane extrapolates instead affects only out-of-range values.
+
+## 5. Architecture
 ```
- physical device (encoder + buttons, USB HID / joystick)
-          │
-          ▼
- ┌────────────── core (C++17, sim-independent) ───────────────┐
- │ GazeSource ─► TargetResolver ─► LockStateMachine ─► Actuator │
- │ (head/eye ray)  (control map +    (IDLE/LOCKED,    (abstract │
- │                 angular snapping)  timeout)         binding)  │
- └─────────────────────────────────────────────────────────────┘
-      ▲ X-Plane adapter (XPLM plugin)     ▲ MSFS adapter (SimConnect exe + WASM)
-      ▲ optional: OpenXR gaze layer → shared memory
+ joystick encoders/buttons ─► X-Plane joystick bindings ─► vrknob/* commands
+                                                               │
+ ┌──────────────── core (C++20, sim-independent, no XPLM) ─────▼────────┐
+ │ GazeSource ─► TargetResolver ─► LockStateMachine ─► Actuator (abstract)│
+ │ (head/eye ray)  (manipulators +  (IDLE/LOCKED,                         │
+ │                  angle cone,      timeout)                             │
+ │                  hysteresis)                                           │
+ └───────────────────────────────────────────────────────────────────────┘
+      ▲ xplane/ adapter (XPLM plugin)       (msfs/ adapter: on hold)
+      ▲ later: OpenXR eye-gaze layer → shared memory
+```
+- **Lock state machine:**
+  - `IDLE`: highlight the current candidate.
+  - First tick or press: lock and pass the input through.
+  - `LOCKED`: every input goes to the target and resets the timer; gaze is ignored.
+  - Timeout (default 1.5 s) → `IDLE`.
+  - Options: long-press to release, double-press to pin, a separate timeout for buttons.
+- **Target resolution:**
+  - Build the gaze ray in aircraft/OBJ coordinates.
+  - Score by angular distance: 0 for a triangle hit, otherwise the angle to the bounding sphere.
+  - Reject anything occluded or outside the cone (default 3°).
+  - Add hysteresis; use a 1€ filter for eye samples.
+- **Actuator mapping (MVP):**
+  - `command_knob(2)`: cw/ccw → up/down commands.
+  - `command_switch_*`: cw/ccw → the two commands.
+  - `axis_knob`: step by the click delta, clamped.
+  - `toggle`: flip the value.
+  - `command`: push → `CommandBegin` while held, `CommandEnd` on release.
+- **Feedback:** a VR window showing the label, value and lock countdown. Later: an `XPLMInstance` marker and a click sound.
+
+## 6. Build environment
+- **Generator and presets:** CMake ≥ 3.28 + Ninja + `CMakePresets.json`. Workflows: `dev` (Linux debug + tests), `linux-release`, `windows-release`. `./build.sh all` runs all three.
+- **Compilers:** clang/LLVM 20.
+  - Linux: `clang++-20`, C++20, static libstdc++.
+  - Windows: `clang-cl-20` + `lld-link-20` against the MSVC CRT and Windows SDK from **xwin** (`~/.xwin`). Uses `/MD` and `/Z7` and writes a PDB. Toolchain file: `cmake/toolchain-clangcl-xwin.cmake`.
+- **Install:** on the system, not Docker (decided 2026-11-14). A Dockerfile can come later for CI. A GitHub Actions matrix can add `mac_x64` later.
+- **Dependencies:** FetchContent with pinned versions: doctest v2.4.12. nlohmann/json comes later, for profiles.
+
+## 7. Repository layout
+```
+fs_vr_controls/
+├── CLAUDE.md, project_plan.md, build.sh, CMakeLists.txt, CMakePresets.json
+├── cmake/        toolchain-clangcl-xwin.cmake, XPlaneSDK.cmake (XPLM::SDK), CompilerWarnings.cmake
+├── core/         sim-independent library (vrknob::core): NO XPLM includes
+├── xplane/       the plugin (only place with XPLM includes), exports.map
+├── tools/        obj8dump: dump an aircraft's manipulators
+├── tests/        doctest unit tests (+ fixtures/)
+├── sim-tests/    X-Plane --script smoke tests (Step 4)
+├── msfs/         on-hold placeholder
+├── XPSDK430/     SDK + SDK docs (gitignored)
+├── xp12_files/   files from X-Plane tests: Log.txt, C172 (gitignored)
+└── dist/VRKnob/  staged fat plugin (gitignored)
 ```
 
-### Repository layout (proposed)
-- `core/`: math (rays, quaternions, a bounding-volume hierarchy), `ControlMap`, `TargetResolver`, `LockStateMachine`, the profile format (JSON), unit tests.
-- `xplane/`: XPLM plugin built with CMake for Windows, macOS and Linux. Contains the ACF and OBJ8 parsers, the animation evaluator, the actuator and the VR overlay.
-- `msfs/bridge/`: external SimConnect application (gaze, device, teach mode).
-- `msfs/wasm/`: small WASM module that runs calculator code sent through SimConnect client data, the same pattern MobiFlight uses.
-- `openxr-layer/`: optional Windows API layer that exports head and eye pose.
-- `firmware/`: optional RP2040 or Pro Micro firmware that makes the encoder and buttons show up as a USB HID joystick.
+## 8. Steps in detail
+### Step 1: Toolchain + scaffold ✅
+Presets, toolchain, SDK module, core lib with version, doctest, and a minimal plugin. The plugin enables features, logs its version, does its init after the sim is running, and logs plane-loaded and VR messages. Verified in the sim on 2026-11-14.
 
-### Input device
-Recommended: the encoder shows up as joystick buttons (CW, CCW, push, plus extra buttons).
-- In X-Plane, these are bound to the plugin's own commands (`vrknob/cw`, `vrknob/ccw`, `vrknob/push`, `vrknob/btn1`…).
-- In MSFS, the bridge reads them directly through HID.
+### Step 2: Spike A, head pose in VR ▶ (built, waiting for test)
+**What the probe does** (`xplane/src/headprobe.*`):
+- **Controls:** commands `vrknob/headprobe/toggle | mark | reset`, also under `Plugins > VRKnob`.
+- **While active:**
+  - A window shows live values and the next target. It moves into VR automatically and is hidden otherwise.
+  - On the desktop, a green `+` marks the screen centre.
+  - A 5 Hz `VRKnob: HP …` log line records:
+    - `pilots_head_*`;
+    - `XPLMReadCameraPosition`;
+    - aircraft `local_xyz` and attitude;
+    - per-eye modelview poses (`mv1` mono, `mv3`/`mv4` left/right eye) from a Modern3D draw callback, which is registered only while the probe runs.
+- **Pose sources** are converted into the aircraft frame (world → aircraft via local_xyz + psi/theta/phi).
+- **Each MARK** logs the angle between every source's ray and the target's centroid from the parsed OBJ, under two origin hypotheses:
+  - `obj`: the source is already in the OBJ frame;
+  - `cg`: it is relative to the CG, offset (0, cgY, cgZ) ft.
 
-This avoids custom drivers in X-Plane, and any off-the-shelf encoder box works. Encoder acceleration (several steps when spun fast) is handled in the core.
+  Marks also log the raw modelview matrices and every VR/head dataref found by introspection (`HP DREF` list on start).
+- The live window shows the same errors for the next target. When you look straight at a target, the right source/hypothesis drops to about 0°.
 
-### Lock state machine (core)
-- `IDLE`: show the current candidate (highlight only).
-- On the **first** encoder tick or button press:
-  - lock onto the current candidate (if there is none, ignore the input or play a "no target" tone);
-  - pass that first input through to the control.
-- `LOCKED(target, last_input_time)`:
-  - every input goes to the locked target and resets the timer;
-  - gaze is ignored.
-- When `now - last_input_time > timeout` (configurable, default 1.5 s), go back to `IDLE`.
-- Options:
-  - long-press to release straight away;
-  - double-press to "pin" the lock with no timeout;
-  - a separate timeout for push buttons.
+**User protocol** (C172; cold and dark is fine):
+1. Bind `vrknob/headprobe/mark` (and optionally `toggle`) to a joystick button. The menu works too, but a button is easier in VR.
+2. **VR:**
+   - Start the probe (menu or toggle).
+   - Look straight at each target so it sits in the centre of your view, and press mark. Targets: ① heading bug knob, ② OBS1 knob, ③ baro knob, ④ battery switch, ⑤ fuel selector (floor, between the seats).
+   - The window shows which one is next. Do the round **twice**: marks 1–10.
+3. **Desktop 3D cockpit:**
+   - Leave VR and press `reset`, so the targets start again at ①.
+   - Use mouse-look to put the green `+` on each target and mark it. One round: marks 11–15.
+4. Stop the probe and copy `Log.txt` into `xp12_files/`.
 
-### Target resolution
-- Each frame, build the gaze ray in aircraft coordinates.
-- **Score** every candidate control by its angular distance to the ray: use 0 for a direct triangle hit, otherwise the angle to the control's bounding sphere.
-- Reject anything blocked by a nearer hit and anything outside the cone (default 3°).
-- Add **hysteresis** so the candidate doesn't flicker between neighbouring controls.
-- Smooth eye-tracking samples with a 1€ filter.
+**Outcome:** which source follows the HMD; the `obj` or `cg` hypothesis (or the residual offset to fit); and the typical aiming error, which sizes the snap cone.
 
----
+### Step 3: Spike B, OBJ8/ACF parser ✅ (host)
+- `core/acf`: the `_obja` list (file, `_v10_att_*` offset/rotation, `_obj_flags`, `_obj_hide_dataref`), `_pe_xyz`, CG. Paths may contain both `\` and `/`.
+- `core/obj8`:
+  - VT/IDX/TRIS;
+  - the ANIM stack (rotate/trans/hide/show, `*_key`, `CMND=`, `[idx]`);
+  - the full `ATTR_manip_*` grammar, including tooltips.
+- `tools/obj8dump`: prints manipulators with type, bindings, label, triangle count and centroid/bounding sphere.
+- Acceptance (met): on the C172, 154 manipulators (159 lines) with the type counts in §4.3, and the heading bug bound to `sim/autopilot/heading_up/down`.
+- Tests: `tests/fixtures/mini.{obj,acf}`, plus `tests/test_c172.cpp`, which is skipped when `xp12_files/` is absent.
+- In-sim check (pending): the plugin parses the aircraft on load and logs `aircraft parsed in … ms: N/N objects, M manipulators`.
+- Moved to Step 4: the synthetic gaze test (ray from the pilot eye to each MVP manipulator's centroid must pick it), because it needs the TargetResolver.
 
-## 3. X-Plane implementation details
+### Step 4: Milestone 1 MVP
+1. LockStateMachine (injected clock) + tests.
+2. Commands `vrknob/cw|ccw|push|btn1..n`.
+3. TargetResolver (static geometry, cone, hysteresis) + tests, including the synthetic gaze test on the C172.
+4. Gaze from Spike A, plus a desktop crosshair.
+5. Actuator (MVP mapping, §5).
+6. VR overlay.
+7. `sim-tests/c172_smoke.txt`.
 
-1. **Loading the aircraft**, on `XPLM_MSG_PLANE_LOADED` or on livery or aircraft change:
-   - Get the `.acf` path with `XPLMGetNthAircraftModel(0, …)`.
-   - Parse the object list: each object's file, its offset from the aircraft reference point, its rotation, and whether it is drawn as cockpit or interior. **[verify]** the exact `P _obja/...` key names against the ACF format notes.
-2. **OBJ8 parser:** read `VT` and `IDX`, the `ANIM_begin/end` hierarchy, `ANIM_rotate`, `ANIM_trans`, `ANIM_hide`, `ANIM_show` with their keyframe tables, the `ATTR_manip_*` state, `ATTR_manip_wheel`, `ATTR_axis_detented`, and `TRIS`.
-   - Output: a list of `Manipulator {triangles, anim_chain, type, dataref|commands, min/max/step}`.
-   - Ignore triangles where `ATTR_manip_none` or `noop` is active.
-3. **Per frame**, using a flight-loop callback:
-   - Look up dataref handles once at load and cache them.
-   - Read the animation datarefs and evaluate each manipulator's transform. Only clickable triangles are processed, usually a few thousand, which is cheap.
-   - Refresh the BVH, or test transformed bounding spheres first.
-4. **Gaze ray:** take the head position and angles from `pilots_head_*` (aircraft-relative) **[verify in VR]**. If those don't track the HMD, use `XPLMReadCameraPosition` (world coordinates) plus the aircraft's `local_x/y/z` and orientation quaternion `q`. Then apply the eye offset from the OpenXR layer when it is available.
-5. **Actuator**, mapping each manipulator type to encoder and button behaviour:
-   - `command_knob`, `command_knob2`: CW/CCW → `XPLMCommandOnce(cw|ccw)`.
-   - `axis_knob`, `drag_rotate`, `drag_axis`, `delta`, `wrap`: step the dataref by `ATTR_manip_wheel`'s delta, or by `(max-min)/N`. Clamp, or wrap for `wrap`. Respect detents.
-   - `toggle`, `radio`, `push`, `command`: push button → set the value, or `CommandBegin/End` held for as long as the button is held.
-   - `drag_xy` and unknown types: fall back to the per-aircraft profile override.
-   - Datarefs owned by other plugins are written through `XPLMSetData*` if they are writable. Read-only ones are flagged in the overlay.
-6. **Feedback:**
-   - An `XPLMInstance` marker OBJ at the target's centre; its position comes from the plugin's own datarefs.
-   - A small `xplm_WindowVR` showing "🔒 HDG knob · 245°" and the lock countdown.
-   - An optional click sound through the XPLMSound API.
-7. **Profiles:** a JSON file per aircraft that can rename controls, add or adjust bindings (step sizes, acceleration), exclude controls, or add manual entries for controls that can't be parsed.
-8. **Development loop:** in **desktop 3D cockpit mode** the head datarefs follow mouse-look and TrackIR. Most development can happen without a headset, with a centre-screen crosshair standing in for gaze.
+### Later milestones
+- **M2, X-Plane complete:**
+  - animation evaluation (levers, covers, `CMND=`);
+  - all manipulator types and detents;
+  - vrconfig hints;
+  - `XPLMInstance` marker;
+  - per-aircraft JSON profiles;
+  - more Laminar aircraft.
+- **M3, eye tracking:** OpenXR API layer + 1€ filter. Virtual Desktop's runtime advertises `XR_EXT_eye_gaze_interaction`.
+- **M4, MSFS bridge:** on hold.
+- **M5, polish:** encoder acceleration, sounds, community profiles, CI, macOS build.
 
-## 4. MSFS 2024 implementation details
-1. **Bridge application** (C++ SimConnect): connect, detect the loaded aircraft (`ATC MODEL` / title), and load the matching profile.
-2. **Gaze:** from the Camera API if it reports the VR head pose **[verify]**. Otherwise from the OpenXR layer's HMD pose, mapped into cockpit coordinates with a one-time "look at and press" calibration on three reference controls, saved per aircraft.
-3. **Teach mode:**
-   - Subscribe to all input events (`SubscribeInputEvent`), plus watch a curated list of L-vars from WASM.
-   - When the user operates a control, save `(gaze direction, event hash or variable, value type, step)`.
-4. **Actuator:**
-   - SET-type input events: `SetInputEvent` with the current value ± step.
-   - INC/DEC, K: and L: events: WASM `execute_calculator_code`.
-5. **Feedback:** a toolbar panel (HTML/JS) or a VR-visible in-game panel showing the locked control.
-
-## 5. Milestones
-0. **Spikes (about 1–2 weeks).** Each answers a question that could change the plan:
-   - (a) Log `pilots_head_*` and `XPLMReadCameraPosition` in X-Plane 12 VR while moving your head. Do they follow the HMD?
-   - (b) Parse the Laminar C172 and 737 cockpit OBJs and print the manipulators with their bindings.
-   - (c) MSFS: do Camera API values change with VR head movement?
-   - (d) Can an OpenXR layer read eye gaze while X-Plane 12 is running?
-1. **X-Plane MVP:** head-centre gaze, static geometry (no animation), `command_knob` + `axis_knob` + `toggle`, encoder through plugin commands, lock and timeout, VR window.
-2. **X-Plane complete:** animation evaluation (moving levers, hidden covers), every manipulator type, marker instance, angular snapping and hysteresis, profiles.
-3. **Eye tracking:** OpenXR layer plus the gaze filter.
-4. **MSFS bridge:** WASM actuator, teach mode, profiles.
-5. **Polish:** encoder acceleration, sounds, sharing community profiles.
-
-## 6. Verification
-- **Unit tests (core):**
-  - ray–triangle and cone scoring;
-  - lock state machine with an injected clock (timeout, re-lock, long-press);
-  - OBJ8 parser against saved snippets of Laminar OBJs (expected manipulator count and bindings).
-- **X-Plane desktop:**
-  - With the crosshair on and mouse-look, point at the C172 heading bug and turn the encoder.
-  - Check the dataref changes in DataRefTool.
-  - Look away mid-turn: it should stay locked. Wait past the timeout, then look at the OBS knob and turn: it should lock onto the new knob.
-- **X-Plane VR:** the same scenario in the headset; then with eye tracking on a headset that has it.
-- **Payware smoke test:** Zibo 737 and a ToLiss aircraft. Record which controls resolve and which need profile overrides.
-- **MSFS:** teach five controls on a default aircraft, then repeat the lock-and-turn scenario. Check the values in the Behaviors debug window.
+## 9. Verification
+- **Host:** `./build.sh all` produces both plugins plus the PDB, and the tests pass. `obj8dump` on the C172 matches §4.
+- **Windows (user):**
+  - Log.txt load lines.
+  - The headprobe log with marks.
+  - `X-Plane.exe --script=sim-tests/c172_smoke.txt` passes.
+- **Manual MVP scenario (C172):** look at the heading bug and turn → it locks and the heading changes. Look away mid-turn → stays locked. Wait past the timeout, then look at OBS1 and turn → locks onto OBS1. Desktop first, then VR.

@@ -1,7 +1,9 @@
 # The X-Plane plugin: the only target allowed to include XPLM headers.
 add_library(vrknob_xplane SHARED
     src/plugin.cpp
-    src/log.cpp)
+    src/log.cpp
+    src/aircraft_loader.cpp
+    src/headprobe.cpp)
 
 target_link_libraries(vrknob_xplane PRIVATE vrknob::core XPLM::SDK)
 vrknob_set_warnings(vrknob_xplane)

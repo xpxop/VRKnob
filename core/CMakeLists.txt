@@ -2,7 +2,12 @@
 configure_file(include/vrknob/version.h.in "${CMAKE_CURRENT_BINARY_DIR}/generated/vrknob/version.h" @ONLY)
 
 add_library(vrknob_core STATIC
-    src/version.cpp)
+    src/version.cpp
+    src/obj8.cpp
+    src/acf.cpp
+    src/paths.cpp
+    src/aircraft.cpp
+    src/frames.cpp)
 add_library(vrknob::core ALIAS vrknob_core)
 
 target_include_directories(vrknob_core PUBLIC

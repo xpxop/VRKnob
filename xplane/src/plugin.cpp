@@ -5,10 +5,14 @@
 //  - Aircraft-dependent work is deferred to the first flight-loop callback and to
 //    XPLM_MSG_PLANE_LOADED, never done in XPluginStart.
 
+#include "aircraft_loader.h"
+#include "headprobe.h"
 #include "log.h"
+#include "vrknob/paths.h"
 #include "vrknob/version.h"
 
 #include <XPLMDefs.h>
+#include <XPLMMenus.h>
 #include <XPLMPlanes.h>
 #include <XPLMPlugin.h>
 #include <XPLMProcessing.h>
@@ -17,6 +21,9 @@
 #include <array>
 #include <cstdint>
 #include <cstdio>
+#include <map>
+#include <memory>
+#include <string>
 
 namespace {
 
@@ -25,6 +32,11 @@ constexpr const char* kSignature = "vrknob.plugin";
 constexpr const char* kDescription = "Look at a cockpit control and turn it with your encoder.";
 
 XPLMFlightLoopID g_deferred_init = nullptr;
+XPLMFlightLoopID g_load_poll = nullptr;
+std::unique_ptr<vrknob::xp::AircraftLoader> g_loader;
+std::shared_ptr<const vrknob::AircraftModel> g_model;
+XPLMMenuID g_menu = nullptr;
+std::unique_ptr<vrknob::xp::HeadProbe> g_headprobe;
 
 void copy_out(char* dst, const char* src) {
     // X-Plane gives us 256-byte buffers for name/signature/description.
@@ -39,16 +51,64 @@ void enable_feature(const char* feature) {
     }
 }
 
-void log_user_aircraft() {
+std::string user_aircraft_path() {
     std::array<char, 512> file{};
     std::array<char, 1024> path{};
     XPLMGetNthAircraftModel(0, file.data(), path.data());
     vrknob::xp::log("user aircraft: {} ({})", file.data(), path.data());
+    // X-Plane may mix '\\' and '/' even with native paths enabled.
+    return vrknob::normalize_separators(path.data());
+}
+
+void log_load_result(const vrknob::xp::LoadResult& r) {
+    if (r.error) {
+        vrknob::xp::log("aircraft load failed: {}", *r.error);
+        return;
+    }
+    const auto& m = *r.model;
+    std::size_t ok = 0, interactive = 0;
+    std::map<std::string, int> types;
+    for (const auto& o : m.objects) {
+        if (!o.ok()) {
+            vrknob::xp::log("  object {} failed: {}", o.attachment.file, o.error);
+            continue;
+        }
+        ++ok;
+        for (const auto& man : o.obj.manips) {
+            ++types[man.type_name];
+            if (man.interactive()) ++interactive;
+        }
+    }
+    vrknob::xp::log("aircraft parsed in {} ms: {}/{} objects, {} manipulators ({} interactive)",
+                    r.duration.count(), ok, m.objects.size(), m.manipulator_count(), interactive);
+    std::string summary;
+    for (const auto& [type, n] : types) summary += std::format(" {}={}", type, n);
+    vrknob::xp::log("  by type:{}", summary);
+}
+
+void start_aircraft_load() {
+    const std::string path = user_aircraft_path();
+    if (path.empty() || !g_loader) return;
+    g_loader->start(path);
+    XPLMScheduleFlightLoop(g_load_poll, 0.1f, 1);
+}
+
+float load_poll_cb(float, float, int, void*) {
+    if (!g_loader) return 0.0f;
+    if (auto r = g_loader->poll()) {
+        log_load_result(*r);
+        if (!r->error) {
+            g_model = r->model;
+            if (g_headprobe) g_headprobe->set_model(g_model);
+        }
+        return 0.0f; // done until the next load
+    }
+    return g_loader->pending() ? 0.1f : 0.0f;
 }
 
 float deferred_init_cb(float, float, int, void*) {
     vrknob::xp::log("deferred init: sim is running");
-    log_user_aircraft();
+    start_aircraft_load(); // no-op if PLANE_LOADED already started it
     return 0.0f; // run once
 }
 
@@ -77,13 +137,31 @@ PLUGIN_API int XPluginStart(char* outName, char* outSig, char* outDesc) {
     params.refcon = nullptr;
     g_deferred_init = XPLMCreateFlightLoop(&params);
     XPLMScheduleFlightLoop(g_deferred_init, -1.0f, 1);
+
+    params.callbackFunc = load_poll_cb;
+    g_load_poll = XPLMCreateFlightLoop(&params);
+    g_loader = std::make_unique<vrknob::xp::AircraftLoader>();
+
+    XPLMMenuID plugins = XPLMFindPluginsMenu();
+    const int item = XPLMAppendMenuItem(plugins, "VRKnob", nullptr, 0);
+    g_menu = XPLMCreateMenu("VRKnob", plugins, item, nullptr, nullptr);
+    g_headprobe = std::make_unique<vrknob::xp::HeadProbe>(g_menu);
     return 1;
 }
 
 PLUGIN_API void XPluginStop() {
-    if (g_deferred_init) {
-        XPLMDestroyFlightLoop(g_deferred_init);
-        g_deferred_init = nullptr;
+    g_headprobe.reset();
+    if (g_menu) {
+        XPLMDestroyMenu(g_menu);
+        g_menu = nullptr;
+    }
+    g_loader.reset(); // waits for a pending load
+    g_model.reset();
+    for (XPLMFlightLoopID* loop : {&g_deferred_init, &g_load_poll}) {
+        if (*loop) {
+            XPLMDestroyFlightLoop(*loop);
+            *loop = nullptr;
+        }
     }
     vrknob::xp::log("stopped");
 }
@@ -101,20 +179,27 @@ PLUGIN_API void XPluginReceiveMessage(XPLMPluginID /*from*/, int msg, void* para
     case XPLM_MSG_PLANE_LOADED:
         if (index == 0) {
             vrknob::xp::log("user plane loaded");
-            log_user_aircraft();
+            start_aircraft_load();
         }
         break;
     case XPLM_MSG_PLANE_UNLOADED:
-        if (index == 0) vrknob::xp::log("user plane unloaded");
+        if (index == 0) {
+            vrknob::xp::log("user plane unloaded");
+            g_model.reset();
+            if (g_headprobe) g_headprobe->set_model(nullptr);
+            if (g_loader) g_loader->forget();
+        }
         break;
     case XPLM_MSG_LIVERY_LOADED:
         if (index == 0) vrknob::xp::log("user livery loaded");
         break;
     case XPLM_MSG_ENTERED_VR:
         vrknob::xp::log("entered VR");
+        if (g_headprobe) g_headprobe->on_vr_changed(true);
         break;
     case XPLM_MSG_EXITING_VR:
         vrknob::xp::log("exiting VR");
+        if (g_headprobe) g_headprobe->on_vr_changed(false);
         break;
     default:
         break;

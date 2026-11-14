@@ -9,13 +9,19 @@ FetchContent_MakeAvailable(doctest)
 
 add_executable(vrknob_tests
     test_main.cpp
-    test_version.cpp)
+    test_version.cpp
+    test_math.cpp
+    test_obj8.cpp
+    test_acf.cpp
+    test_c172.cpp
+    test_frames.cpp)
 target_link_libraries(vrknob_tests PRIVATE vrknob::core doctest::doctest)
 vrknob_set_warnings(vrknob_tests)
 
 # Tests that need the (gitignored) Laminar aircraft files read them from here and skip if absent.
 target_compile_definitions(vrknob_tests PRIVATE
-    VRKNOB_XP12_FILES_DIR="${PROJECT_SOURCE_DIR}/xp12_files")
+    VRKNOB_XP12_FILES_DIR="${PROJECT_SOURCE_DIR}/xp12_files"
+    VRKNOB_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
 
 include("${doctest_SOURCE_DIR}/scripts/cmake/doctest.cmake")
 doctest_discover_tests(vrknob_tests)

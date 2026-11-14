@@ -14,7 +14,7 @@ target_include_directories(XPLM::SDK SYSTEM INTERFACE
     "${XPSDK_ROOT}/CHeaders/XPLM"
     "${XPSDK_ROOT}/CHeaders/Widgets")
 target_compile_definitions(XPLM::SDK INTERFACE
-    XPLM200=1 XPLM210=1 XPLM300=1 XPLM301=1 XPLM303=1 XPLM400=1)
+    XPLM200=1 XPLM210=1 XPLM300=1 XPLM301=1 XPLM302=1 XPLM303=1 XPLM400=1)
 
 if(WIN32)
     target_compile_definitions(XPLM::SDK INTERFACE IBM=1 APL=0 LIN=0)

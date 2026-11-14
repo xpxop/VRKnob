@@ -1,1 +1,4 @@
-# Developer tools (host only). obj8dump arrives with the OBJ8/ACF parser (Spike B).
+# Developer tools (host only).
+add_executable(obj8dump obj8dump/main.cpp)
+target_link_libraries(obj8dump PRIVATE vrknob::core)
+vrknob_set_warnings(obj8dump)

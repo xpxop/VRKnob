@@ -1,0 +1,63 @@
+A
+800
+OBJ
+
+# Hand-written fixture covering the OBJ8 features the parser must handle.
+TEXTURE cockpit.dds
+POINT_COUNTS	8 0 0 12
+
+VT 0 0 0  0 0 1  0 0
+VT 1 0 0  0 0 1  0 0
+VT 0 1 0  0 0 1  0 0
+VT 0 0 0  0 0 1  0 0
+VT 0.1 0 0  0 0 1  0 0
+VT 0 0.1 0  0 0 1  0 0
+VT 2 2 2  0 0 1  0 0
+VT 3 3 3  0 0 1  0 0
+
+IDX10 0 1 2 3 4 5 0 1 2 3
+IDX 4
+IDX 5
+
+# static geometry, no manipulator
+TRIS 0 3
+
+ANIM_begin
+	ANIM_trans	1 0 0	1 0 0	0 0	none
+	ATTR_manip_command_knob	rotate_medium	sim/autopilot/heading_up	sim/autopilot/heading_down	Heading bug (autopilot)
+	TRIS 3 3
+	ANIM_begin
+		ANIM_rotate 0 0 1  0 90  0 1  sim/test/rot[2]
+		ANIM_hide 1 1 CMND=sim/test/hide_cmd
+		ATTR_manip_axis_knob rotate_small 0.0 1.0 0.1 0.5 sim/test/volume Volume knob
+		ATTR_manip_wheel 0.05
+		TRIS 6 3
+	ANIM_end
+ANIM_end
+
+ANIM_begin
+	ANIM_trans_begin sim/test/lever
+		ANIM_trans_key 0 0 0 0
+		ANIM_trans_key 1 0 0 -0.5
+		ANIM_trans_key 2 0 1 -0.5
+	ANIM_trans_end
+	ANIM_rotate_begin 1 0 0 sim/test/knob
+		ANIM_rotate_key 0 0
+		ANIM_rotate_key -2.5.000000 -10
+	ANIM_rotate_end
+	ATTR_manip_noop sim/test/gauge
+	TRIS 9 3
+ANIM_end
+
+ATTR_manip_none
+TRIS 0 3
+ATTR_manip_command	button	sim/test/no_tooltip
+TRIS 0 3
+ATTR_manip_toggle button 1 0 sim/test/toggle[3]	Toggle with	tabs   inside
+TRIS 0 3
+ATTR_LOD 0 1000
+ATTR_manip_command button sim/test/lod0
+TRIS 0 3
+ATTR_LOD 1000 5000
+ATTR_manip_command button sim/test/lod1
+TRIS 0 3
