@@ -9,13 +9,13 @@
 | 1 | Toolchain + scaffold (CMake/Ninja presets, clang-cl + xwin cross build, minimal plugin) | ✅ done: builds on Linux; plugin loads in X-Plane 12.4.3 on Windows, VR enter/exit seen |
 | 2 | Spike A: head pose in VR (`headprobe`) | ✅ done: gaze = `pilots_head_*` (HMD pose, CG-relative); 15 aimed marks, mean error 0.5°, max 1.1°, no bias; instance overlays work in VR and desktop |
 | 3 | Spike B: OBJ8/ACF parser + `obj8dump`, checked against the C172 | ✅ done; verified in the sim (172 ms, 42/42 objects, 155 manipulators) |
-| 4 | Milestone 1 MVP (C172, desktop then VR) | ▶ 4a ✅; 4b (focus display) built, waiting for the in-sim test; split 4a–4d in §8 |
+| 4 | Milestone 1 MVP (C172, desktop then VR) | ▶ 4a ✅, 4b ✅ (focus display verified in VR + desktop); 4c (lock + actuation) next; split 4a–4d in §8 |
 | 5+ | Milestones 2–5 (animation, all manipulator types, marker, profiles, eye tracking, polish) | ⬜ |
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
-1. **User:** run the Step 4b test (§8, 4b protocol) and put `Log.txt` into `xp12_files/`.
-2. **Claude:** analyse the FOCUS lines, tune the resolver if needed, then 4c (lock + actuation) and 4d.
+1. **Claude (after the user's go):** Step 4c: LockStateMachine, `vrknob/cw|ccw|push` and `cw2|ccw2|push2`, actuator, locked highlight.
+2. **User:** the 4c in-sim test (turn knobs, flip switches, press buttons with the encoders).
 2. **User (optional, any time):** run the probe once more to confirm the `E/PLG … post-flightloop` warning is gone.
 
 ### Status log
@@ -113,6 +113,15 @@
     - Objects load synchronously, 12 per frame, to avoid async callbacks outliving the plugin.
     - Files go to `generated/ctl/g<N>/`; the probe moved to `generated/probe/`.
   - New core: `make_obj8_variants`, `palette_png`/`palette_uv`, `CrossSizes`, `control_triangles`, `referenced_datarefs` (+3 tests).
+- **2026-11-14:** **Step 4b verified in the sim** (`xp12_files/Log.txt`, VR + desktop). The cross and highlight work. The user found **gazing through moving parts (the yoke) at the panel works very well**, so that stays the default.
+  - New setting `moving_parts_occlude` (default false). When on, moving geometry is included in the gaze/occlusion scene, frozen in its load-time pose (C172: 109k → 135k triangles); +1 test, 40 in total.
+  - **Log numbers:**
+    - cockpit built in 134 ms (release, worker thread): 124 controls, because live dataref values show the yoke-mounted AP DISCONNECT and trim buttons;
+    - all 124 highlight objects and the cross loaded; no `E/PLG` warnings (the pre-flightloop fix works);
+    - resolve **≈ 20 µs per frame** on average (max 145 µs over about 20,000 samples).
+  - **Focus behaviour:** 373 focus changes: 71 direct hits, 210 cone picks, 92 "none". A → B → A flips: at most 2 per pair over the whole session (baro/OBS1, clock mode/TAS ruler), so **no flicker problem**; hysteresis stays at 0.5°. Gaze distances were 0.44–1.48 m. Push-to-lock released on the intended controls (baro, OBS1/2, magnetos, alternator, transponder, …).
+  - The two yoke drag hotspots (r = 0.15 m) are ignored by `max_control_radius_m`, which is fine since yoke drags aren't encoder targets.
+  - Cosmetic: X-Plane logs `[VRKnob]: Dataref '…flap_ratio' has been replaced` (also `parking_brake_ratio`, `EGT_deg_C`). These come from sampling the C172's own (old) ANIM dataref names at load. They're harmless (X-Plane maps them) and don't need fixing.
 
 ---
 
@@ -327,7 +336,7 @@ Split so that **target selection is tested in the sim before anything is actuate
   - grouping of concentric knobs and push knobs;
   - BVH equals brute force.
 
-**4b: show the focus, no actuation (first in-sim test)** ▶ built, waiting for test
+**4b: show the focus, no actuation (first in-sim test)** ✅
 - Plugin `Controller`:
   - gaze from `pilots_head_*` in the flight loop;
   - `vrknob/toggle` (menu item with checkmark);
@@ -371,7 +380,7 @@ Split so that **target selection is tested in the sim before anything is actuate
   - more Laminar aircraft.
 - **M3, eye tracking:** OpenXR API layer + 1€ filter. Virtual Desktop's runtime advertises `XR_EXT_eye_gaze_interaction`.
 - **M4, MSFS bridge:** on hold.
-- **M5, polish:** encoder acceleration, sounds, community profiles, CI, macOS build.
+- **M5, polish:** a settings file + UI for everything in `vrknob::Settings` (enable, mode, timeout, colours, highlight/cross on-off, concentric primary, moving parts occlude, cone, …), encoder acceleration, sounds, community profiles, CI, macOS build.
 
 ## 9. Verification
 - **Host:** `./build.sh all` produces both plugins plus the PDB, and the tests pass. `obj8dump` on the C172 matches §4.

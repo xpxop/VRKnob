@@ -200,7 +200,8 @@ Cockpit build_cockpit(const AircraftModel& model, const ValueFn& values, const S
             part_tris.push_back(g.triangles);
         }
 
-        // Scene: visible, non-moving, non-manipulator geometry near the pilot. Glass is skipped so
+        // Scene: visible, non-manipulator geometry near the pilot; moving parts only if
+        // settings.moving_parts_occlude. Glass is skipped so
         // the gaze passes through windows.
         if (contains_ci(lo.attachment.file, "glass")) continue;
         std::vector<ChainPose> poses(obj.chains.size());
@@ -210,7 +211,10 @@ Cockpit build_cockpit(const AircraftModel& model, const ValueFn& values, const S
             const auto ci = static_cast<std::size_t>(b.chain);
             if (state[ci] == 0) {
                 poses[ci] = evaluate_chain(obj, b.chain, values);
-                state[ci] = (poses[ci].visible && !chain_moves(obj, b.chain)) ? 1 : 2;
+                state[ci] = (poses[ci].visible &&
+                             (settings.moving_parts_occlude || !chain_moves(obj, b.chain)))
+                                ? 1
+                                : 2;
             }
             if (state[ci] != 1) continue;
             const Mat4 m = xf * poses[ci].transform;

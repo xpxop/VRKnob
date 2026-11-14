@@ -33,6 +33,11 @@ struct Settings {
     double occlusion_tolerance_m = 0.04;
     /// Visible geometry farther than this from the pilot eye is ignored for gaze hits/occlusion.
     double scene_radius_m = 2.5;
+    /// Whether moving geometry (yoke, levers, needles: anything rotated/translated by a dataref)
+    /// blocks the gaze and catches the cross. Off by default: tested in the C172 (2026-11-14),
+    /// gazing "through" the yoke at the panel works very well. When on, moving parts are frozen
+    /// in the pose they had when the aircraft loaded (live re-posing is Milestone 2).
+    bool moving_parts_occlude = false;
     /// Hotspots larger than this (radius) are not gaze targets, e.g. the C172's invisible
     /// "hide/show the yokes" area (r = 0.28 m) that would swallow the panel behind it.
     double max_control_radius_m = 0.15;

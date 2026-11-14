@@ -156,3 +156,15 @@ TEST_CASE("C172: control triangles and referenced datarefs" * doctest::skip(!hav
     CHECK(std::find(refs.begin(), refs.end(), slider) != refs.end());
     for (const auto& r : refs) CHECK_FALSE(r.is_command);
 }
+
+TEST_CASE("C172: moving parts are excluded from the scene unless enabled" * doctest::skip(!have_c172())) {
+    const Fixture& f = c172();
+    CHECK_FALSE(f.settings.moving_parts_occlude); // default
+    Settings with_moving = f.settings;
+    with_moving.moving_parts_occlude = true;
+    const Cockpit cp = build_cockpit(f.model, zero_value, with_moving);
+    MESSAGE("scene triangles: " << f.cockpit.scene.size() << " static, " << cp.scene.size()
+                                << " with moving parts");
+    CHECK(cp.scene.size() > f.cockpit.scene.size());
+    CHECK(cp.controls.size() == f.cockpit.controls.size());
+}
