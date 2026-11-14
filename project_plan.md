@@ -9,13 +9,13 @@
 | 1 | Toolchain + scaffold (CMake/Ninja presets, clang-cl + xwin cross build, minimal plugin) | ✅ done: builds on Linux; plugin loads in X-Plane 12.4.3 on Windows, VR enter/exit seen |
 | 2 | Spike A: head pose in VR (`headprobe`) | ✅ done: gaze = `pilots_head_*` (HMD pose, CG-relative); 15 aimed marks, mean error 0.5°, max 1.1°, no bias; instance overlays work in VR and desktop |
 | 3 | Spike B: OBJ8/ACF parser + `obj8dump`, checked against the C172 | ✅ done; verified in the sim (172 ms, 42/42 objects, 155 manipulators) |
-| 4 | Milestone 1 MVP (C172, desktop then VR) | ▶ 4a (core) ✅ done; 4b (focus display in the sim) next; split 4a–4d in §8 |
+| 4 | Milestone 1 MVP (C172, desktop then VR) | ▶ 4a ✅; 4b (focus display) built, waiting for the in-sim test; split 4a–4d in §8 |
 | 5+ | Milestones 2–5 (animation, all manipulator types, marker, profiles, eye tracking, polish) | ⬜ |
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
-1. **Claude:** Step 4b: plugin Controller, focus highlight, gaze cross, `vrknob/toggle` + `vrknob/hold`.
-2. **User:** the 4b in-sim focus test (after Claude delivers 4b). Then 4c (lock + actuation) and 4d.
+1. **User:** run the Step 4b test (§8, 4b protocol) and put `Log.txt` into `xp12_files/`.
+2. **Claude:** analyse the FOCUS lines, tune the resolver if needed, then 4c (lock + actuation) and 4d.
 2. **User (optional, any time):** run the probe once more to confirm the `E/PLG … post-flightloop` warning is gone.
 
 ### Status log
@@ -100,6 +100,19 @@
     - Synthetic gaze from the pilot eye to every control: **120/122 correct**. The misses are the joke bobblehead hotspot, shadowed by the overlapping "Something inside…", and the door handle at the side, which isn't reachable from the default eye.
   - **Finding:** the C172 has an invisible "Hide/show the yokes" hotspot (r = 0.28 m) over the yoke area that swallowed panel buttons behind it. Hotspots larger than `max_control_radius_m` (0.15 m) are now ignored and listed as warnings. This is a candidate for the M2 per-aircraft ignore list.
   - Simplifications for the MVP: moving geometry (yoke, levers) isn't used as a gaze surface or occluder, and hide states are evaluated once at aircraft load.
+- **2026-11-14:** **Step 4b built** (host; 39 tests pass, `./build.sh all` clean; not yet tested in the sim).
+  - New `xplane/src/controller.*`:
+    - commands `vrknob/toggle`, `vrknob/hold` and `vrknob/mode_toggle`, with menu items with checkmarks;
+    - the cockpit (and overlay files) built on a worker thread after each aircraft load; the hide/ANIM datarefs are sampled on the main thread first (`referenced_datarefs()`);
+    - per-frame gaze resolve after the FM; instances created/destroyed before the FM;
+    - `FOCUS` log lines (with the head pose, so `obj8dump --gaze` reproduces them) and `GAZE` timing every 30 s.
+  - **Overlays:**
+    - one object per control (inflated hotspot shell) with two colour variants, focus 50 % and locked 80 % (locked is used from 4c);
+    - one cross object with 20 size variants (0.25–3.5 m, about 1° arms).
+    - The variant is chosen through the instance dataref `vrknob/overlay/variant`, registered before any object loads. Instances are never re-created just to change colour or size.
+    - Objects load synchronously, 12 per frame, to avoid async callbacks outliving the plugin.
+    - Files go to `generated/ctl/g<N>/`; the probe moved to `generated/probe/`.
+  - New core: `make_obj8_variants`, `palette_png`/`palette_uv`, `CrossSizes`, `control_triangles`, `referenced_datarefs` (+3 tests).
 
 ---
 
@@ -314,7 +327,7 @@ Split so that **target selection is tested in the sim before anything is actuate
   - grouping of concentric knobs and push knobs;
   - BVH equals brute force.
 
-**4b: show the focus, no actuation (first in-sim test)**
+**4b: show the focus, no actuation (first in-sim test)** ▶ built, waiting for test
 - Plugin `Controller`:
   - gaze from `pilots_head_*` in the flight loop;
   - `vrknob/toggle` (menu item with checkmark);
@@ -323,7 +336,15 @@ Split so that **target selection is tested in the sim before anything is actuate
   - **focus highlight** (light blue 50 %, shells generated once per aircraft load);
   - **green cross on the gaze hit point**, about 1 cm in front of the surface, facing the viewer, constant angular size, default 0.7 m when nothing is hit. It's shown whenever targeting is active.
 - Log focus changes (`VRKnob: FOCUS …`) and ray-cast timing.
-- **User test:** look around the panel, check that the right control highlights and the cross sits on surfaces, then send the log.
+- **User test protocol (C172, VR first, then desktop):**
+  1. Copy the new `dist/VRKnob/` (the old `generated/` folder can go). Optionally bind `vrknob/toggle`, `vrknob/hold` and `vrknob/mode_toggle` to buttons.
+  2. Load the C172. Targeting is **on** by default (`Plugins > VRKnob > Gaze targeting on` is checked). Expected:
+     - a **green cross** where you look, sitting on the panel surfaces;
+     - a **light-blue highlight** on the control under the cross.
+  3. Slowly sweep across a dense area: G430 buttons and knobs, audio panel, switch row, and the heading/OBS/baro knobs. Note any wrong picks, flicker, or a cross that floats or sinks into the panel.
+  4. Toggle targeting off and on (cross and highlight disappear and reappear).
+  5. Switch to push-to-lock mode: nothing shows until you hold `vrknob/hold`; releasing logs `HOLD released: would lock …`.
+  6. Repeat a short sweep on the desktop (mouse-look), then put `Log.txt` into `xp12_files/` with your notes.
 
 **4c: lock + actuation**
 - LockStateMachine (injected clock) + tests:

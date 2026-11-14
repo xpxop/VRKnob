@@ -139,6 +139,31 @@ void assign_roles(Control& c, ConcentricPrimary concentric) {
     c.label = c.parts.empty() ? std::string{} : c.parts[static_cast<std::size_t>(lab)].label;
 }
 
+std::vector<std::vector<Triangle>> control_triangles(const Cockpit& cp) {
+    std::vector<std::vector<Triangle>> out(cp.controls.size());
+    const auto& tris = cp.hotspots.triangles();
+    const auto& ids = cp.hotspots.ids();
+    for (std::size_t i = 0; i < tris.size(); ++i) {
+        const std::size_t c = hotspot_control(ids[i]);
+        if (c < out.size()) out[c].push_back(tris[i]);
+    }
+    return out;
+}
+
+std::vector<DataRef> referenced_datarefs(const AircraftModel& model) {
+    std::vector<DataRef> out;
+    auto add = [&](const DataRef& d) {
+        if (d.empty() || d.is_command) return;
+        if (std::find(out.begin(), out.end(), d) == out.end()) out.push_back(d);
+    };
+    for (const auto& o : model.objects) {
+        add(o.attachment.hide_dataref);
+        if (!o.ok()) continue;
+        for (const auto& a : o.obj.anims) add(a.dataref);
+    }
+    return out;
+}
+
 Cockpit build_cockpit(const AircraftModel& model, const ValueFn& values, const Settings& settings) {
     Cockpit cp;
     cp.cg_offset =

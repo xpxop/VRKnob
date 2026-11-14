@@ -3,6 +3,8 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
+
 using namespace vrknob;
 
 TEST_CASE("generated OBJ8 parses back with our own parser") {
@@ -37,4 +39,49 @@ TEST_CASE("PNG encoder produces a well-formed file") {
     CHECK(png[e + 7] == 'D');
     CHECK(png[png.size() - 4] == 0xAE);
     CHECK(png[png.size() - 1] == 0x82);
+}
+
+TEST_CASE("variant objects: each variant is shown only for its dataref value") {
+    const std::vector<Triangle> a{{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}};
+    const std::vector<Triangle> b{{{0, 0, 1}, {1, 0, 1}, {0, 1, 1}}, {{0, 0, 2}, {1, 0, 2}, {0, 1, 2}}};
+    const std::string text =
+        make_obj8_variants({{a, palette_uv(1)}, {b, palette_uv(2)}}, "p.png", "vrknob/overlay/variant");
+    Obj8 obj;
+    auto err = parse_obj8(text, obj);
+    REQUIRE_MESSAGE(!err, (err ? err->message : ""));
+    CHECK(obj.vertices.size() == 9);
+    REQUIRE(obj.batches.size() == 2);
+    CHECK(obj.batches[0].count == 3);
+    CHECK(obj.batches[1].offset == 3);
+    CHECK(obj.batches[1].count == 6);
+    for (double value : {0.0, 1.0}) {
+        const ValueFn v = [value](const DataRef& d) {
+            CHECK(d.name == "vrknob/overlay/variant");
+            return value;
+        };
+        CHECK(evaluate_chain(obj, obj.batches[0].chain, v).visible == (value == 0.0));
+        CHECK(evaluate_chain(obj, obj.batches[1].chain, v).visible == (value == 1.0));
+    }
+}
+
+TEST_CASE("palette cells and cross sizes") {
+    const auto png = palette_png({{1, 0, 0, 1}, {0, 1, 0, 0.5f}});
+    CHECK(png.size() > 57);
+    CHECK(palette_uv(0).s == doctest::Approx(0.125));
+    CHECK(palette_uv(0).t == doctest::Approx(0.875));
+    CHECK(palette_uv(5).s == doctest::Approx(0.375));
+    CHECK(palette_uv(5).t == doctest::Approx(0.625));
+
+    CHECK(CrossSizes::variant(0.1) == 0);
+    CHECK(CrossSizes::variant(100.0) == CrossSizes::kCount - 1);
+    for (int k = 0; k < CrossSizes::kCount; ++k) CHECK(CrossSizes::variant(CrossSizes::distance(k)) == k);
+    const auto v = CrossSizes::make(palette_uv(0));
+    REQUIRE(v.size() == static_cast<std::size_t>(CrossSizes::kCount));
+    // Same angular size at every distance: arm length / distance is constant.
+    auto arm = [&](int k) {
+        double m = 0;
+        for (const auto& t : v[static_cast<std::size_t>(k)].tris) m = std::max({m, t.a.x, t.b.x, t.c.x});
+        return m / CrossSizes::distance(k);
+    };
+    CHECK(arm(0) == doctest::Approx(arm(CrossSizes::kCount - 1)));
 }

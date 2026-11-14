@@ -1,21 +1,26 @@
 #include "vrknob/obj_writer.h"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <format>
 
 namespace vrknob {
 
-std::string make_obj8(const std::vector<Triangle>& tris, const std::string& texture, UV uv) {
-    std::string s = std::format("I\n800\nOBJ\n\nTEXTURE {}\nPOINT_COUNTS {} 0 0 {}\n\n", texture,
-                                tris.size() * 3, tris.size() * 3);
-    for (const auto& t : tris) {
-        const Vec3 n = normalize(cross(t.b - t.a, t.c - t.a));
-        for (const Vec3& p : {t.a, t.b, t.c})
-            s += std::format("VT {:.6f} {:.6f} {:.6f} {:.4f} {:.4f} {:.4f} {:.4f} {:.4f}\n", p.x,
-                             p.y, p.z, n.x, n.y, n.z, uv.s, uv.t);
-    }
+std::string make_obj8_variants(const std::vector<ObjVariant>& variants, const std::string& texture,
+                               const std::string& dataref) {
+    std::size_t n = 0;
+    for (const auto& v : variants) n += v.tris.size() * 3;
+    std::string s =
+        std::format("I\n800\nOBJ\n\nTEXTURE {}\nPOINT_COUNTS {} 0 0 {}\n\n", texture, n, n);
+    for (const auto& v : variants)
+        for (const auto& t : v.tris) {
+            const Vec3 nrm = normalize(cross(t.b - t.a, t.c - t.a));
+            for (const Vec3& p : {t.a, t.b, t.c})
+                s += std::format("VT {:.6f} {:.6f} {:.6f} {:.4f} {:.4f} {:.4f} {:.4f} {:.4f}\n", p.x,
+                                 p.y, p.z, nrm.x, nrm.y, nrm.z, v.uv.s, v.uv.t);
+        }
     s += "\n";
-    const std::size_t n = tris.size() * 3;
     std::size_t i = 0;
     for (; i + 10 <= n; i += 10) {
         s += "IDX10";
@@ -23,8 +28,27 @@ std::string make_obj8(const std::vector<Triangle>& tris, const std::string& text
         s += "\n";
     }
     for (; i < n; ++i) s += std::format("IDX {}\n", i);
-    s += std::format("\nATTR_no_cull\nATTR_no_shadow\nTRIS 0 {}\n", n);
+    s += "\nATTR_no_cull\nATTR_no_shadow\n";
+
+    std::size_t offset = 0;
+    for (std::size_t k = 0; k < variants.size(); ++k) {
+        const std::size_t count = variants[k].tris.size() * 3;
+        if (count == 0) continue;
+        if (dataref.empty()) {
+            s += std::format("TRIS {} {}\n", offset, count);
+        } else {
+            const double v = static_cast<double>(k);
+            s += std::format("ANIM_begin\nANIM_hide -100000 {:.2f} {}\nANIM_hide {:.2f} 100000 {}\n"
+                             "TRIS {} {}\nANIM_end\n",
+                             v - 0.5, dataref, v + 0.5, dataref, offset, count);
+        }
+        offset += count;
+    }
     return s;
+}
+
+std::string make_obj8(const std::vector<Triangle>& tris, const std::string& texture, UV uv) {
+    return make_obj8_variants({{tris, uv}}, texture, "");
 }
 
 std::vector<Triangle> inflate(const std::vector<Triangle>& tris, const Vec3& center, double factor,
@@ -126,6 +150,44 @@ std::vector<std::uint8_t> encode_png_rgba(int width, int height,
     chunk(out, "IDAT", z);
     chunk(out, "IEND", {});
     return out;
+}
+
+std::vector<std::uint8_t> palette_png(const std::vector<Rgba>& colors) {
+    constexpr int n = 16, cell = 4;
+    std::vector<std::uint8_t> rgba(static_cast<std::size_t>(n * n * 4), 0);
+    auto byte = [](float f) { return static_cast<std::uint8_t>(std::clamp(f, 0.0f, 1.0f) * 255.0f + 0.5f); };
+    for (std::size_t i = 0; i < colors.size() && i < 16; ++i) {
+        const int col = static_cast<int>(i % 4), row = static_cast<int>(i / 4); // row 0 = top
+        const std::array<std::uint8_t, 4> c{byte(colors[i].r), byte(colors[i].g), byte(colors[i].b),
+                                            byte(colors[i].a)};
+        for (int y = row * cell; y < (row + 1) * cell; ++y)
+            for (int x = col * cell; x < (col + 1) * cell; ++x)
+                std::copy(c.begin(), c.end(), rgba.begin() + (y * n + x) * 4);
+    }
+    return encode_png_rgba(n, n, rgba);
+}
+
+UV palette_uv(std::size_t i) {
+    const double col = static_cast<double>(i % 4), row = static_cast<double>(i / 4);
+    return {(col + 0.5) / 4.0, 1.0 - (row + 0.5) / 4.0}; // t is measured from the bottom
+}
+
+int CrossSizes::variant(double d) {
+    if (d <= kMinDistance) return 0;
+    const int k = static_cast<int>(std::lround(std::log(d / kMinDistance) / std::log(kStep)));
+    return std::clamp(k, 0, kCount - 1);
+}
+
+double CrossSizes::distance(int k) { return kMinDistance * std::pow(kStep, k); }
+
+std::vector<ObjVariant> CrossSizes::make(UV uv) {
+    std::vector<ObjVariant> v;
+    for (int k = 0; k < kCount; ++k) {
+        const double d = distance(k);
+        auto len = [&](double deg) { return d * std::tan(deg_to_rad(deg)); };
+        v.push_back({make_reticle(len(kArmDeg), len(kGapDeg), len(kThicknessDeg)), uv});
+    }
+    return v;
 }
 
 std::vector<std::uint8_t> Palette::png() {

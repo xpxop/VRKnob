@@ -3,6 +3,7 @@
 // XPLMInstance (the head-probe reticle and target highlights; later the MVP marker).
 
 #include "vrknob/math.h"
+#include "vrknob/settings.h"
 
 #include <cstdint>
 #include <string>
@@ -19,6 +20,19 @@ struct UV {
 /// Faces are drawn double-sided (ATTR_no_cull) and cast no shadows.
 std::string make_obj8(const std::vector<Triangle>& tris, const std::string& texture, UV uv);
 
+/// One geometry variant of a multi-variant object.
+struct ObjVariant {
+    std::vector<Triangle> tris;
+    UV uv;
+};
+
+/// OBJ8 text whose variant k is visible only while `dataref` is k (|value - k| < 0.5). Used with
+/// XPLMInstance: the dataref is listed at XPLMCreateInstance and set per instance, so one object
+/// can switch colour (focus/locked) or size without destroying the instance.
+/// With an empty `dataref` all variants are drawn.
+std::string make_obj8_variants(const std::vector<ObjVariant>& variants, const std::string& texture,
+                               const std::string& dataref);
+
 /// Scales triangles about `center` by `factor`, then pushes vertices `extra` metres further out,
 /// giving a slightly larger shell around the original geometry.
 std::vector<Triangle> inflate(const std::vector<Triangle>& tris, const Vec3& center, double factor,
@@ -31,6 +45,23 @@ std::vector<Triangle> make_reticle(double arm, double gap, double thickness);
 /// Encodes an RGBA8 image (row-major, top row first) as an uncompressed PNG.
 std::vector<std::uint8_t> encode_png_rgba(int width, int height,
                                           const std::vector<std::uint8_t>& rgba);
+
+/// Palette of up to 16 colours: a 16x16 PNG with a 4x4 grid of 4x4-pixel cells.
+std::vector<std::uint8_t> palette_png(const std::vector<Rgba>& colors);
+/// Texture coordinate of the centre of palette cell `i`.
+UV palette_uv(std::size_t i);
+
+/// Head-locked cross drawn at the gaze hit point. Its size is chosen per distance so it always
+/// covers about the same angle; variant k is made for distance kMinDistance * kStep^k.
+struct CrossSizes {
+    static constexpr double kMinDistance = 0.25;
+    static constexpr double kStep = 1.15;
+    static constexpr int kCount = 20; ///< up to about 3.5 m
+    static constexpr double kArmDeg = 0.95, kGapDeg = 0.3, kThicknessDeg = 0.11;
+    static int variant(double distance);
+    static double distance(int variant);
+    static std::vector<ObjVariant> make(UV uv);
+};
 
 /// Overlay palette: a 2x2 grid of 8x8 colour cells.
 struct Palette {

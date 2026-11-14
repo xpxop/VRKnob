@@ -70,6 +70,14 @@ struct Cockpit {
     std::vector<std::string> warnings;
 };
 
+/// Hotspot triangles of each control (index = control index), e.g. for highlight shells.
+std::vector<std::vector<Triangle>> control_triangles(const Cockpit& cockpit);
+
+/// Every dataref (not command) that build_cockpit may read through its ValueFn: object hide
+/// datarefs and all ANIM datarefs. Lets the plugin sample them on the main thread and build the
+/// cockpit on a worker thread. Duplicates removed.
+std::vector<DataRef> referenced_datarefs(const AircraftModel& model);
+
 /// Builds the cockpit. `values` supplies dataref values for hide/show (object-level
 /// _obj_hide_dataref and ANIM_hide/show) and for posing manipulators; zero_value gives the rest
 /// pose. Must not touch XPLM itself: the plugin passes a ValueFn that reads cached values.

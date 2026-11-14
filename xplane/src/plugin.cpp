@@ -6,6 +6,7 @@
 //    XPLM_MSG_PLANE_LOADED, never done in XPluginStart.
 
 #include "aircraft_loader.h"
+#include "controller.h"
 #include "headprobe.h"
 #include "log.h"
 #include "vrknob/paths.h"
@@ -36,6 +37,7 @@ XPLMFlightLoopID g_load_poll = nullptr;
 std::unique_ptr<vrknob::xp::AircraftLoader> g_loader;
 std::shared_ptr<const vrknob::AircraftModel> g_model;
 XPLMMenuID g_menu = nullptr;
+std::unique_ptr<vrknob::xp::Controller> g_controller;
 std::unique_ptr<vrknob::xp::HeadProbe> g_headprobe;
 
 void copy_out(char* dst, const char* src) {
@@ -99,6 +101,7 @@ float load_poll_cb(float, float, int, void*) {
         log_load_result(*r);
         if (!r->error) {
             g_model = r->model;
+            if (g_controller) g_controller->set_model(g_model);
             if (g_headprobe) g_headprobe->set_model(g_model);
         }
         return 0.0f; // done until the next load
@@ -145,12 +148,15 @@ PLUGIN_API int XPluginStart(char* outName, char* outSig, char* outDesc) {
     XPLMMenuID plugins = XPLMFindPluginsMenu();
     const int item = XPLMAppendMenuItem(plugins, "VRKnob", nullptr, 0);
     g_menu = XPLMCreateMenu("VRKnob", plugins, item, nullptr, nullptr);
+    g_controller = std::make_unique<vrknob::xp::Controller>(g_menu);
+    XPLMAppendMenuSeparator(g_menu);
     g_headprobe = std::make_unique<vrknob::xp::HeadProbe>(g_menu);
     return 1;
 }
 
 PLUGIN_API void XPluginStop() {
     g_headprobe.reset();
+    g_controller.reset();
     if (g_menu) {
         XPLMDestroyMenu(g_menu);
         g_menu = nullptr;
@@ -186,6 +192,7 @@ PLUGIN_API void XPluginReceiveMessage(XPLMPluginID /*from*/, int msg, void* para
         if (index == 0) {
             vrknob::xp::log("user plane unloaded");
             g_model.reset();
+            if (g_controller) g_controller->set_model(nullptr);
             if (g_headprobe) g_headprobe->set_model(nullptr);
             if (g_loader) g_loader->forget();
         }

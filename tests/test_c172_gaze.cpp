@@ -5,6 +5,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <memory>
@@ -136,4 +137,22 @@ TEST_CASE("C172 synthetic gaze: looking from the pilot eye at each control picks
     MESSAGE(ok << " of " << cp.controls.size() << " controls picked (" << wrong << " wrong, "
                << none << " nothing)\n" << failures);
     CHECK(ok >= static_cast<int>(cp.controls.size() * 95 / 100));
+}
+
+TEST_CASE("C172: control triangles and referenced datarefs" * doctest::skip(!have_c172())) {
+    const Fixture& f = c172();
+    const auto tris = control_triangles(f.cockpit);
+    REQUIRE(tris.size() == f.cockpit.controls.size());
+    std::size_t total = 0;
+    for (const auto& t : tris) {
+        CHECK_FALSE(t.empty());
+        total += t.size();
+    }
+    CHECK(total == f.cockpit.hotspots.size());
+
+    const auto refs = referenced_datarefs(f.model);
+    MESSAGE(refs.size() << " datarefs referenced by hide/ANIM");
+    const DataRef slider{"sim/cockpit2/switches/custom_slider_on", 22, false};
+    CHECK(std::find(refs.begin(), refs.end(), slider) != refs.end());
+    for (const auto& r : refs) CHECK_FALSE(r.is_command);
 }

@@ -530,7 +530,7 @@ bool HeadProbe::Impl::prepare_assets() {
     char sys[1024] = {};
     XPLMGetSystemPath(sys);
     const fs::path plugin_dir = fs::path(normalize_separators(xpl)).parent_path().parent_path();
-    assets_dir = plugin_dir / "generated";
+    assets_dir = plugin_dir / "generated" / "probe"; // the controller owns generated/ctl
     std::error_code ec;
     fs::remove_all(assets_dir, ec); // stale files from earlier sessions
     fs::create_directories(assets_dir, ec);
