@@ -10,12 +10,12 @@
 | 2 | Spike A: head pose in VR (`headprobe`) | ✅ done: gaze = `pilots_head_*` (HMD pose, CG-relative); 15 aimed marks, mean error 0.5°, max 1.1°, no bias; instance overlays work in VR and desktop |
 | 3 | Spike B: OBJ8/ACF parser + `obj8dump`, checked against the C172 | ✅ done; verified in the sim (172 ms, 42/42 objects, 155 manipulators) |
 | 4 | Milestone 1 MVP (C172, desktop then VR) | ✅ done: gaze targeting, highlight/cross, lock, encoder actuation, info window, push-to-lock; smoke test passes in the sim (12/12) |
-| 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ▶ M2a–M2d ✅; M2e (Zibo 737): first sim test done (no stutter, COM/baro OK); fixes for MCP heading and spring switches built, retest pending |
+| 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ▶ M2a–M2d ✅; M2e (Zibo 737): MCP heading + held switches verified; four push buttons (push/pull/left/right) built, test pending |
 | 6+ | Milestones 3–5 (eye tracking, MSFS, polish) | ⬜ |
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
-1. **User:** Zibo retest: MCP heading (`cw2`), GPU / generators / APU start / extinguisher and fire tests with `cw`/`ccw` (status log 2026-11-15, "M2e first sim test"); `Log.txt` into `xp12_files/`.
+1. **User:** bind `vrknob/pull`, `vrknob/push_left`, `vrknob/push_right` (and `vrknob/push`) to buttons; test the Zibo switches with them (status log 2026-11-15, "Four buttons"); `Log.txt` into `xp12_files/`.
 2. **Claude:** analyse it (load and per-frame times, late inputs, spring switches), then a Zibo example profile and a Zibo smoke test.
 2. **Claude:** then M2d (remaining manipulator types, detents, vrconfig hints).
 2. **User:** rerun `sim-tests/c172_smoke.txt` after larger changes (regression check).
@@ -488,6 +488,20 @@
   - Log: `ACT … (held switch) -> begin …` / `ACT release … -> end …`. `cw2` on single controls now logs `no part for this input` instead of `profile binding`.
   - **Note:** the profile file name follows the `.acf`: `b738.json` and `b738_4k.json` are separate.
   - 76 tests pass, including new held-turn tests and Zibo checks (MCP roles, GPU/extinguisher held commands, COM knob not held).
+- **2026-11-15:** **Zibo retest** (`xp12_files/Log.txt`). MCP heading on `cw2` works (`heading_up/dn`). Held switches work with `cw`/`ccw` (GPU, generators, APU start, extinguisher and fire test: `begin` … `end`), but the user finds holding through a 50 ms encoder pulse a workaround and asks for dedicated buttons instead.
+  - **Crash to desktop** (`xp12_files/Log_CTD.txt`) on the first attempt ("resume last flight" with the Zibo). The log ends right after `VRKnob: user livery loaded` while X-Plane was loading. There is no crash report and nothing points at VRKnob: our worker thread only parses files (no XPLM calls), and the second attempt with a new flight worked. Treated as a Zibo / X-Plane issue (user's call); to be watched.
+- **2026-11-15:** **Four buttons** (user design; 78 tests pass, `./build.sh all` clean; not yet tested in the sim).
+  - Commands `vrknob/push` (1: push/up), **`vrknob/pull`** (2: pull/down, Airbus naming), **`vrknob/push_left`** (3), **`vrknob/push_right`** (4); `vrknob/push2` stays as an older name of `pull`. Every button **holds** like a mouse click (begin on press, end on release).
+  - **Mapping from the model** (`button_map()`):
+    - up/down switches (and spring-loaded HOLD_MANIP knobs): up = push, down = pull;
+    - left/right switches by command name (`lft`/`left` → left, `rgt`/`right` → right), even when spring-loaded;
+    - single commands by name hints (`push`/`up` → push, `pull`/`dn`/`down` → pull, left/right);
+    - dataref push/radio/delta/toggle parts: their own push behaviour;
+    - **anything unclear fills the free buttons in the order 1, 2, 3, 4**;
+    - knobs get no button.
+  - Profile slots `push`, `pull`, `push_left`, `push_right` override each button (`"push2"` read as `"pull"`). The info window lists the four button actions.
+  - `cw`/`ccw` on switches are single clicks again; holding through a turn is now the option `turn_holds_switches` (default false).
+  - Tests: synthetic mapping (up/down, left/right by name, unclear in order, Airbus-style push/pull knob, toggle, overrides, profile keys); C172 (battery on/off, baro 29.92, magneto key HOLD_MANIP, heading bug none); Zibo (GPU up/down, extinguisher test left/right although HOLD_MANIP, APU START = pull).
 
 ---
 

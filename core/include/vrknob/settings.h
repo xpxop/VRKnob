@@ -67,6 +67,9 @@ struct Settings {
     ConcentricPrimary concentric_primary = ConcentricPrimary::Outer;
     /// Levers with detents (ATTR_axis_detent_range, e.g. flaps) move from detent to detent per click.
     bool detent_steps = true;
+    /// Switches on cw/ccw: hold the command while the turn input is pressed (spring-loaded switches
+    /// react to encoder pulses then). Off: single clicks; use the push/pull/left/right buttons.
+    bool turn_holds_switches = false;
 
     // Encoder handling for turn inputs (see core/include/vrknob/encoder.h)
     EncoderPreset encoder_preset = EncoderPreset::Default;

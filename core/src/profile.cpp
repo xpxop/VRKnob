@@ -139,7 +139,8 @@ bool parse_profile(std::string_view text, Profile& out, std::vector<std::string>
                 else (key == "step" ? e.config.step : e.config.step2) = v.get<double>();
             } else {
                 std::size_t slot = 0;
-                while (slot < kInputSlotNames.size() && kInputSlotNames[slot] != key) ++slot;
+                const std::string_view name = key == "push2" ? "pull" : std::string_view(key); // older name
+                while (slot < kInputSlotNames.size() && kInputSlotNames[slot] != name) ++slot;
                 if (slot == kInputSlotNames.size()) err = "unknown key";
                 else parse_binding(v, e.config.inputs[slot], err);
             }

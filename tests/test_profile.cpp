@@ -86,7 +86,7 @@ TEST_CASE("profile parsing: bindings, selectors and warnings") {
     CHECK(add.dataref.index == 1);
     CHECK(add.wrap);
     CHECK(e.inputs[static_cast<std::size_t>(InputSlot::Ccw2)].value == 3);
-    CHECK(e.inputs[static_cast<std::size_t>(InputSlot::Push2)].v1 == 1);
+    CHECK(e.inputs[static_cast<std::size_t>(InputSlot::Pull)].v1 == 1); // "push2" = older name of "pull"
     // entry 3 has no selector, entry 4: incomplete binding + unknown key, entry 5 not an object
     CHECK(w.size() == 4);
 

@@ -83,6 +83,33 @@ InputSlot input_slot(Channel channel, Input in);
 std::string held_turn_command(const Control& c, const AircraftModel& model, Channel channel, Input in,
                               ConcentricPrimary concentric, int gazed_part, int* part_out = nullptr);
 
+/// The four buttons: vrknob/push (1: up / push), vrknob/pull (2: down / pull), vrknob/push_left (3),
+/// vrknob/push_right (4). Every button acts like holding a mouse click: press = begin, release = end.
+enum class Button { Push = 0, Pull = 1, Left = 2, Right = 3 };
+inline constexpr std::array<std::string_view, 4> kButtonNames{"push", "pull", "push_left", "push_right"};
+InputSlot button_slot(Button b);
+
+/// What a button does on a control by default (no profile binding).
+struct ButtonAction {
+    int part = -1;          ///< -1 = nothing
+    std::string command;    ///< held command (begin on press, end on release), or
+    bool manip = false;     ///< true: the part's own push behaviour (push/radio/delta/toggle/command)
+    std::string text;       ///< for the info window and logs
+};
+
+/// Default button mapping of a control, from the model:
+///  - up/down switches (and vrconfig HOLD_MANIP knobs): first command = push (up), second = pull (down)
+///  - left/right switches: by command name (lft/left -> push_left, rgt/right -> push_right)
+///  - single buttons by name hints (push/up -> push, pull/dn/down -> pull, left/lft, right/rgt)
+///  - everything without a clear hint fills the free buttons in order push, pull, left, right.
+/// Knobs (rotary parts) are turn controls and get no button.
+std::array<ButtonAction, 4> button_map(const Control& c, const AircraftModel& model);
+
+/// Actions for pressing (press = true) or releasing a button on a control: the profile binding of
+/// the button's slot if set, else button_map(). `part_out` = the part used by the default path.
+std::vector<Action> plan_button(const Control& c, const AircraftModel& model, Button b, bool press,
+                                const ValueFn& current, int* part_out = nullptr);
+
 /// `detents` = Settings::detent_steps (the control's profile may override it).
 std::vector<Action> plan_input(const Control& c, const AircraftModel& model, Channel channel, Input in,
                                ConcentricPrimary concentric, int gazed_part, const ValueFn& current,

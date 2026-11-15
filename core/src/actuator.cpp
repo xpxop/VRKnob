@@ -1,6 +1,7 @@
 #include "vrknob/actuator.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 
 namespace vrknob {
@@ -218,7 +219,7 @@ InputSlot input_slot(Channel channel, Input in) {
     switch (in) {
     case Input::Cw: return second ? InputSlot::Cw2 : InputSlot::Cw;
     case Input::Ccw: return second ? InputSlot::Ccw2 : InputSlot::Ccw;
-    default: return second ? InputSlot::Push2 : InputSlot::Push;
+    default: return second ? InputSlot::Pull : InputSlot::Push;
     }
 }
 
@@ -303,6 +304,144 @@ std::vector<Action> plan_input(const Control& c, const AircraftModel& model, Cha
         return default_path(Channel::Primary, current(b.dataref) != 0 ? Input::Ccw : Input::Cw);
     }
     return {};
+}
+
+InputSlot button_slot(Button b) { return static_cast<InputSlot>(static_cast<int>(InputSlot::Push) + static_cast<int>(b)); }
+
+namespace {
+
+/// Button hinted by a command name (tokens split at '/' and '_'), or -1.
+int button_hint(std::string_view cmd) {
+    std::string token;
+    int hint = -1;
+    auto flush = [&] {
+        std::string t;
+        for (char ch : token) t += static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        if (t == "pull") hint = static_cast<int>(Button::Pull);
+        else if (t == "push" && hint < 0) hint = static_cast<int>(Button::Push);
+        else if (t == "left" || t == "lft") hint = static_cast<int>(Button::Left);
+        else if (t == "right" || t == "rgt") hint = static_cast<int>(Button::Right);
+        else if (t == "up" && hint < 0) hint = static_cast<int>(Button::Push);
+        else if ((t == "dn" || t == "down") && hint < 0) hint = static_cast<int>(Button::Pull);
+        token.clear();
+    };
+    for (char ch : cmd) {
+        if (ch == '/' || ch == '_') flush();
+        else token += ch;
+    }
+    flush();
+    return hint;
+}
+
+} // namespace
+
+std::array<ButtonAction, 4> button_map(const Control& c, const AircraftModel& model) {
+    struct Candidate {
+        ButtonAction action;
+        int hint = -1;
+    };
+    std::vector<Candidate> cand;
+    // The control's push part first, then the others in order.
+    std::vector<int> order;
+    if (c.push >= 0) order.push_back(c.push);
+    for (int i = 0; i < static_cast<int>(c.parts.size()); ++i)
+        if (i != c.push) order.push_back(i);
+    for (int pi : order) {
+        const ControlPart& part = c.parts[static_cast<std::size_t>(pi)];
+        const Manipulator& m =
+            model.objects[static_cast<std::size_t>(part.object)].obj.manips[static_cast<std::size_t>(part.manip)];
+        const bool two = m.commands.size() >= 2;
+        // Up/down: up/down switches, and spring-loaded (HOLD_MANIP) knobs such as a starter key.
+        // Left/right switches keep their left/right mapping even when spring-loaded.
+        const bool lr_switch = m.type == ManipType::CommandSwitchLeftRight && part.kind != PartKind::Rotary;
+        if (two && !lr_switch &&
+            (m.type == ManipType::CommandSwitchUpDown ||
+             (part.vr_hold && (m.type == ManipType::CommandKnob || m.type == ManipType::CommandSwitchLeftRight ||
+                               m.type == ManipType::CommandAxis)))) {
+            if (part.kind == PartKind::Rotary && !part.vr_hold) continue;
+            cand.push_back({{pi, m.commands[0], false, m.commands[0]}, static_cast<int>(Button::Push)});
+            cand.push_back({{pi, m.commands[1], false, m.commands[1]}, static_cast<int>(Button::Pull)});
+        } else if (two && m.type == ManipType::CommandSwitchLeftRight && part.kind != PartKind::Rotary) {
+            int h0 = button_hint(m.commands[0]), h1 = button_hint(m.commands[1]);
+            const auto L = static_cast<int>(Button::Left), R = static_cast<int>(Button::Right);
+            if (!((h0 == L && h1 == R) || (h0 == R && h1 == L))) h0 = h1 = -1; // unclear: fill in order
+            cand.push_back({{pi, m.commands[0], false, m.commands[0]}, h0});
+            cand.push_back({{pi, m.commands[1], false, m.commands[1]}, h1});
+        } else if (!m.commands.empty() &&
+                   (m.type == ManipType::Command || m.type == ManipType::CommandKnob2 ||
+                    m.type == ManipType::CommandSwitchUpDown2 || m.type == ManipType::CommandSwitchLeftRight2)) {
+            cand.push_back({{pi, m.commands[0], false, m.commands[0]}, button_hint(m.commands[0])});
+        } else if (m.type == ManipType::Push || m.type == ManipType::Radio || m.type == ManipType::Delta ||
+                   m.type == ManipType::Toggle) {
+            const std::string what = m.datarefs.empty() ? part.label : m.datarefs[0].to_string();
+            cand.push_back({{pi, {}, true, std::string(to_string(m.type)) + " " + what}, -1});
+        }
+    }
+    std::array<ButtonAction, 4> map{};
+    std::vector<char> used(cand.size(), 0);
+    for (std::size_t i = 0; i < cand.size(); ++i) // 1st pass: clear hints
+        if (cand[i].hint >= 0 && map[static_cast<std::size_t>(cand[i].hint)].part < 0) {
+            map[static_cast<std::size_t>(cand[i].hint)] = cand[i].action;
+            used[i] = 1;
+        }
+    for (std::size_t i = 0; i < cand.size(); ++i) { // 2nd pass: the rest in order
+        if (used[i]) continue;
+        for (auto& slot : map)
+            if (slot.part < 0) {
+                slot = cand[i].action;
+                break;
+            }
+    }
+    return map;
+}
+
+std::vector<Action> plan_button(const Control& c, const AircraftModel& model, Button b, bool press,
+                                const ValueFn& current, int* part_out) {
+    if (part_out) *part_out = -1;
+    const InputBinding& bind = c.config.inputs[static_cast<std::size_t>(button_slot(b))];
+    if (bind.kind != InputBinding::Kind::Default) {
+        switch (bind.kind) {
+        case InputBinding::Kind::None: return {};
+        case InputBinding::Kind::Command:
+            return {{press ? Action::Kind::CommandBegin : Action::Kind::CommandEnd, bind.command, {}, 0}};
+        case InputBinding::Kind::Flip: // the control's own turn actions: cw if the state is 0, else ccw
+            if (!press) return {};
+            return plan_input(c, model, Channel::Primary, current(bind.dataref) != 0 ? Input::Ccw : Input::Cw,
+                              ConcentricPrimary::Outer, -1, current, part_out);
+        case InputBinding::Kind::Add:
+        case InputBinding::Kind::Set:
+        case InputBinding::Kind::Toggle: {
+            if (!press) return {};
+            double v = bind.value;
+            if (bind.kind == InputBinding::Kind::Add) {
+                v = current(bind.dataref) + bind.value;
+                if (bind.wrap && bind.min && bind.max && *bind.max > *bind.min) {
+                    const double range = *bind.max - *bind.min;
+                    while (v > *bind.max) v -= range;
+                    while (v < *bind.min) v += range;
+                } else {
+                    if (bind.min) v = std::max(v, *bind.min);
+                    if (bind.max) v = std::min(v, *bind.max);
+                }
+            } else if (bind.kind == InputBinding::Kind::Toggle) {
+                v = current(bind.dataref) == bind.v1 ? bind.v2 : bind.v1;
+            }
+            return {set(bind.dataref, v)};
+        }
+        default: break;
+        }
+    }
+    const auto map = button_map(c, model);
+    const ButtonAction& a = map[static_cast<std::size_t>(b)];
+    if (a.part < 0) return {};
+    if (part_out) *part_out = a.part;
+    if (a.manip) {
+        const ControlPart& part = c.parts[static_cast<std::size_t>(a.part)];
+        const Manipulator& m =
+            model.objects[static_cast<std::size_t>(part.object)].obj.manips[static_cast<std::size_t>(part.manip)];
+        return plan_actions(m, press ? Input::PushBegin : Input::PushEnd, current);
+    }
+    return {{press ? Action::Kind::CommandBegin : Action::Kind::CommandEnd, a.command, {}, 0}};
 }
 
 } // namespace vrknob

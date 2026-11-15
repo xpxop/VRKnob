@@ -26,7 +26,8 @@
 //   "accel_cutoff1_hz", "accel_cutoff2_hz", "accel_rate1_hz", "accel_rate2_hz",
 //   "bounce_max_s", "bounce_ratio", "reverse_window_s", "hold_fast_s", "hold_rate_hz":
 //                             encoder overrides for this control (see settings.json)
-//   "cw" "ccw" "cw2" "ccw2" "push" "push2": input binding, one of
+//   "cw" "ccw" "cw2" "ccw2" "push" "pull" "push_left" "push_right": input binding, one of
+//   ("push2" is accepted as an older name of "pull")
 //       "default" | "none"
 //       { "command": "sim/..." }                      turn: once; push: held (begin/end)
 //       { "dataref": "x", "add": d [, "min": a, "max": b, "wrap": true] }
@@ -46,8 +47,10 @@
 
 namespace vrknob {
 
-enum class InputSlot { Cw, Ccw, Cw2, Ccw2, Push, Push2 };
-inline constexpr std::array<std::string_view, 6> kInputSlotNames{"cw", "ccw", "cw2", "ccw2", "push", "push2"};
+/// Profile input slots: the turn inputs and the four buttons (vrknob/push, pull, push_left, push_right).
+enum class InputSlot { Cw, Ccw, Cw2, Ccw2, Push, Pull, PushLeft, PushRight };
+inline constexpr std::array<std::string_view, 8> kInputSlotNames{"cw",   "ccw",  "cw2",       "ccw2",
+                                                                  "push", "pull", "push_left", "push_right"};
 
 struct InputBinding {
     enum class Kind { Default, None, Command, Add, Set, Toggle, Flip };
@@ -64,7 +67,7 @@ struct ControlConfig {
     bool ignore = false;
     bool invert = false;
     double step = 0, step2 = 0; ///< 0 = manipulator default
-    std::array<InputBinding, 6> inputs{};
+    std::array<InputBinding, 8> inputs{};
     /// Encoder overrides (unset = global setting).
     std::optional<double> accel_cutoff1_hz, accel_cutoff2_hz, accel_rate1_hz, accel_rate2_hz;
     std::optional<double> bounce_max_s, bounce_ratio, reverse_window_s, hold_fast_s, hold_rate_hz;

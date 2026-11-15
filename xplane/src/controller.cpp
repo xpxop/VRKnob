@@ -50,7 +50,7 @@ constexpr std::size_t kCrossCell = 0, kFocusCell = 1, kLockedCell = 2; // palett
 constexpr float kFocusVariant = 0.0f, kLockedVariant = 1.0f;          // highlight colours
 constexpr int kObjectsLoadedPerFrame = 12;
 constexpr float kStatsInterval = 30.0f;
-constexpr int kInfoWidth = 460, kInfoHeight = 100;
+constexpr int kInfoWidth = 460, kInfoHeight = 170; // state, label, 2 turn + 4 button lines
 
 float variant_read(void*) { return 0.0f; }
 
@@ -246,8 +246,10 @@ struct Controller::Impl {
         Channel channel = Channel::Primary;
         bool push = false;
         Input turn = Input::Cw;
+        int button = -1; ///< 0..3 = vrknob/push, pull, push_left, push_right
     };
     std::vector<InputCommand> input_cmds;
+    std::array<int, 4> pressed_buttons{-1, -1, -1, -1}; ///< control each button press began on
     XPLMDataRef variant_ref = nullptr;
     std::vector<XPLMDataRef> status_refs;
     XPLMWindowID window = nullptr;
@@ -377,6 +379,7 @@ struct Controller::Impl {
     static float status_float(void* refcon);
     void handle_input(Channel channel, Input in, double scale = 1.0, bool quiet = false);
     void tick_encoders(float now);
+    void handle_button(int button, bool press);
     bool held_turn(Channel channel, Input turn, XPLMCommandPhase phase);
     void release_held_turns();
     void trace_turn(std::size_t index, const char* name, XPLMCommandPhase phase);
@@ -442,14 +445,18 @@ Controller::Impl::Impl(XPLMMenuID m) : menu(m) {
         Channel channel;
         bool push;
         Input turn;
+        int button = -1;
     };
     for (const Def& d : {Def{"vrknob/cw", "VRKnob: turn the looked-at control clockwise", Channel::Primary, false, Input::Cw},
                          Def{"vrknob/ccw", "VRKnob: turn the looked-at control counter-clockwise", Channel::Primary, false, Input::Ccw},
-                         Def{"vrknob/push", "VRKnob: push the looked-at control", Channel::Primary, true, Input::Cw},
+                         Def{"vrknob/push", "VRKnob: button 1 (push / up) on the looked-at control", Channel::Primary, true, Input::Cw, 0},
+                         Def{"vrknob/pull", "VRKnob: button 2 (pull / down) on the looked-at control", Channel::Primary, true, Input::Cw, 1},
+                         Def{"vrknob/push_left", "VRKnob: button 3 (left) on the looked-at control", Channel::Primary, true, Input::Cw, 2},
+                         Def{"vrknob/push_right", "VRKnob: button 4 (right) on the looked-at control", Channel::Primary, true, Input::Cw, 3},
                          Def{"vrknob/cw2", "VRKnob: turn the secondary (inner) knob clockwise", Channel::Secondary, false, Input::Cw},
                          Def{"vrknob/ccw2", "VRKnob: turn the secondary (inner) knob counter-clockwise", Channel::Secondary, false, Input::Ccw},
-                         Def{"vrknob/push2", "VRKnob: secondary push", Channel::Secondary, true, Input::Cw}}) {
-        InputCommand ic{XPLMCreateCommand(d.name, d.desc), d.channel, d.push, d.turn};
+                         Def{"vrknob/push2", "VRKnob: older name of vrknob/pull", Channel::Secondary, true, Input::Cw, 1}}) {
+        InputCommand ic{XPLMCreateCommand(d.name, d.desc), d.channel, d.push, d.turn, d.button};
         XPLMRegisterCommandHandler(ic.ref, command_cb, 1, this);
         input_cmds.push_back(ic);
     }
@@ -824,6 +831,44 @@ void Controller::Impl::trace_turn(std::size_t index, const char* name, XPLMComma
     }
 }
 
+void Controller::Impl::handle_button(int button, bool press) {
+    if (!cockpit || !model) return;
+    const auto b = static_cast<Button>(button);
+    const std::string_view name = kButtonNames[static_cast<std::size_t>(button)];
+    const float now = XPLMGetElapsedTime();
+    int& pr = pressed_buttons[static_cast<std::size_t>(button)];
+    if (!press) { // the release goes to the control the press began on
+        if (pr < 0) return;
+        const auto acts = plan_button(cockpit->controls[static_cast<std::size_t>(pr)], *model, b, false, read_dataref);
+        execute(acts);
+        if (!acts.empty()) log("ACT release {} #{} -> {}", name, pr, describe(acts));
+        lock.push_held(now, false);
+        pr = -1;
+        return;
+    }
+    const int c = lock.input(now, gaze.control, gaze.part, hold);
+    log_lock_change("input");
+    if (c < 0) {
+        log("INPUT {} ignored: {}", name,
+            !settings.enabled ? "targeting off"
+            : settings.mode == TargetingMode::PushToLock ? "no lock (hold vrknob/hold to target)"
+                                                         : "nothing in focus");
+        return;
+    }
+    const Control& ctl = cockpit->controls[static_cast<std::size_t>(c)];
+    int part = -1;
+    const auto acts = plan_button(ctl, *model, b, true, read_dataref, &part);
+    execute(acts);
+    const bool profile = ctl.config.inputs[static_cast<std::size_t>(button_slot(b))].kind != InputBinding::Kind::Default;
+    log("ACT {} #{} \"{}\" {} -> {}", name, c, ctl.label,
+        profile ? std::string("profile binding")
+        : part >= 0 ? std::format("part {} ({})", part, std::string(vrknob::to_string(ctl.parts[static_cast<std::size_t>(part)].type)))
+                    : std::string("no action for this button"),
+        describe(acts));
+    pr = c;
+    lock.push_held(now, true);
+}
+
 bool Controller::Impl::held_turn(Channel channel, Input turn, XPLMCommandPhase phase) {
     const std::size_t slot = (channel == Channel::Primary ? 0 : 2) + (turn == Input::Cw ? 0 : 1);
     if (phase == xplm_CommandContinue) return !held_turns[slot].empty();
@@ -943,6 +988,13 @@ void Controller::Impl::handle_input(Channel channel, Input in, double scale, boo
 
 void Controller::Impl::release_pressed() {
     release_held_turns();
+    for (int b = 0; b < 4; ++b) {
+        int& pr = pressed_buttons[static_cast<std::size_t>(b)];
+        if (pr >= 0 && cockpit && model && static_cast<std::size_t>(pr) < cockpit->controls.size())
+            execute(plan_button(cockpit->controls[static_cast<std::size_t>(pr)], *model, static_cast<Button>(b), false,
+                                read_dataref));
+        pr = -1;
+    }
     for (std::size_t i = 0; i < pressed.size(); ++i) {
         auto& pr = pressed[i];
         if (pr.control >= 0 && cockpit && model)
@@ -1181,7 +1233,18 @@ void Controller::Impl::update_info(float now) {
     };
     line("turn ", Channel::Primary, Input::Cw);
     line("turn2", Channel::Secondary, Input::Cw);
-    line("push ", Channel::Primary, Input::PushBegin);
+    // Buttons: model mapping, or the profile binding.
+    const auto map = button_map(c, *model);
+    for (std::size_t b = 0; b < 4; ++b) {
+        const auto& bind = c.config.inputs[static_cast<std::size_t>(button_slot(static_cast<Button>(b)))];
+        std::string what;
+        if (bind.kind == InputBinding::Kind::None) what = "- [profile: none]";
+        else if (bind.kind == InputBinding::Kind::Command) what = bind.command + " [profile]";
+        else if (bind.kind == InputBinding::Kind::Flip) what = "flip by " + bind.dataref.to_string() + " [profile]";
+        else if (bind.kind != InputBinding::Kind::Default) what = bind.dataref.to_string() + " [profile]";
+        else if (map[b].part >= 0) what = map[b].text;
+        if (!what.empty()) info.push_back({grey, std::format("{}: {}", kButtonNames[b], what)});
+    }
 }
 
 void Controller::Impl::draw_window_cb(XPLMWindowID id, void* refcon) {
@@ -1217,9 +1280,9 @@ int Controller::Impl::command_cb(XPLMCommandRef cmd, XPLMCommandPhase phase, voi
     auto* self = static_cast<Impl*>(refcon);
     for (const auto& ic : self->input_cmds) {
         if (ic.ref != cmd) continue;
-        if (ic.push) {
-            if (phase == xplm_CommandBegin) self->handle_input(ic.channel, Input::PushBegin);
-            if (phase == xplm_CommandEnd) self->handle_input(ic.channel, Input::PushEnd);
+        if (ic.button >= 0) {
+            if (phase == xplm_CommandBegin) self->handle_button(ic.button, true);
+            if (phase == xplm_CommandEnd) self->handle_button(ic.button, false);
             return 0;
         }
         {
@@ -1233,7 +1296,9 @@ int Controller::Impl::command_cb(XPLMCommandRef cmd, XPLMCommandPhase phase, voi
         const double now = XPLMGetElapsedTime();
         const EncoderParams p = self->target_encoder_params();
         // Switches: the turn press holds the command until release (spring-loaded switches).
-        if (self->held_turn(ic.channel, ic.turn, phase)) return 0;
+        if ((self->settings.turn_holds_switches || phase != xplm_CommandBegin) &&
+            self->held_turn(ic.channel, ic.turn, phase))
+            return 0;
         if (phase == xplm_CommandBegin) {
             const char* why = nullptr;
             if (f.click(now, ic.turn == Input::Cw, p, &why) > 0) self->handle_input(ic.channel, ic.turn);

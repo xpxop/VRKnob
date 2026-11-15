@@ -39,7 +39,7 @@ Per-control fields:
 | `detent_steps` | `false`: a lever with detents (e.g. flaps) moves in fixed steps instead of detent to detent |
 | `invert` | `true`: swap cw/ccw (and cw2/ccw2) |
 | `step`, `step2` | per click: value delta for value knobs/levers, or how many times a command runs for command knobs (primary / secondary channel) |
-| `cw` `ccw` `cw2` `ccw2` `push` `push2` | input binding (below) |
+| `cw` `ccw` `cw2` `ccw2` `push` `pull` `push_left` `push_right` | input binding (below); `push2` is an older name of `pull` |
 | `accel_cutoff1_hz`, `accel_cutoff2_hz`, `accel_rate1_hz`, `accel_rate2_hz` | encoder acceleration for this control (see below; `accel_cutoff1_hz: 0` = off) |
 | `hold_fast_s`, `hold_rate_hz` | a turn press held longer than this drives the knob at this rate (`0` = off) |
 | `bounce_max_s`, `bounce_ratio`, `reverse_window_s` | bounce and reverse filters for this control (see below) |
@@ -70,11 +70,24 @@ on every start) lists every key with its default value.
 | `occlusion_near_m` | 0.35 | cockpit geometry closer than this to your eye (own seat, armrest, HUD unit) doesn't block the gaze |
 | `concentric_primary` | `"outer"` | which knob of a concentric pair `cw`/`ccw` turn: `"outer"`, `"inner"` or `"gazed"` |
 
-**Switches are held like a mouse click:** on switch-type controls and on controls marked
-`HOLD_MANIP` in the aircraft's `*_vrconfig.txt`, `cw`/`ccw` hold the switch command for as long as
-the input is pressed. Spring-loaded switches (Zibo GPU, generators, APU start, fire tests; C172
-magneto key in START) only move while held: an encoder click gives a short hold, a button bound to
-`cw`/`ccw` holds as long as you press it. `push` on a `HOLD_MANIP` control holds its first command.
+**Four buttons:** `vrknob/push` (1: push / up), `vrknob/pull` (2: pull / down),
+`vrknob/push_left` (3), `vrknob/push_right` (4). Each acts like holding a mouse click on the
+looked-at control: the command is held from press to release, so spring-loaded switches (Zibo GPU,
+generators, APU START, fire and extinguisher tests; C172 magneto key in START) work. The mapping
+comes from the model:
+
+| control | push | pull | push_left | push_right |
+| --- | --- | --- | --- | --- |
+| up/down switch | up (first command) | down (second command) | | |
+| left/right switch | | | command with `lft`/`left` | command with `rgt`/`right` |
+| single button / dataref push | the button | | | |
+| knob with push and pull commands (Airbus style) | `…push…` | `…pull…` | | |
+
+Anything without a clear hint fills the free buttons in the order push, pull, left, right. The info
+window lists what each button does; a profile can change any of them (`"pull": {"command": "…"}`).
+
+`turn_holds_switches` (default false): if true, `cw`/`ccw` on switches also hold the command while
+the turn input is pressed (spring switches then react to encoder clicks).
 
 Profiles are per `.acf` file: the Zibo's `b738.acf` and `b738_4k.acf` use `b738.json` and `b738_4k.json`.
 

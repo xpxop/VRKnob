@@ -78,6 +78,7 @@ const std::vector<std::pair<const char*, Field>>& fields() {
         {"moving_parts_occlude", plain(&Settings::moving_parts_occlude)},
         {"max_control_radius_m", plain(&Settings::max_control_radius_m)},
         {"detent_steps", plain(&Settings::detent_steps)},
+        {"turn_holds_switches", plain(&Settings::turn_holds_switches)},
         {"concentric_primary", choice(&Settings::concentric_primary,
                                       {{ConcentricPrimary::Outer, "outer"},
                                        {ConcentricPrimary::Inner, "inner"},

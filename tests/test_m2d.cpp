@@ -254,7 +254,101 @@ TEST_CASE("Zibo 737: MCP heading/bank and spring switches" *
     REQUIRE(test);
     CHECK(held_turn_command(*test, model, Channel::Primary, Input::Ccw, s.concentric_primary, -1) ==
           "laminar/B738/toggle_switch/exting_test_lft");
+    auto buttons = [&](const Control& c) { return button_map(c, model); };
+    CHECK(buttons(*gpu)[0].command == "laminar/B738/toggle_switch/gpu_up");
+    CHECK(buttons(*gpu)[1].command == "laminar/B738/toggle_switch/gpu_dn");
+    CHECK(buttons(*test)[2].command == "laminar/B738/toggle_switch/exting_test_lft");
+    CHECK(buttons(*test)[3].command == "laminar/B738/toggle_switch/exting_test_rgt");
+    const Control* apu = find("APU Starter");
+    REQUIRE(apu);
+    CHECK(buttons(*apu)[1].command == "laminar/B738/spring_toggle_switch/APU_start_pos_dn");
     const Control* com = find("Mhz Knob L Comm");
     REQUIRE(com);
     CHECK(held_turn_command(*com, model, Channel::Primary, Input::Cw, s.concentric_primary, -1).empty());
+}
+
+TEST_CASE("buttons: mapping from the model and profile overrides") {
+    AircraftModel model;
+    model.objects.resize(1);
+    Manipulator updown = manip(ManipType::CommandSwitchUpDown, {}, {"a/gpu_up", "a/gpu_dn"});
+    Manipulator leftright = manip(ManipType::CommandSwitchLeftRight, {}, {"a/test_rgt", "a/test_lft"});
+    Manipulator unclear = manip(ManipType::CommandSwitchLeftRight, {}, {"a/door_open", "a/door_close"});
+    Manipulator fcu_push = manip(ManipType::Command, {}, {"airbus/fcu/hdg_push"});
+    Manipulator fcu_pull = manip(ManipType::Command, {}, {"airbus/fcu/hdg_pull"});
+    Manipulator knob = manip(ManipType::CommandKnob, {}, {"airbus/fcu/hdg_up", "airbus/fcu/hdg_dn"});
+    Manipulator toggle = manip(ManipType::Toggle, {1, 0}, {}, {"sim/adf_power"});
+    model.objects[0].obj.manips = {updown, leftright, unclear, fcu_pull, fcu_push, knob, toggle};
+    auto control = [&](std::vector<int> mis) {
+        Control c;
+        for (int mi : mis) {
+            const Manipulator& m = model.objects[0].obj.manips[static_cast<std::size_t>(mi)];
+            ControlPart p;
+            p.object = 0;
+            p.manip = mi;
+            p.type = m.type;
+            p.kind = part_kind(m.type, m.cursor);
+            c.parts.push_back(p);
+        }
+        assign_roles(c, ConcentricPrimary::Outer);
+        return c;
+    };
+    auto cmd = [&](const Control& c, Button b) { return button_map(c, model)[static_cast<std::size_t>(b)].command; };
+
+    const Control gpu = control({0});
+    CHECK(cmd(gpu, Button::Push) == "a/gpu_up");
+    CHECK(cmd(gpu, Button::Pull) == "a/gpu_dn");
+    const auto press = plan_button(gpu, model, Button::Pull, true, value(0));
+    REQUIRE(press.size() == 1);
+    CHECK(press[0].kind == Action::Kind::CommandBegin);
+    CHECK(plan_button(gpu, model, Button::Pull, false, value(0))[0].kind == Action::Kind::CommandEnd);
+
+    const Control test = control({1});
+    CHECK(cmd(test, Button::Left) == "a/test_lft");
+    CHECK(cmd(test, Button::Right) == "a/test_rgt");
+    CHECK(button_map(test, model)[0].part == -1); // nothing on push / pull
+
+    const Control door = control({2}); // no left/right in the names: in order 1, 2
+    CHECK(cmd(door, Button::Push) == "a/door_open");
+    CHECK(cmd(door, Button::Pull) == "a/door_close");
+
+    const Control fcu = control({5, 3, 4}); // Airbus-style knob with push and pull
+    CHECK(cmd(fcu, Button::Push) == "airbus/fcu/hdg_push");
+    CHECK(cmd(fcu, Button::Pull) == "airbus/fcu/hdg_pull");
+    CHECK(button_map(fcu, model)[2].part == -1); // the knob itself is a turn control
+
+    const Control adf = control({6});
+    CHECK(button_map(adf, model)[0].manip);
+    CHECK(plan_button(adf, model, Button::Push, true, value(1))[0].value == 0); // toggle flips
+
+    Control over = gpu;
+    over.config.inputs[static_cast<std::size_t>(InputSlot::PushRight)].kind = InputBinding::Kind::Command;
+    over.config.inputs[static_cast<std::size_t>(InputSlot::PushRight)].command = "x/custom";
+    CHECK(plan_button(over, model, Button::Right, true, value(0))[0].command == "x/custom");
+    over.config.inputs[static_cast<std::size_t>(InputSlot::Push)].kind = InputBinding::Kind::None;
+    CHECK(plan_button(over, model, Button::Push, true, value(0)).empty());
+
+    Profile pr;
+    std::vector<std::string> w;
+    REQUIRE(parse_profile(R"({ "controls": [ { "label": "x", "pull": { "command": "c/p" }, "push_left": "none" } ] })", pr, w));
+    CHECK(w.empty());
+    CHECK(pr.entries[0].config.inputs[static_cast<std::size_t>(InputSlot::Pull)].command == "c/p");
+    CHECK(pr.entries[0].config.inputs[static_cast<std::size_t>(InputSlot::PushLeft)].kind == InputBinding::Kind::None);
+}
+
+TEST_CASE("buttons on real aircraft" * doctest::skip(!std::filesystem::exists(kC172))) {
+    AircraftModel model;
+    REQUIRE_FALSE(load_aircraft(kC172, model));
+    const Cockpit cp = build_cockpit(model, zero_value, Settings{});
+    auto map_of = [&](std::string_view label) {
+        for (const auto& c : cp.controls)
+            if (c.label == label) return button_map(c, model);
+        FAIL("no control " << label);
+        return std::array<ButtonAction, 4>{};
+    };
+    const auto bat = map_of("Battery - Give power to the systems");
+    CHECK(bat[0].command == "sim/electrical/battery_1_on");
+    CHECK(bat[1].command == "sim/electrical/battery_1_off");
+    CHECK(map_of("Baro pressure adjust")[0].command == "sim/instruments/barometer_2992");
+    CHECK(map_of("MAGNETOS KEY / STARTER")[0].command == "laminar/c172/ignition_up"); // HOLD_MANIP
+    CHECK(map_of("Heading bug (autopilot)")[0].part == -1);                           // a knob: no button
 }
