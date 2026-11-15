@@ -42,10 +42,16 @@ struct AnimatedGroup {
     std::vector<AnimOp> chain;
     std::vector<Triangle> tris;
 };
-/// `header` = extra header lines after TEXTURE (e.g. kGlassHeader).
+/// Optional look of an animated object.
+struct ObjStyle {
+    std::string header;   ///< extra header lines after TEXTURE (e.g. kGlassHeader)
+    std::string attrs;    ///< extra attribute lines before the geometry (e.g. "ATTR_no_blend 0.5\n")
+    double uv_period = 0; ///< > 0: texture repeats every uv_period metres, projected per triangle
+                          ///< on its dominant plane (grid textures); 0: every vertex uses uvs[k]
+};
 std::string make_obj8_animated(const std::vector<AnimatedGroup>& groups, const std::vector<UV>& uvs,
                                const std::string& texture, const std::string& variant_dataref,
-                               const std::string& header = {});
+                               const ObjStyle& style = {});
 
 /// Header for see-through overlays. X-Plane 12 draws objects as solid surfaces unless they are
 /// marked like Laminar's cockpit glass (BLEND_GLASS); no specular so sunlight doesn't turn them white.
@@ -83,6 +89,24 @@ struct CrossSizes {
     static double distance(int variant);
     static std::vector<ObjVariant> make(UV uv);
 };
+
+/// A flat ring (annulus) in the object's XY plane, facing -z, centred on the origin.
+std::vector<Triangle> make_ring(double inner, double outer, int segments = 48);
+
+/// Highlight ring around a control, one size per variant pair: variant 2k = focus, 2k+1 = locked
+/// (thicker) for radius kMinRadius * kStep^k.
+struct RingSizes {
+    static constexpr double kMinRadius = 0.006;
+    static constexpr double kStep = 1.15;
+    static constexpr int kCount = 24; ///< up to about 0.15 m
+    static int size(double radius);
+    static double radius(int size);
+    static std::vector<ObjVariant> make(UV focus, UV locked);
+};
+
+/// Grid texture for see-through "mesh" highlights: 64x64, opaque lines of `color` (its alpha is
+/// ignored) along the top and left edge, transparent elsewhere; repeats seamlessly.
+std::vector<std::uint8_t> mesh_png(Rgba color, int line_px = 12);
 
 /// Overlay palette: a 2x2 grid of 8x8 colour cells.
 struct Palette {

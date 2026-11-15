@@ -125,7 +125,7 @@ TEST_CASE("animated highlight objects pose exactly like the original") {
     const auto groups = highlight_groups(cp, model, static_cast<std::size_t>(lever), 1.0, 0.0); // no inflation
     REQUIRE(groups.size() == 1);
     const std::string text = make_obj8_animated(groups, {UV{0.1, 0.1}, UV{0.9, 0.9}}, "palette.png",
-                                                "vrknob/overlay/variant", kGlassHeader);
+                                                "vrknob/overlay/variant", ObjStyle{kGlassHeader, {}, 0});
     CHECK(text.find("TEXTURE palette.png\nBLEND_GLASS\nGLOBAL_specular 0\nPOINT_COUNTS") != std::string::npos);
     Obj8 out;
     auto err = parse_obj8(text, out);

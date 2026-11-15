@@ -85,3 +85,35 @@ TEST_CASE("palette cells and cross sizes") {
     };
     CHECK(arm(0) == doctest::Approx(arm(CrossSizes::kCount - 1)));
 }
+
+TEST_CASE("highlight ring: sizes cover the control, locked is thicker") {
+    for (int k = 0; k < RingSizes::kCount; ++k) CHECK(RingSizes::size(RingSizes::radius(k)) == k);
+    CHECK(RingSizes::size(0.001) == 0);
+    CHECK(RingSizes::size(5.0) == RingSizes::kCount - 1);
+    // Rounded up: the chosen ring is never smaller than asked for (within range).
+    for (double r : {0.007, 0.0123, 0.031, 0.09}) CHECK(RingSizes::radius(RingSizes::size(r)) >= r - 1e-12);
+    const auto v = RingSizes::make(palette_uv(1), palette_uv(2));
+    REQUIRE(v.size() == static_cast<std::size_t>(2 * RingSizes::kCount));
+    auto outer = [](const ObjVariant& x) {
+        double m = 0;
+        for (const auto& t : x.tris) m = std::max({m, length(t.a), length(t.b), length(t.c)});
+        return m;
+    };
+    CHECK(outer(v[1]) > outer(v[0])); // locked ring wider
+    CHECK(make_ring(0.01, 0.012, 48).size() == 96);
+}
+
+TEST_CASE("mesh highlight: grid texture and per-triangle grid UVs") {
+    const auto png = mesh_png({0.5f, 0.8f, 1.0f, 0.2f});
+    CHECK(png.size() > 57);
+    AnimatedGroup g;
+    g.tris = {{{0, 0, 0}, {0.012, 0, 0}, {0, 0.012, 0}}}; // faces +z: UV from x/y
+    const std::string text = make_obj8_animated({g}, {UV{}}, "mesh_focus.png", "",
+                                                ObjStyle{{}, "ATTR_no_blend 0.5\n", 0.006});
+    CHECK(text.find("ATTR_no_blend 0.5\n") != std::string::npos);
+    CHECK(text.find("ANIM_begin") == std::string::npos); // no variants, no chain
+    Obj8 o;
+    auto err = parse_obj8(text, o);
+    REQUIRE_MESSAGE(!err, (err ? err->message : ""));
+    CHECK(text.find("0.012000 0.000000 0.000000 0.0000 0.0000 1.0000 2.0000 0.0000") != std::string::npos);
+}

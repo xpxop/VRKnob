@@ -32,6 +32,13 @@ TEST_CASE("settings: round trip, partial files and errors") {
     CHECK(b.concentric_primary == ConcentricPrimary::Gazed);
     CHECK(b.focus_color.b == doctest::Approx(0.3f));
     CHECK(b.moving_parts_occlude);
+    Settings h;
+    w.clear();
+    REQUIRE(parse_settings(R"({ "highlight_style": "mesh", "mesh_period_m": 0.004 })", h, w));
+    CHECK(w.empty());
+    CHECK(h.highlight_style == HighlightStyle::Mesh);
+    CHECK(h.mesh_period_m == doctest::Approx(0.004));
+    CHECK(Settings{}.highlight_style == HighlightStyle::Ring);
 
     Settings c;
     w.clear();

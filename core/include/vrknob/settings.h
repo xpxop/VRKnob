@@ -14,6 +14,13 @@ enum class EncoderPreset {
     TcaBoeing, ///< Thrustmaster TCA Quadrant Boeing AP knob (bounces; fast turns = long press)
 };
 
+/// What the highlight of the focused / locked control looks like.
+enum class HighlightStyle {
+    Ring,  ///< thin ring around the control, facing the viewer (locked = thicker)
+    Mesh,  ///< see-through grid shell that follows the control's animation
+    Shell, ///< solid shell that follows the control's animation (XP12 can't make it translucent)
+};
+
 /// How highlight objects are drawn.
 enum class HighlightBlend {
     Glass, ///< BLEND_GLASS + no specular. No effect for plugin instances in XP12 (they can't get
@@ -71,6 +78,8 @@ struct Settings {
 
     // Visual feedback
     bool highlight = true;
+    HighlightStyle highlight_style = HighlightStyle::Ring;
+    double mesh_period_m = 0.006; ///< grid spacing of the mesh highlight
     HighlightBlend highlight_blend = HighlightBlend::Plain;
     // Faint "blue glass" (user request 2026-11-15): the knob and its animation must stay easy to
     // see. The shell is double-sided, so the eye looks through two layers: alpha a appears as

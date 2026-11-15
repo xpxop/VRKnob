@@ -15,7 +15,8 @@
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
-1. **User:** choose the highlight style (status log 2026-11-15, "No transparency for plugin instances"); then M2d.
+1. **User:** compare `"highlight_style": "ring"` (default) and `"mesh"` (and `"shell"`) in VR; reload after each change; send `Log.txt` and the preferred style.
+2. **Claude:** make the preferred style the default, then M2d.
 2. **Claude:** then M2d (remaining manipulator types, detents, vrconfig hints).
 2. **User:** rerun `sim-tests/c172_smoke.txt` after larger changes (regression check).
 
@@ -387,6 +388,16 @@
     - **(A) ring/outline:** a thin ring facing the viewer around the control, sized from its current bounds and placed each frame (it follows moving parts via the live bounds); locked = thicker or brighter. Never covers the knob.
     - **(B) mesh shell:** the current shell with an alpha-tested see-through grid texture (screen-door transparency); it keeps following animations by itself but may shimmer in VR.
     - **(C) corner brackets** around the control.
+- **2026-11-15:** **Highlight styles A and B built** for comparison (user request; 68 tests pass, `./build.sh all` clean). New setting `highlight_style` = `"ring"` (default) | `"mesh"` | `"shell"`, plus `mesh_period_m` (0.006).
+  - **Ring:**
+    - one shared `ring.obj` with 24 sizes × focus/locked variants (`RingSizes`: radius 6 mm × 1.15^k up to about 15 cm, rounded up; width max(1.5 mm, 7 % r), locked twice as wide);
+    - placed every frame at the front of the control's **current** bounds (so it follows moving parts through `update_dynamic`, which now also runs while a control is locked), facing the eye.
+  - **Mesh:**
+    - the animated shell (`highlight_groups`) with an **alpha-tested grid texture** (`mesh_png`, 64 px, 12 px lines; `ATTR_no_blend 0.5`), about 34 % covered;
+    - UVs projected per triangle on its dominant plane (`ObjStyle::uv_period`), so the grid has a fixed spacing;
+    - two objects per control (`c<i>.obj` / `c<i>L.obj` with `mesh_focus.png` / `mesh_locked.png`); the instance is swapped when the lock state changes.
+  - **Shell:** unchanged (variants by instance dataref).
+  - The overlay load is now a generic list; the log reports `overlay objects loaded: N of M (highlight style …)`.
 
 ---
 

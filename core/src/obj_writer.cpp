@@ -89,7 +89,8 @@ std::string anim_op_text(const AnimOp& op) {
 
 std::string make_obj8_animated(const std::vector<AnimatedGroup>& groups, const std::vector<UV>& uvs,
                                const std::string& texture, const std::string& variant_dataref,
-                               const std::string& header) {
+                               const ObjStyle& style) {
+    const std::string& header = style.header;
     std::size_t per_variant = 0;
     for (const auto& g : groups) per_variant += g.tris.size() * 3;
     const std::size_t n = per_variant * uvs.size();
@@ -98,9 +99,19 @@ std::string make_obj8_animated(const std::vector<AnimatedGroup>& groups, const s
         for (const auto& g : groups)
             for (const auto& t : g.tris) {
                 const Vec3 nrm = normalize(cross(t.b - t.a, t.c - t.a));
-                for (const Vec3& p : {t.a, t.b, t.c})
+                // Grid textures: project on the triangle's dominant plane (triplanar mapping).
+                const double ax = std::abs(nrm.x), ay = std::abs(nrm.y), az = std::abs(nrm.z);
+                for (const Vec3& p : {t.a, t.b, t.c}) {
+                    UV q = uv;
+                    if (style.uv_period > 0) {
+                        const double k = 1.0 / style.uv_period;
+                        q = ax >= ay && ax >= az ? UV{p.y * k, p.z * k}
+                            : ay >= az           ? UV{p.x * k, p.z * k}
+                                                 : UV{p.x * k, p.y * k};
+                    }
                     s += std::format("VT {:.6f} {:.6f} {:.6f} {:.4f} {:.4f} {:.4f} {:.4f} {:.4f}\n", p.x, p.y,
-                                     p.z, nrm.x, nrm.y, nrm.z, uv.s, uv.t);
+                                     p.z, nrm.x, nrm.y, nrm.z, q.s, q.t);
+                }
             }
     s += "\n";
     std::size_t i = 0;
@@ -110,7 +121,7 @@ std::string make_obj8_animated(const std::vector<AnimatedGroup>& groups, const s
         s += "\n";
     }
     for (; i < n; ++i) s += std::format("IDX {}\n", i);
-    s += "\nATTR_no_cull\nATTR_no_shadow\n";
+    s += "\nATTR_no_cull\nATTR_no_shadow\n" + style.attrs;
 
     std::size_t offset = 0;
     for (std::size_t v = 0; v < uvs.size(); ++v) {
@@ -252,6 +263,53 @@ std::vector<std::uint8_t> palette_png(const std::vector<Rgba>& colors) {
             for (int x = col * cell; x < (col + 1) * cell; ++x)
                 std::copy(c.begin(), c.end(), rgba.begin() + (y * n + x) * 4);
     }
+    return encode_png_rgba(n, n, rgba);
+}
+
+std::vector<Triangle> make_ring(double inner, double outer, int segments) {
+    std::vector<Triangle> out;
+    for (int i = 0; i < segments; ++i) {
+        const double a0 = 2 * kPi * i / segments, a1 = 2 * kPi * (i + 1) / segments;
+        const Vec3 i0{inner * std::cos(a0), inner * std::sin(a0), 0}, i1{inner * std::cos(a1), inner * std::sin(a1), 0};
+        const Vec3 o0{outer * std::cos(a0), outer * std::sin(a0), 0}, o1{outer * std::cos(a1), outer * std::sin(a1), 0};
+        out.push_back({i0, o0, o1});
+        out.push_back({i0, o1, i1});
+    }
+    return out;
+}
+
+int RingSizes::size(double r) {
+    if (r <= kMinRadius) return 0;
+    const int k = static_cast<int>(std::ceil(std::log(r / kMinRadius) / std::log(kStep) - 1e-9));
+    return std::clamp(k, 0, kCount - 1); // round up: the ring never cuts into the control
+}
+
+double RingSizes::radius(int k) { return kMinRadius * std::pow(kStep, k); }
+
+std::vector<ObjVariant> RingSizes::make(UV focus, UV locked) {
+    std::vector<ObjVariant> v;
+    for (int k = 0; k < kCount; ++k) {
+        const double r = radius(k);
+        const double w = std::max(0.0015, 0.07 * r); // ~0.1 deg at 0.7 m for small knobs
+        v.push_back({make_ring(r, r + w), focus});
+        v.push_back({make_ring(r, r + 2 * w), locked});
+    }
+    return v;
+}
+
+std::vector<std::uint8_t> mesh_png(Rgba color, int line_px) {
+    constexpr int n = 64;
+    std::vector<std::uint8_t> rgba(static_cast<std::size_t>(n * n * 4), 0);
+    auto byte = [](float f) { return static_cast<std::uint8_t>(std::clamp(f, 0.0f, 1.0f) * 255.0f + 0.5f); };
+    for (int y = 0; y < n; ++y)
+        for (int x = 0; x < n; ++x) {
+            if (x >= line_px && y >= line_px) continue; // transparent cell interior
+            auto* px = &rgba[static_cast<std::size_t>((y * n + x) * 4)];
+            px[0] = byte(color.r);
+            px[1] = byte(color.g);
+            px[2] = byte(color.b);
+            px[3] = 255;
+        }
     return encode_png_rgba(n, n, rgba);
 }
 

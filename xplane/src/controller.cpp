@@ -122,8 +122,9 @@ struct Prepared {
     std::shared_ptr<const AircraftModel> model;
     std::shared_ptr<Cockpit> cockpit;
     std::string dir_rel;                  ///< relative to the X-Plane folder
-    std::vector<std::string> highlight_files; ///< per control
+    std::vector<std::array<std::string, 2>> highlight_files; ///< per control: focus, locked ("" = same)
     std::string cross_file;
+    std::string ring_file;                                  ///< ring style only
     std::string error;
     std::vector<std::string> profile_messages; ///< profile file status + parse warnings
     double ms = 0;
@@ -182,17 +183,39 @@ Prepared prepare(int generation, std::shared_ptr<const AircraftModel> model,
                                                  "palette.png", kVariantRef);
     bool ok = write("palette.png", png.data(), png.size()) && write("cross.obj", cross.data(), cross.size());
 
-    // Highlights copy each part's animation chain, so X-Plane moves/hides them with the original.
+    // Highlights. Shell and mesh copy each part's animation chain, so X-Plane moves/hides them with
+    // the original; the ring is one shared object placed every frame.
     p.highlight_files.resize(cp->controls.size());
-    for (std::size_t i = 0; i < cp->controls.size() && ok; ++i) {
-        const auto groups = highlight_groups(*cp, *model, i, 1.1, 0.002);
-        if (groups.empty()) continue;
-        const std::string text = make_obj8_animated(
-            groups, {palette_uv(kFocusCell), palette_uv(kLockedCell)}, "palette.png", kVariantRef,
-            settings.highlight_blend == HighlightBlend::Glass ? kGlassHeader : "");
-        const std::string name = std::format("c{}.obj", i);
-        ok = write(name, text.data(), text.size());
-        p.highlight_files[i] = name;
+    const std::string glass = settings.highlight_blend == HighlightBlend::Glass ? kGlassHeader : "";
+    if (settings.highlight_style == HighlightStyle::Ring) {
+        const std::string ring = make_obj8_variants(
+            RingSizes::make(palette_uv(kFocusCell), palette_uv(kLockedCell)), "palette.png", kVariantRef);
+        ok = ok && write("ring.obj", ring.data(), ring.size());
+        p.ring_file = "ring.obj";
+    } else if (settings.highlight_style == HighlightStyle::Mesh) {
+        const auto focus_png = mesh_png(settings.focus_color), locked_png = mesh_png(settings.locked_color);
+        ok = ok && write("mesh_focus.png", focus_png.data(), focus_png.size()) &&
+             write("mesh_locked.png", locked_png.data(), locked_png.size());
+        const ObjStyle mesh{glass, "ATTR_no_blend 0.5\n", settings.mesh_period_m};
+        for (std::size_t i = 0; i < cp->controls.size() && ok; ++i) {
+            const auto groups = highlight_groups(*cp, *model, i, 1.1, 0.002);
+            if (groups.empty()) continue;
+            const std::string f = make_obj8_animated(groups, {UV{}}, "mesh_focus.png", "", mesh);
+            const std::string l = make_obj8_animated(groups, {UV{}}, "mesh_locked.png", "", mesh);
+            const std::string fn = std::format("c{}.obj", i), ln = std::format("c{}L.obj", i);
+            ok = write(fn, f.data(), f.size()) && write(ln, l.data(), l.size());
+            p.highlight_files[i] = {fn, ln};
+        }
+    } else {
+        for (std::size_t i = 0; i < cp->controls.size() && ok; ++i) {
+            const auto groups = highlight_groups(*cp, *model, i, 1.1, 0.002);
+            if (groups.empty()) continue;
+            const std::string text = make_obj8_animated(groups, {palette_uv(kFocusCell), palette_uv(kLockedCell)},
+                                                        "palette.png", kVariantRef, ObjStyle{glass, {}, 0});
+            const std::string name = std::format("c{}.obj", i);
+            ok = write(name, text.data(), text.size());
+            p.highlight_files[i] = {name, ""};
+        }
     }
     if (!ok) p.error = "cannot write overlay files to " + dir.string();
     p.cross_file = "cross.obj";
@@ -280,11 +303,12 @@ struct Controller::Impl {
     std::vector<double> dyn_values;
     double stat_dyn_sum_us = 0;
     std::string dir_rel;
-    std::vector<std::string> highlight_files;
-    std::vector<XPLMObjectRef> highlight_objs;
-    std::string cross_file;
-    XPLMObjectRef cross_obj = nullptr;
-    std::size_t load_cursor = 0; ///< next object to load (cross first, then highlights)
+    std::vector<std::array<std::string, 2>> highlight_files;
+    std::vector<std::array<XPLMObjectRef, 2>> highlight_objs; ///< focus, locked (nullptr = use focus)
+    std::string cross_file, ring_file;
+    XPLMObjectRef cross_obj = nullptr, ring_obj = nullptr;
+    std::vector<std::pair<std::string, XPLMObjectRef*>> load_list; ///< file -> where to store it
+    std::size_t load_cursor = 0; ///< next entry of load_list
     bool objects_loaded = false;
 
     // Runtime state
@@ -293,6 +317,9 @@ struct Controller::Impl {
     Ray ray;
     int logged_focus = -1;
     int hl_control = -1;
+    XPLMObjectRef hl_obj = nullptr;      ///< object of hl_inst
+    XPLMInstanceRef ring_inst = nullptr;
+    int ring_control = -1;
     LockStateMachine lock{settings};
     int logged_lock = -1;
     /// Part that received a push begin, per channel, so the release goes to the same part.
@@ -484,8 +511,10 @@ void Controller::Impl::update_menu() {
 void Controller::Impl::destroy_instances() {
     if (hl_inst) XPLMDestroyInstance(hl_inst);
     if (cross_inst) XPLMDestroyInstance(cross_inst);
-    hl_inst = cross_inst = nullptr;
-    hl_control = -1;
+    if (ring_inst) XPLMDestroyInstance(ring_inst);
+    hl_inst = cross_inst = ring_inst = nullptr;
+    hl_obj = nullptr;
+    hl_control = ring_control = -1;
 }
 
 void Controller::Impl::clear_aircraft() {
@@ -493,11 +522,15 @@ void Controller::Impl::clear_aircraft() {
     lock.unlock();
     logged_lock = -1;
     destroy_instances();
-    for (auto& o : highlight_objs)
-        if (o) XPLMUnloadObject(o);
+    for (auto& pair : highlight_objs)
+        for (auto& o : pair)
+            if (o) XPLMUnloadObject(o);
     highlight_objs.clear();
-    if (cross_obj) XPLMUnloadObject(cross_obj);
-    cross_obj = nullptr;
+    for (XPLMObjectRef* o : {&cross_obj, &ring_obj}) {
+        if (*o) XPLMUnloadObject(*o);
+        *o = nullptr;
+    }
+    load_list.clear();
     release_dynamic();
     resolver.reset();
     cockpit.reset();
@@ -548,8 +581,15 @@ void Controller::Impl::finish_prepare() {
     resolver = std::make_unique<TargetResolver>(*cockpit, settings);
     dir_rel = p.dir_rel;
     highlight_files = std::move(p.highlight_files);
-    highlight_objs.assign(highlight_files.size(), nullptr);
+    highlight_objs.assign(highlight_files.size(), {nullptr, nullptr});
     cross_file = p.error.empty() ? p.cross_file : std::string{};
+    ring_file = p.error.empty() ? p.ring_file : std::string{};
+    load_list.clear();
+    if (!cross_file.empty()) load_list.emplace_back(cross_file, &cross_obj);
+    if (!ring_file.empty()) load_list.emplace_back(ring_file, &ring_obj);
+    for (std::size_t i = 0; i < highlight_files.size(); ++i)
+        for (std::size_t k = 0; k < 2; ++k)
+            if (!highlight_files[i][k].empty()) load_list.emplace_back(highlight_files[i][k], &highlight_objs[i][k]);
     load_cursor = 0;
     objects_loaded = !p.error.empty(); // nothing to load after a write error
 }
@@ -558,23 +598,18 @@ void Controller::Impl::load_some_objects() {
     // Synchronous loads of tiny objects, spread over frames (no async callbacks that could
     // outlive the plugin).
     if (objects_loaded || !cockpit) return;
-    const std::size_t total = highlight_files.size() + 1;
-    for (int n = 0; n < kObjectsLoadedPerFrame && load_cursor < total; ++n, ++load_cursor) {
-        if (load_cursor == 0) {
-            cross_obj = XPLMLoadObject((dir_rel + "/" + cross_file).c_str());
-            if (!cross_obj) log("overlay: cannot load {}/{}", dir_rel, cross_file);
-            continue;
-        }
-        const std::size_t i = load_cursor - 1;
-        if (highlight_files[i].empty()) continue;
-        highlight_objs[i] = XPLMLoadObject((dir_rel + "/" + highlight_files[i]).c_str());
+    for (int n = 0; n < kObjectsLoadedPerFrame && load_cursor < load_list.size(); ++n, ++load_cursor) {
+        auto& [file, target] = load_list[load_cursor];
+        *target = XPLMLoadObject((dir_rel + "/" + file).c_str());
+        if (!*target) log("overlay: cannot load {}/{}", dir_rel, file);
     }
-    if (load_cursor >= total) {
+    if (load_cursor >= load_list.size()) {
         objects_loaded = true;
-        const auto n = std::count_if(highlight_objs.begin(), highlight_objs.end(),
-                                     [](XPLMObjectRef o) { return o != nullptr; });
-        log("overlay objects loaded: cross {}, {} of {} highlights", cross_obj ? "ok" : "FAILED", n,
-            highlight_objs.size());
+        const auto loaded = std::count_if(load_list.begin(), load_list.end(),
+                                          [](const auto& e) { return *e.second != nullptr; });
+        static constexpr const char* styles[] = {"ring", "mesh", "shell"};
+        log("overlay objects loaded: {} of {} (highlight style {}, cross {})", loaded, load_list.size(),
+            styles[static_cast<int>(settings.highlight_style)], cross_obj ? "ok" : "FAILED");
     }
 }
 
@@ -591,18 +626,30 @@ void Controller::Impl::sync_instances() {
 
     // The locked control is shown (stronger colour) even when targeting is not running, e.g.
     // after releasing vrknob/hold; otherwise the gaze focus.
-    const int shown = lock.locked() ? lock.control() : (active ? gaze.control : -1);
-    int want_hl = -1;
-    if (settings.highlight && shown >= 0 && static_cast<std::size_t>(shown) < highlight_objs.size() &&
-        highlight_objs[static_cast<std::size_t>(shown)])
-        want_hl = shown;
-    if (want_hl != hl_control) {
-        if (hl_inst) XPLMDestroyInstance(hl_inst);
-        hl_inst = want_hl >= 0
-                      ? XPLMCreateInstance(highlight_objs[static_cast<std::size_t>(want_hl)], datarefs)
-                      : nullptr;
-        hl_control = want_hl;
+    const int shown = settings.highlight ? (lock.locked() ? lock.control() : (active ? gaze.control : -1)) : -1;
+    const bool locked_shown = lock.locked() && shown == lock.control();
+
+    // Ring style: one shared object, placed every frame.
+    const bool want_ring = shown >= 0 && ring_obj;
+    if (want_ring && !ring_inst) ring_inst = XPLMCreateInstance(ring_obj, datarefs);
+    if (!want_ring && ring_inst) {
+        XPLMDestroyInstance(ring_inst);
+        ring_inst = nullptr;
     }
+    ring_control = want_ring ? shown : -1;
+
+    // Shell / mesh: one object per control (mesh: a separate object for the locked colour).
+    XPLMObjectRef want = nullptr;
+    if (shown >= 0 && static_cast<std::size_t>(shown) < highlight_objs.size()) {
+        const auto& o = highlight_objs[static_cast<std::size_t>(shown)];
+        want = locked_shown && o[1] ? o[1] : o[0];
+    }
+    if (want != hl_obj) {
+        if (hl_inst) XPLMDestroyInstance(hl_inst);
+        hl_inst = want ? XPLMCreateInstance(want, datarefs) : nullptr;
+        hl_obj = want;
+    }
+    hl_control = want ? shown : -1;
 }
 
 void Controller::Impl::set_focus_logged(const Vec3& head, double hpsi, double hthe) {
@@ -628,15 +675,16 @@ void Controller::Impl::update() {
         ~InfoOnExit() { self->update_info(now); }
     } info_on_exit{this, now};
 
-    if (targeting()) {
-        const Vec3 head{head_x.get(), head_y.get(), head_z.get()};
-        const double hpsi = head_psi.get(), hthe = head_the.get();
-        ray = gaze_ray(head, hpsi, hthe, cockpit->cg_offset);
-
+    if (cockpit && model && (targeting() || lock.locked())) { // moving parts: hit tests and the ring
         const auto td = std::chrono::steady_clock::now();
         read_dynamic();
         update_dynamic(*cockpit, *model, dyn_values);
         stat_dyn_sum_us += std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - td).count();
+    }
+    if (targeting()) {
+        const Vec3 head{head_x.get(), head_y.get(), head_z.get()};
+        const double hpsi = head_psi.get(), hthe = head_the.get();
+        ray = gaze_ray(head, hpsi, hthe, cockpit->cg_offset);
 
         const auto t0 = std::chrono::steady_clock::now();
         gaze = resolver->resolve(ray);
@@ -659,7 +707,7 @@ void Controller::Impl::update() {
         if (resolver) resolver->reset();
         set_focus_logged({}, 0, 0);
     }
-    if (!cockpit || (!hl_inst && !cross_inst)) return;
+    if (!cockpit || (!hl_inst && !cross_inst && !ring_inst)) return;
 
     // Position overlays: OBJ frame -> aircraft (CG) frame -> local world frame.
     const AircraftPose ap{{local_x.get(), local_y.get(), local_z.get()}, psi.get(), theta.get(), phi.get()};
@@ -679,6 +727,24 @@ void Controller::Impl::update() {
     if (hl_inst)
         place(hl_inst, a2w.transform_point(-cockpit->cg_offset), ap.theta, ap.psi, ap.phi,
               lock.locked() && hl_control == lock.control() ? kLockedVariant : kFocusVariant);
+    if (ring_inst && ring_control >= 0 && static_cast<std::size_t>(ring_control) < cockpit->controls.size()) {
+        // Ring around the control's current bounds, at the front of its bounding sphere, facing the eye.
+        const Sphere b = cockpit->controls[static_cast<std::size_t>(ring_control)].bounds;
+        const Vec3 eye = Vec3{head_x.get(), head_y.get(), head_z.get()} + cockpit->cg_offset;
+        const Vec3 to = b.center - eye;
+        const double dist = length(to);
+        if (dist > 1e-6) {
+            const double r = b.radius * 1.05 + 0.003;
+            const Vec3 dir = to / dist;
+            const Vec3 p_obj = b.center - dir * std::min(r, 0.5 * dist);
+            const Vec3 wdir = normalize(a2w.transform_dir(dir));
+            const double heading = rad_to_deg(std::atan2(wdir.x, -wdir.z));
+            const double pitch = rad_to_deg(std::asin(std::clamp(wdir.y, -1.0, 1.0)));
+            const bool locked_ring = lock.locked() && ring_control == lock.control();
+            place(ring_inst, a2w.transform_point(p_obj - cockpit->cg_offset), pitch, heading, 0.0,
+                  static_cast<float>(RingSizes::size(r) * 2 + (locked_ring ? 1 : 0)));
+        }
+    }
     if (cross_inst && targeting()) {
         double d = gaze.hit ? gaze.hit_distance - settings.cross_surface_offset_m
                             : settings.cross_default_distance_m;

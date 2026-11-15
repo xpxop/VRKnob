@@ -61,6 +61,18 @@ Keys starting with `_` are ignored (notes). Problems are reported in `Log.txt` (
 `settings.json` in the plugin folder holds the global defaults; `settings.defaults.json` (rewritten
 on every start) lists every key with its default value.
 
+### Highlight
+
+| key | default | meaning |
+| --- | --- | --- |
+| `highlight` | true | highlight the focused / locked control |
+| `highlight_style` | `"ring"` | `"ring"`: thin ring around the control, facing you (locked = thicker, brighter). `"mesh"`: see-through grid over the control that follows its animation. `"shell"`: solid shell that follows its animation |
+| `focus_color`, `locked_color` | light blue | `[r, g, b, a]`; X-Plane 12 draws plugin objects opaque, so `a` has no see-through effect (the mesh uses only r, g, b) |
+| `mesh_period_m` | 0.006 | grid spacing of the mesh highlight in metres |
+| `highlight_blend` | `"plain"` | `"glass"` adds BLEND_GLASS; has no effect for plugin objects in X-Plane 12 (experiments only) |
+
+Change the style, then **Reload settings and profile**.
+
 ### Encoders
 
 Pick a preset with `"encoder_preset"`; any encoder key you also write into `settings.json`
