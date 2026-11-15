@@ -8,6 +8,12 @@ struct Rgba {
     float r = 1, g = 1, b = 1, a = 1;
 };
 
+/// Encoder tuning presets; explicit keys in settings.json override the preset's values.
+enum class EncoderPreset {
+    Default,   ///< clean encoders and plain buttons
+    TcaBoeing, ///< Thrustmaster TCA Quadrant Boeing AP knob (bounces; fast turns = long press)
+};
+
 enum class TargetingMode {
     Always,     ///< gaze targeting runs whenever the feature is enabled
     PushToLock, ///< targeting only while vrknob/hold is held; release locks the focused control
@@ -44,14 +50,16 @@ struct Settings {
     ConcentricPrimary concentric_primary = ConcentricPrimary::Outer;
 
     // Encoder handling for turn inputs (see core/include/vrknob/encoder.h)
-    double debounce_s = 0.0;         ///< drop same-direction clicks closer than this (0 = off)
+    EncoderPreset encoder_preset = EncoderPreset::Default;
+    double bounce_max_s = 0.0;       ///< bounce filter: max gap to the previous press (0 = off)
+    double bounce_ratio = 0.25;      ///< bounce filter: max fraction of the last accepted interval
     double reverse_window_s = 0.05;  ///< drop a reverse click this soon after a click (0 = off)
     double accel_cutoff1_hz = 8.0;   ///< click rate from which the knob is driven at rate 1 (0 = off)
     double accel_cutoff2_hz = 15.0;  ///< click rate from which the knob is driven at rate 2
     double accel_rate1_hz = 20.0;    ///< steps per second at acceleration level 1
     double accel_rate2_hz = 40.0;    ///< steps per second at acceleration level 2
-    double repeat_delay_s = 0.4;     ///< held turn button: delay before auto-repeat
-    double repeat_hz = 40.0;         ///< held turn button: steps per second (0 = off)
+    double hold_fast_s = 0.4;        ///< a turn press held longer than this drives the knob
+    double hold_rate_hz = 40.0;      ///< steps per second while driven by a hold (0 = off)
     bool encoder_trace = false;      ///< log every turn command press/release with timestamps
 
     // Visual feedback
@@ -63,5 +71,8 @@ struct Settings {
     double cross_surface_offset_m = 0.01; ///< cross hovers this far in front of the hit surface
     double cross_default_distance_m = 0.7;
 };
+
+/// Sets the encoder fields of `s` to the preset's values (and records the preset).
+void apply_encoder_preset(Settings& s, EncoderPreset preset);
 
 } // namespace vrknob

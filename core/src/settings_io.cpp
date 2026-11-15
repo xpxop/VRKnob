@@ -80,14 +80,17 @@ const std::vector<std::pair<const char*, Field>>& fields() {
                                       {{ConcentricPrimary::Outer, "outer"},
                                        {ConcentricPrimary::Inner, "inner"},
                                        {ConcentricPrimary::Gazed, "gazed"}})},
-        {"debounce_s", plain(&Settings::debounce_s)},
+        {"encoder_preset", choice(&Settings::encoder_preset, {{EncoderPreset::Default, "default"},
+                                                              {EncoderPreset::TcaBoeing, "tca_boeing"}})},
+        {"bounce_max_s", plain(&Settings::bounce_max_s)},
+        {"bounce_ratio", plain(&Settings::bounce_ratio)},
         {"reverse_window_s", plain(&Settings::reverse_window_s)},
         {"accel_cutoff1_hz", plain(&Settings::accel_cutoff1_hz)},
         {"accel_cutoff2_hz", plain(&Settings::accel_cutoff2_hz)},
         {"accel_rate1_hz", plain(&Settings::accel_rate1_hz)},
         {"accel_rate2_hz", plain(&Settings::accel_rate2_hz)},
-        {"repeat_delay_s", plain(&Settings::repeat_delay_s)},
-        {"repeat_hz", plain(&Settings::repeat_hz)},
+        {"hold_fast_s", plain(&Settings::hold_fast_s)},
+        {"hold_rate_hz", plain(&Settings::hold_rate_hz)},
         {"encoder_trace", plain(&Settings::encoder_trace)},
         {"highlight", plain(&Settings::highlight)},
         {"focus_color", color(&Settings::focus_color)},
@@ -102,11 +105,42 @@ const std::vector<std::pair<const char*, Field>>& fields() {
 
 } // namespace
 
+void apply_encoder_preset(Settings& s, EncoderPreset preset) {
+    const Settings d; // defaults = the "default" preset
+    s.encoder_preset = preset;
+    s.bounce_max_s = d.bounce_max_s;
+    s.bounce_ratio = d.bounce_ratio;
+    s.reverse_window_s = d.reverse_window_s;
+    s.accel_cutoff1_hz = d.accel_cutoff1_hz;
+    s.accel_cutoff2_hz = d.accel_cutoff2_hz;
+    s.accel_rate1_hz = d.accel_rate1_hz;
+    s.accel_rate2_hz = d.accel_rate2_hz;
+    s.hold_fast_s = d.hold_fast_s;
+    s.hold_rate_hz = d.hold_rate_hz;
+    if (preset == EncoderPreset::TcaBoeing) {
+        // From the 2026-11-15 trace: detent presses are 50-117 ms, bounces are extra
+        // same-direction presses 67-117 ms after the previous one in slow sequences, fast turns
+        // arrive as one press of 150-400 ms, and there are no reverse bounces.
+        s.bounce_max_s = 0.15;
+        s.bounce_ratio = 0.25;
+        s.reverse_window_s = 0;
+        s.hold_fast_s = 0.13;
+        s.hold_rate_hz = 40;
+    }
+}
+
 bool parse_settings(std::string_view text, Settings& s, std::vector<std::string>& warnings) {
     const ordered_json root = ordered_json::parse(text, nullptr, false, true);
     if (root.is_discarded() || !root.is_object()) {
         warnings.emplace_back("settings file is not a valid JSON object");
         return false;
+    }
+    // The preset sets the base values first; explicit keys below override them.
+    if (root.contains("encoder_preset")) {
+        Settings tmp;
+        const auto& f = fields();
+        const auto it = std::find_if(f.begin(), f.end(), [](const auto& p) { return std::string_view(p.first) == "encoder_preset"; });
+        if (it->second.set(root["encoder_preset"], tmp).empty()) apply_encoder_preset(s, tmp.encoder_preset);
     }
     for (const auto& [key, v] : root.items()) {
         if (key.starts_with("_")) continue;

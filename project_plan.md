@@ -15,8 +15,8 @@
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
-1. **User:** OK for the TCA filter (status log 2026-11-15, "TCA trace analysis").
-2. **Claude:** replay fixture + filter + tests, then the in-sim test; then M2c.
+1. **User:** test the TCA filter in the sim: in `settings.json` set `"encoder_preset": "tca_boeing"` and **remove** `reverse_window_s`, `debounce_s`, `repeat_*` and `accel_max`/`accel_slow_s`/`accel_fast_s` (or start from `settings.defaults.json`). Turn slow, medium and fast on the heading bug, then put `Log.txt` into `xp12_files/`.
+2. **Claude:** then M2c (moving parts).
 2. **User:** rerun `sim-tests/c172_smoke.txt` after larger changes (regression check).
 
 ### Status log
@@ -310,6 +310,28 @@
     | 7 | 3 cw + 2 ccw | 1 |
 
     The trace becomes a replay fixture (`tests/fixtures/`, the user's own data) with these expectations. The thresholds become settings (`bounce_max_s`, `bounce_ratio`, `hold_fast_s`, `hold_rate_hz`) with an `encoder_preset` (`"default"` / `"tca_boeing"`). They replace `debounce_s`/`repeat_*`, so one per-frame tick handles holds from both encoders and plain buttons.
+- **2026-11-15:** **TCA filter built** (user OK; 61 tests pass, `./build.sh all` clean; not yet tested in the sim).
+  - `EncoderFilter`:
+    - relative bounce filter (`bounce_max_s`, `bounce_ratio`; reference interval reset after a pause > 1.5 s or a reversal);
+    - reverse filter (`reverse_window_s`);
+    - click-rate levels (unchanged);
+    - hold = fast (`hold_fast_s`, `hold_rate_hz`; replaces `repeat_delay_s`/`repeat_hz`);
+    - `debounce_s` removed.
+  - `encoder_preset`: `"default"` (bounce off, reverse 0.05 s, hold 0.4 s) or `"tca_boeing"` (bounce 0.15 s / 0.25, reverse off, hold 0.13 s, 40 steps/s). The preset is applied first and explicit keys override it, wherever they are in the file. Profile overrides use the same key names.
+  - **Replay test:** `tests/fixtures/tca_trace_2026-11-15.txt` (the user's trace, 46 presses) is replayed at 120 fps. Results:
+
+    | Gesture | Steps | Dropped |
+    | --- | --- | --- |
+    | 1 | 8 cw | 1 |
+    | 2 | 10 ccw | 2 |
+    | 3 | 9 cw | 0 |
+    | 4 | 2 ccw (hardware direction error) | 0 |
+    | 5 | 1 cw + 10 ccw | 0 |
+    | 6 | 11 cw + 5 ccw | 0 |
+    | 7 | 3 cw + 2 ccw | 1 |
+
+    This matches the Python simulation within the frame quantisation. The same trace with the default preset shows the problem: the bounces count, and a bounce even triggers click-rate acceleration (gesture 1: 11 steps).
+  - Log: `HOLD cw at 40 steps/s` / `HOLD ended after N steps` (formerly REPEAT); dropped presses name `bounce` / `reverse` with the parameters.
 
 ---
 
@@ -597,7 +619,7 @@ Split so that **target selection is tested in the sim before anything is actuate
        - the info window shows `[inverted]` / `[profile: flip …]`.
     4. Edit `profiles/Cessna_172SP.json` (e.g. remove `"invert": true` from OBS1), use **Plugins > VRKnob > Reload settings and profile**, and check that OBS1 turns the other way again.
     5. Look at `profiles/templates/Cessna_172SP.json` (all controls). Optionally change `settings.json`, e.g. `"lock_timeout_s": 3`, and reload.
-  - **M2b: encoder handling** ✅: auto-repeat while held, smoothing, acceleration (global defaults + per-control). Test protocol:
+  - **M2b: encoder handling** ✅ (TCA filter: built, waiting for the in-sim test): auto-repeat while held, smoothing, acceleration (global defaults + per-control). Test protocol:
     1. Copy the new `dist/VRKnob/` (back up your profile edits first). `settings.defaults.json` appears and lists the new keys.
     2. **Heading bug:** turn slowly (one step per click), then spin fast: the bug moves up to 4× per click, and the log shows `ACT cw x… `.
     3. **COM volume or throttle** (value controls): same, the steps grow when spinning fast.

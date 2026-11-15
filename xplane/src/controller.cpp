@@ -738,11 +738,11 @@ void Controller::Impl::tick_encoders(float now) {
         auto& f = filters[i];
         const Channel ch = i == 0 ? Channel::Primary : Channel::Secondary;
         const int fired = f.tick(now, p);
-        const int state = f.level() > 0 ? f.level() : (f.repeating() ? 3 : 0);
+        const int state = f.level() > 0 ? f.level() : (f.holding() ? 3 : 0);
         auto& dl = drive_log[i];
         if (state != dl.state) {
-            if (dl.state != 0) log("{} ended after {} steps", dl.state == 3 ? "REPEAT" : "ACCEL", dl.steps);
-            if (state == 3) log("REPEAT {}{} at {:g} steps/s", f.cw() ? "cw" : "ccw", i ? "2" : "", p.repeat_hz);
+            if (dl.state != 0) log("{} ended after {} steps", dl.state == 3 ? "HOLD" : "ACCEL", dl.steps);
+            if (state == 3) log("HOLD {}{} at {:g} steps/s", f.cw() ? "cw" : "ccw", i ? "2" : "", p.hold_rate_hz);
             else if (state > 0)
                 log("ACCEL {}{} level {} (clicks {:.1f}/s -> {:g} steps/s)", f.cw() ? "cw" : "ccw", i ? "2" : "",
                     state, f.click_hz(), state == 2 ? p.accel_rate2_hz : p.accel_rate1_hz);
@@ -988,8 +988,9 @@ int Controller::Impl::command_cb(XPLMCommandRef cmd, XPLMCommandPhase phase, voi
             const char* why = nullptr;
             if (f.click(now, ic.turn == Input::Cw, p, &why) > 0) self->handle_input(ic.channel, ic.turn);
             else if (why)
-                log("INPUT {}{} dropped ({}; debounce_s={:g}, reverse_window_s={:g})", to_string(ic.turn),
-                    ic.channel == Channel::Primary ? "" : "2", why, p.debounce_s, p.reverse_window_s);
+                log("INPUT {}{} dropped ({}; bounce_max_s={:g}, bounce_ratio={:g}, reverse_window_s={:g})",
+                    to_string(ic.turn), ic.channel == Channel::Primary ? "" : "2", why, p.bounce_max_s,
+                    p.bounce_ratio, p.reverse_window_s);
             // else: acceleration is driving the knob (tick_encoders)
         } else if (phase == xplm_CommandEnd) {
             f.release();

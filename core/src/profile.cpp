@@ -87,9 +87,10 @@ static std::optional<double>* encoder_field(ControlConfig& c, std::string_view k
     if (key == "accel_cutoff2_hz") return &c.accel_cutoff2_hz;
     if (key == "accel_rate1_hz") return &c.accel_rate1_hz;
     if (key == "accel_rate2_hz") return &c.accel_rate2_hz;
-    if (key == "repeat_hz") return &c.repeat_hz;
-    if (key == "repeat_delay_s") return &c.repeat_delay_s;
-    if (key == "debounce_s") return &c.debounce_s;
+    if (key == "bounce_max_s") return &c.bounce_max_s;
+    if (key == "bounce_ratio") return &c.bounce_ratio;
+    if (key == "hold_fast_s") return &c.hold_fast_s;
+    if (key == "hold_rate_hz") return &c.hold_rate_hz;
     if (key == "reverse_window_s") return &c.reverse_window_s;
     return nullptr;
 }

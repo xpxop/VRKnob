@@ -1,0 +1,102 @@
+# Thrustmaster TCA Quadrant Boeing AP knob, recorded by the user on 2026-11-15 (X-Plane 12.4.3, ~120 fps).
+# VRKnob encoder trace (vrknob/encoder_trace). Gestures (MARK n): 1 slow cw ~10, 2 slow ccw ~10, 3 medium cw ~10,
+# 4 fast cw ~10, 5 fast ccw in two bursts, 6 fast cw then a deliberate reversal to ccw, 7 single detents cw/ccw.
+ENC 151242.0 f=11342 MARK 1
+ENC 156613.4 f=11986 cw press
+ENC 156730.3 f=12000 cw release held=116.9ms frames=14
+ENC 158331.6 f=12192 cw press
+ENC 158381.5 f=12198 cw release held=49.9ms frames=6
+ENC 159215.8 f=12298 cw press
+ENC 159265.8 f=12304 cw release held=50.0ms frames=6
+ENC 160133.3 f=12408 cw press
+ENC 160200.0 f=12416 cw release held=66.7ms frames=8
+ENC 160850.3 f=12494 cw press
+ENC 160917.0 f=12502 cw release held=66.8ms frames=8
+ENC 161834.8 f=12612 cw press
+ENC 161884.5 f=12618 cw release held=49.7ms frames=6
+ENC 161951.3 f=12626 cw press
+ENC 162001.6 f=12632 cw release held=50.3ms frames=6
+ENC 163803.3 f=12848 cw press
+ENC 163852.9 f=12854 cw release held=49.6ms frames=6
+ENC 164653.6 f=12950 cw press
+ENC 164703.7 f=12956 cw release held=50.1ms frames=6
+ENC 173027.4 f=13954 MARK 2
+ENC 177114.9 f=14444 ccw press
+ENC 177181.1 f=14452 ccw release held=66.2ms frames=8
+ENC 177214.6 f=14456 ccw press
+ENC 177264.8 f=14462 ccw release held=50.2ms frames=6
+ENC 177281.2 f=14464 ccw press
+ENC 177348.0 f=14472 ccw release held=66.8ms frames=8
+ENC 178048.9 f=14556 ccw press
+ENC 178098.8 f=14562 ccw release held=49.9ms frames=6
+ENC 179099.6 f=14682 ccw press
+ENC 179166.1 f=14690 ccw release held=66.5ms frames=8
+ENC 180016.9 f=14792 ccw press
+ENC 180066.9 f=14798 ccw release held=50.0ms frames=6
+ENC 181084.5 f=14920 ccw press
+ENC 181134.5 f=14926 ccw release held=50.0ms frames=6
+ENC 182035.7 f=15034 ccw press
+ENC 182085.4 f=15040 ccw release held=49.7ms frames=6
+ENC 183036.1 f=15154 ccw press
+ENC 183086.3 f=15160 ccw release held=50.2ms frames=6
+ENC 183920.3 f=15260 ccw press
+ENC 183970.2 f=15266 ccw release held=50.0ms frames=6
+ENC 184988.0 f=15388 ccw press
+ENC 185037.9 f=15394 ccw release held=49.9ms frames=6
+ENC 185905.7 f=15498 ccw press
+ENC 185972.1 f=15506 ccw release held=66.4ms frames=8
+ENC 210059.1 f=18394 MARK 3
+ENC 213162.2 f=18766 cw press
+ENC 213262.2 f=18778 cw release held=100.0ms frames=12
+ENC 213362.4 f=18790 cw press
+ENC 213412.4 f=18796 cw release held=50.0ms frames=6
+ENC 213462.4 f=18802 cw press
+ENC 213529.1 f=18810 cw release held=66.7ms frames=8
+ENC 213729.3 f=18834 cw press
+ENC 213779.3 f=18840 cw release held=50.0ms frames=6
+ENC 213879.8 f=18852 cw press
+ENC 213946.1 f=18860 cw release held=66.3ms frames=8
+ENC 214113.4 f=18880 cw press
+ENC 214163.2 f=18886 cw release held=49.8ms frames=6
+ENC 214246.5 f=18896 cw press
+ENC 214296.6 f=18902 cw release held=50.1ms frames=6
+ENC 214530.0 f=18930 cw press
+ENC 214596.7 f=18938 cw release held=66.7ms frames=8
+ENC 214680.2 f=18948 cw press
+ENC 214730.4 f=18954 cw release held=50.2ms frames=6
+ENC 247558.1 f=22890 MARK 4
+ENC 249526.9 f=23126 ccw press
+ENC 249677.1 f=23144 ccw release held=150.2ms frames=18
+ENC 275615.7 f=26254 MARK 5
+ENC 277084.0 f=26430 cw press
+ENC 277134.3 f=26436 cw release held=50.3ms frames=6
+ENC 277200.8 f=26444 ccw press
+ENC 277484.8 f=26478 ccw release held=284.0ms frames=34
+ENC 277934.8 f=26532 ccw press
+ENC 278101.6 f=26552 ccw release held=166.8ms frames=20
+ENC 295549.9 f=28644 MARK 6
+ENC 300921.5 f=29288 cw press
+ENC 301305.0 f=29334 cw release held=383.5ms frames=46
+ENC 301488.4 f=29356 ccw press
+ENC 301538.5 f=29362 ccw release held=50.1ms frames=6
+ENC 301671.9 f=29378 ccw press
+ENC 301721.9 f=29384 ccw release held=50.0ms frames=6
+ENC 301838.8 f=29398 ccw press
+ENC 301955.5 f=29412 ccw release held=116.7ms frames=14
+ENC 302055.7 f=29424 ccw press
+ENC 302105.8 f=29430 ccw release held=50.0ms frames=6
+ENC 302122.9 f=29432 ccw press
+ENC 302172.4 f=29438 ccw release held=49.5ms frames=6
+ENC 316317.5 f=31134 MARK 7
+ENC 318920.4 f=31446 cw press
+ENC 318970.9 f=31452 cw release held=50.6ms frames=6
+ENC 319570.8 f=31524 cw press
+ENC 319620.7 f=31530 cw release held=49.9ms frames=6
+ENC 320071.2 f=31584 cw press
+ENC 320121.2 f=31590 cw release held=50.0ms frames=6
+ENC 322022.8 f=31818 ccw press
+ENC 322073.2 f=31824 ccw release held=50.5ms frames=6
+ENC 322089.5 f=31826 ccw press
+ENC 322140.3 f=31832 ccw release held=50.7ms frames=6
+ENC 323357.3 f=31978 ccw press
+ENC 323424.4 f=31986 ccw release held=67.1ms frames=8

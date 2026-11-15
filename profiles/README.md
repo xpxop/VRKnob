@@ -40,8 +40,8 @@ Per-control fields:
 | `step`, `step2` | per click: value delta for value knobs/levers, or how many times a command runs for command knobs (primary / secondary channel) |
 | `cw` `ccw` `cw2` `ccw2` `push` `push2` | input binding (below) |
 | `accel_cutoff1_hz`, `accel_cutoff2_hz`, `accel_rate1_hz`, `accel_rate2_hz` | encoder acceleration for this control (see below; `accel_cutoff1_hz: 0` = off) |
-| `repeat_hz`, `repeat_delay_s` | auto-repeat while a turn button is held: steps per second (`0` = off) and delay |
-| `debounce_s`, `reverse_window_s` | drop same-direction clicks closer than this / a reverse click this soon after a click (`0` = off) |
+| `hold_fast_s`, `hold_rate_hz` | a turn press held longer than this drives the knob at this rate (`0` = off) |
+| `bounce_max_s`, `bounce_ratio`, `reverse_window_s` | bounce and reverse filters for this control (see below) |
 
 Input bindings:
 
@@ -61,19 +61,40 @@ Keys starting with `_` are ignored (notes). Problems are reported in `Log.txt` (
 `settings.json` in the plugin folder holds the global defaults; `settings.defaults.json` (rewritten
 on every start) lists every key with its default value.
 
-Encoder acceleration is stepped. Below `accel_cutoff1_hz` clicks per second, every click is one
-step. Above it the individual clicks are no longer counted: the knob is driven at a fixed rate
-(`accel_rate1_hz`, or `accel_rate2_hz` above `accel_cutoff2_hz`) for as long as the clicks keep
-coming, and stops about 1/`accel_cutoff1_hz` seconds after the last click or on a direction change.
+### Encoders
+
+Pick a preset with `"encoder_preset"`; any encoder key you also write into `settings.json`
+overrides the preset's value (so remove keys you don't mean to override).
+
+| preset | for |
+| --- | --- |
+| `"default"` | clean encoders and plain buttons |
+| `"tca_boeing"` | Thrustmaster TCA Quadrant Boeing autopilot knob: bounces, and reports fast turns as one long press |
+
+How a turn press is handled:
+
+1. **Bounce filter:** a press in the same direction is dropped if it comes less than
+   `bounce_max_s` after the previous press **and** less than `bounce_ratio` × the last real
+   interval. Relative, so it adapts at once to the turning speed.
+2. **Reverse filter:** a press in the other direction within `reverse_window_s` of the last
+   accepted press is dropped.
+3. **Click-rate acceleration** (clean encoders): from `accel_cutoff1_hz` clicks per second the
+   knob is driven at `accel_rate1_hz`, from `accel_cutoff2_hz` at `accel_rate2_hz`; it stops
+   about 1/`accel_cutoff1_hz` s after the last click or on a direction change.
+4. **Hold = fast:** a press held longer than `hold_fast_s` drives the knob at `hold_rate_hz` until
+   released (plain buttons, and the TCA's fast turns).
+
 X-Plane runs a command at most once per frame, so rates above the frame rate have no extra effect.
 
-Encoder keys:
+| key | default | tca_boeing | meaning |
+| --- | --- | --- | --- |
+| `bounce_max_s` | 0 (off) | 0.15 | bounce filter: max gap to the previous press |
+| `bounce_ratio` | 0.25 | 0.25 | bounce filter: max fraction of the last real interval |
+| `reverse_window_s` | 0.05 | 0 (off) | drop a reverse press this soon after a press |
+| `accel_cutoff1_hz` / `accel_cutoff2_hz` | 8 / 15 | 8 / 15 | click rates for acceleration level 1 / 2 (cutoff1 0 = off) |
+| `accel_rate1_hz` / `accel_rate2_hz` | 20 / 40 | 20 / 40 | steps per second at level 1 / 2 |
+| `hold_fast_s` | 0.4 | 0.13 | a press held longer than this drives the knob |
+| `hold_rate_hz` | 40 | 40 | steps per second while held (0 = off) |
 
-| key | default | meaning |
-| --- | --- | --- |
-| `accel_cutoff1_hz` | 8 | clicks per second from which the knob is driven at `accel_rate1_hz` (0 = no acceleration) |
-| `accel_cutoff2_hz` | 15 | clicks per second from which the knob is driven at `accel_rate2_hz` |
-| `accel_rate1_hz` / `accel_rate2_hz` | 20 / 40 | steps per second at acceleration level 1 / 2 |
-| `repeat_hz` / `repeat_delay_s` | 40 / 0.4 | auto-repeat while a turn button is held (0 = off) |
-| `debounce_s` | 0 | drop same-direction clicks closer than this (bouncing contacts) |
-| `reverse_window_s` | 0.05 | drop a reverse click arriving this soon after a click (encoder jitter) |
+Known TCA limitation (from a recorded trace): when spun very fast the knob itself sometimes
+reports the wrong direction; no software filter can recover that.

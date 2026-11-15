@@ -5,33 +5,45 @@
 
 namespace vrknob {
 
+namespace {
+/// A pause longer than this ends a "sequence": the next press has no reference interval.
+constexpr double kSequenceGap = 1.5;
+} // namespace
+
 EncoderParams encoder_params(const Settings& s, const ControlConfig& c) {
     EncoderParams p;
-    p.debounce_s = c.debounce_s.value_or(s.debounce_s);
+    p.bounce_max_s = c.bounce_max_s.value_or(s.bounce_max_s);
+    p.bounce_ratio = c.bounce_ratio.value_or(s.bounce_ratio);
     p.reverse_window_s = c.reverse_window_s.value_or(s.reverse_window_s);
     p.accel_cutoff1_hz = c.accel_cutoff1_hz.value_or(s.accel_cutoff1_hz);
     p.accel_cutoff2_hz = c.accel_cutoff2_hz.value_or(s.accel_cutoff2_hz);
     p.accel_rate1_hz = c.accel_rate1_hz.value_or(s.accel_rate1_hz);
     p.accel_rate2_hz = c.accel_rate2_hz.value_or(s.accel_rate2_hz);
-    p.repeat_delay_s = c.repeat_delay_s.value_or(s.repeat_delay_s);
-    p.repeat_hz = c.repeat_hz.value_or(s.repeat_hz);
+    p.hold_fast_s = c.hold_fast_s.value_or(s.hold_fast_s);
+    p.hold_rate_hz = c.hold_rate_hz.value_or(s.hold_rate_hz);
     return p;
 }
 
 int EncoderFilter::click(double now, bool cw, const EncoderParams& p, const char** why) {
     if (why) *why = nullptr;
+    const double raw_gap = last_raw_ >= 0 ? now - last_raw_ : 1e9;
+    last_raw_ = now;
+
     if (has_last_) {
         const double dt = now - last_time_;
-        if (cw == last_cw_ && dt < p.debounce_s) {
-            if (why) *why = "debounce";
+        const bool same = cw == last_cw_;
+        const double reference = same && dt <= kSequenceGap && accepted_gap_ > 0 ? accepted_gap_ : 1e9;
+        if (same && raw_gap < p.bounce_max_s && raw_gap < p.bounce_ratio * reference) {
+            if (why) *why = "bounce";
             return 0;
         }
-        if (cw != last_cw_ && dt < p.reverse_window_s) {
-            if (why) *why = "reverse jitter";
+        if (!same && dt < p.reverse_window_s) {
+            if (why) *why = "reverse";
             return 0;
         }
+        accepted_gap_ = same && dt <= kSequenceGap ? dt : 0;
         const bool accel = p.accel_cutoff1_hz > 0;
-        if (cw == last_cw_ && accel && dt < 2.0 / p.accel_cutoff1_hz)
+        if (same && accel && dt < 2.0 / p.accel_cutoff1_hz)
             interval_ = interval_ > 0 ? 0.5 * interval_ + 0.5 * dt : dt; // smoothed
         else
             interval_ = 0; // reversal or pause: start with single clicks again
@@ -40,7 +52,7 @@ int EncoderFilter::click(double now, bool cw, const EncoderParams& p, const char
     last_cw_ = cw;
     last_time_ = now;
     held_since_ = now;
-    repeat_started_ = false;
+    hold_started_ = false;
 
     const double hz = click_hz();
     const int old = level_;
@@ -66,10 +78,10 @@ int EncoderFilter::tick(double now, const EncoderParams& p) {
             if (phase_ == 0) phase_ = 1; // fire right away when driving starts
         }
     }
-    if (rate == 0 && held_since_ >= 0 && p.repeat_hz > 0 && now - held_since_ >= p.repeat_delay_s) {
-        rate = p.repeat_hz;
-        if (!repeat_started_) {
-            repeat_started_ = true;
+    if (rate == 0 && held_since_ >= 0 && p.hold_rate_hz > 0 && now - held_since_ > p.hold_fast_s) {
+        rate = p.hold_rate_hz;
+        if (!hold_started_) {
+            hold_started_ = true;
             phase_ = 1;
         }
     }
