@@ -15,7 +15,7 @@
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
-1. **User:** install the current `dist/VRKnob/` (it contains M2c and the glass fix) and repeat the M2c protocol plus a transparency check. The log must show `moving parts: 19 dynamic parts …`; send `Log.txt`.
+1. **User:** choose the highlight style (status log 2026-11-15, "No transparency for plugin instances"); then M2d.
 2. **Claude:** then M2d (remaining manipulator types, detents, vrconfig hints).
 2. **User:** rerun `sim-tests/c172_smoke.txt` after larger changes (regression check).
 
@@ -375,6 +375,18 @@
   - **Cause:** X-Plane 12 draws an object as an opaque lit surface unless it is marked as glass. Laminar's translucent C172 objects (`glass_inn/out.obj`) use the header directive `BLEND_GLASS`. Our highlights had none, so alpha only darkened them, and sunlight lit them up.
   - **Fix:** highlight objects now get `BLEND_GLASS` + `GLOBAL_specular 0` (`kGlassHeader`). New setting `highlight_blend` = `"glass"` (default) | `"plain"`, so both can be compared without a rebuild. Whether `BLEND_GLASS` works for plugin instances (not aircraft objects) is to be verified in the sim. 66 tests pass.
   - **Note:** the `Log.txt` that came with this feedback is **not from an M2c build**: no `moving parts:` line, `GAZE` without the moving-parts timing, 124 controls / 1,710 hotspot triangles as before M2c, and only the heading bug was operated. The log file is from 13:06; the M2c `dist/` was rebuilt at 13:22. The M2c behaviour therefore still needs a log from the current build.
+- **2026-11-15:** **M2c verified in the sim** (`xp12_files/Log.txt`, current build):
+  - `moving parts: 18 dynamic parts driven by 21 datarefs/commands (3 commands tracked, 0 not found)`;
+  - 128 of 128 highlights loaded;
+  - throttle operated 28×;
+  - moving parts cost ≈ 50 µs per frame, resolve ≈ 30 µs.
+
+  The user: "moving parts is working".
+- **2026-11-15:** **No transparency for plugin instances.** With `BLEND_GLASS` X-Plane logs for every highlight: `I/OBJ: object …/c0.obj uses blend glass but is not set to glass lighting.` "Glass lighting" is a property of aircraft objects set by the `.acf` object flags (Laminar's glass objects have them). XPLMInstance objects can't get it and are always drawn in the opaque pass, so `glass` and `plain` look the same (confirmed by the user). The default goes back to `plain`, which avoids 128 log lines; `glass` stays as an option.
+  - **Highlight styles that don't need blending (proposal):**
+    - **(A) ring/outline:** a thin ring facing the viewer around the control, sized from its current bounds and placed each frame (it follows moving parts via the live bounds); locked = thicker or brighter. Never covers the knob.
+    - **(B) mesh shell:** the current shell with an alpha-tested see-through grid texture (screen-door transparency); it keeps following animations by itself but may shimmer in VR.
+    - **(C) corner brackets** around the control.
 
 ---
 

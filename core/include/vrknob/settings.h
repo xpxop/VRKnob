@@ -16,7 +16,8 @@ enum class EncoderPreset {
 
 /// How highlight objects are drawn.
 enum class HighlightBlend {
-    Glass, ///< see-through (BLEND_GLASS, no specular), like the aircraft's own glass
+    Glass, ///< BLEND_GLASS + no specular. No effect for plugin instances in XP12 (they can't get
+           ///< "glass lighting", which comes from the .acf object flags): kept for experiments.
     Plain, ///< ordinary object (X-Plane 12 draws it solid; alpha only darkens it)
 };
 
@@ -70,7 +71,7 @@ struct Settings {
 
     // Visual feedback
     bool highlight = true;
-    HighlightBlend highlight_blend = HighlightBlend::Glass;
+    HighlightBlend highlight_blend = HighlightBlend::Plain;
     // Faint "blue glass" (user request 2026-11-15): the knob and its animation must stay easy to
     // see. The shell is double-sided, so the eye looks through two layers: alpha a appears as
     // about 1 - (1 - a)^2 (0.15 -> ~28 %, 0.22 -> ~39 %).
