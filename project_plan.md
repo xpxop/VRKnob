@@ -15,8 +15,8 @@
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
-1. **User:** record the encoder trace with the TCA knob (protocol below in the status log entry "Encoder trace built") and put `Log.txt` into `xp12_files/`.
-2. **Claude:** turn the trace into a replay fixture, tune the filter in unit tests (steps 3–4 of the improvedTCA plan), then M2c.
+1. **User:** OK for the TCA filter (status log 2026-11-15, "TCA trace analysis").
+2. **Claude:** replay fixture + filter + tests, then the in-sim test; then M2c.
 2. **User:** rerun `sim-tests/c172_smoke.txt` after larger changes (regression check).
 
 ### Status log
@@ -274,6 +274,42 @@
        6. fast cw, then a deliberate reversal to ccw for a few detents;
        7. a few single detents cw and ccw with pauses.
     4. Switch the trace off and send `Log.txt`, with a note of the gesture order if it differs.
+- **2026-11-15:** **TCA trace analysis** (`xp12_files/Log.txt`: 7 gestures in the requested order; gesture 5 = two fast ccw bursts with a slower part between).
+  - **The sim ran at about 120 fps.** Every detent arrives as a press of **~50 ms (6 frames), sometimes 67 ms**; presses are never closer than 67 ms. So the TCA reports at most about 8 detents/s; our rate levels (≥ 8/15 clicks/s) are hardly reachable with it.
+  - **Slow and medium turning is clean:**
+    - slow cw: 9 presses for about 10 detents;
+    - slow ccw: 12 presses;
+    - medium cw: 9 presses, with gaps of 100–280 ms;
+    - **no stray reverse presses at all** at these speeds.
+  - **Bounce = an extra same-direction press 67–117 ms after the previous one in a slow sequence:**
+    - gesture 1: 116 ms after a 984 ms gap;
+    - gesture 2: a triple at the start (100 + 67 ms);
+    - gesture 7: 67 ms after a 1952 ms gap.
+
+    At medium speed real gaps are 100–150 ms, so a fixed debounce can't separate them; the ratio to the previous interval can (this is why the Lua floating average was the right idea but too slow to adapt).
+  - **Fast turning collapses into one long press** (150–384 ms) instead of individual detents. The number of detents is lost; the hold duration is the only measure of the amount.
+  - **At fast speed the direction is unreliable:**
+    - gesture 4 (fast cw, about 10 detents) produced **one ccw press** of 150 ms;
+    - gesture 5 (fast ccw) started with a stray cw press;
+    - gesture 6 (fast cw) was a correct cw hold of 384 ms.
+
+    This comes from the TCA itself (its quadrature decoding can't keep up). Software can't recover the direction of an isolated fast spin.
+  - **Proposed TCA filter, simulated on the trace with Python:**
+    - **relative bounce filter:** drop a same-direction press if it comes < 150 ms after the previous press **and** < 0.25 × the last accepted interval (∞ after a pause or reversal);
+    - **hold = fast:** a press held longer than 130 ms drives the knob at 40 steps/s until released (normal pulses are 50–117 ms);
+    - count on press.
+
+    | Gesture | Steps after the filter | Dropped |
+    | --- | --- | --- |
+    | 1 | 8 cw | 1 |
+    | 2 | 10 ccw | 2 |
+    | 3 | 9 cw | 0 |
+    | 4 | 2 ccw (wrong direction, from the hardware) | 0 |
+    | 5 | 1 cw + 11 ccw | 0 |
+    | 6 | 12 cw + 5 ccw | 0 |
+    | 7 | 3 cw + 2 ccw | 1 |
+
+    The trace becomes a replay fixture (`tests/fixtures/`, the user's own data) with these expectations. The thresholds become settings (`bounce_max_s`, `bounce_ratio`, `hold_fast_s`, `hold_rate_hz`) with an `encoder_preset` (`"default"` / `"tca_boeing"`). They replace `debounce_s`/`repeat_*`, so one per-frame tick handles holds from both encoders and plain buttons.
 
 ---
 
