@@ -2,7 +2,7 @@
 
 > **Living document.** Claude updates the status sections whenever a step finishes, a test result comes in, or the plan changes, and tells the user each time. Working rules and build commands are in `CLAUDE.md`.
 
-## Status at a glance (last updated 2026-11-14, Milestone 1 (MVP) done, Milestone 2 next)
+## Status at a glance (last updated 2026-11-15, Milestones 1 and 2 done, next milestone to be chosen)
 
 | Step | What | State |
 | --- | --- | --- |
@@ -10,14 +10,13 @@
 | 2 | Spike A: head pose in VR (`headprobe`) | ✅ done: gaze = `pilots_head_*` (HMD pose, CG-relative); 15 aimed marks, mean error 0.5°, max 1.1°, no bias; instance overlays work in VR and desktop |
 | 3 | Spike B: OBJ8/ACF parser + `obj8dump`, checked against the C172 | ✅ done; verified in the sim (172 ms, 42/42 objects, 155 manipulators) |
 | 4 | Milestone 1 MVP (C172, desktop then VR) | ✅ done: gaze targeting, highlight/cross, lock, encoder actuation, info window, push-to-lock; smoke test passes in the sim (12/12) |
-| 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ▶ M2a–M2d ✅; M2e (Zibo 737): four buttons and joystick axis input verified in the sim; Zibo example profile + `zibo_smoke.txt` built, smoke test run pending |
+| 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ✅ done: M2a–M2e; Zibo 737 stress test passed (buttons, axis input, example profile, `zibo_smoke.txt` 15/15) |
 | 6+ | Milestones 3–5 (eye tracking, MSFS, polish) | ⬜ |
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
-1. **User:** copy the new `dist/VRKnob/`, run `sim-tests/zibo_smoke.txt` (status log 2026-11-15, "Zibo example profile + smoke test built") and fly a bit with the profile; `Log.txt` (+ any `Expected ….png`) into `xp12_files/`.
-2. **Claude:** analyse; with that, M2e (and Milestone 2) is done. Then plan M3 (eye tracking) / M5 (settings UI, profile editor) with the user.
-3. **User:** rerun `sim-tests/c172_smoke.txt` after larger changes (regression check).
+1. **User + Claude:** choose the next milestone: M3 (eye tracking via OpenXR `XR_EXT_eye_gaze_interaction`) or M5 (settings UI / in-VR profile editing). Claude presents a plan first.
+2. **User:** rerun `sim-tests/c172_smoke.txt` and `sim-tests/zibo_smoke.txt` after larger changes (regression check).
 
 ### Status log
 - **2026-11-14:** Project laid out. MSFS put on hold, X-Plane first. The SDK docs (`XPSDK430/XPlane-Plugin-SDK.md`) and the C172 files were reviewed, and their findings are folded into this plan (§3, §4). Toolchain set up: clang/lld 20, ninja and xwin. clang 18 was rejected because the current MSVC STL needs clang ≥ 19.
@@ -553,6 +552,15 @@
     2. Desktop, from the X-Plane folder: `X-Plane.exe --script="Resources/plugins/VRKnob/sim-tests/zibo_smoke.txt"`. It loads the Zibo, runs the checks and quits (about 2.5 min). Failed `expect`s save `Expected ….png` in the X-Plane folder.
     3. Optional, in VR: MCP heading knob `cw` = heading and `cw2` = bank angle; same for the EFIS baro and minimums.
     4. Send `Log.txt`.
+- **2026-11-15:** **Zibo smoke test passed: 15/15 `expect`s** (`xp12_files/Log.txt`). **M2e and Milestone 2 done.**
+  - The profile loaded (`7 entries, 7 controls configured, 2 ignored`), and every scripted pose focused the intended control directly at angle 0.00:
+    - MCP knob: `cw` ran the profile binding `heading_up`, 100 → 103;
+    - bank angle: `ccw2` clamps at 0, then 2;
+    - Capt baro: 29.92 → 29.95 (inHg mode);
+    - logo light: push 0 → 1 → 0;
+    - `vrknob/toggle` off: `INPUT push ignored`.
+  - Lock and unlock timing as designed. All `dref set` start values were accepted.
+  - Load: aircraft load started at 0:07 and VRKnob was ready at 0:50, so the 120 s wait has plenty of margin. Gaze resolve avg 28 µs.
 
 ---
 
@@ -840,7 +848,7 @@ Split so that **target selection is tested in the sim before anything is actuate
        - the info window shows `[inverted]` / `[profile: flip …]`.
     4. Edit `profiles/Cessna_172SP.json` (e.g. remove `"invert": true` from OBS1), use **Plugins > VRKnob > Reload settings and profile**, and check that OBS1 turns the other way again.
     5. Look at `profiles/templates/Cessna_172SP.json` (all controls). Optionally change `settings.json`, e.g. `"lock_timeout_s": 3`, and reload.
-  - **M2b: encoder handling** ✅ (TCA filter: built, waiting for the in-sim test): auto-repeat while held, smoothing, acceleration (global defaults + per-control). Test protocol:
+  - **M2b: encoder handling** ✅ (TCA filter tested in the sim): auto-repeat while held, smoothing, acceleration (global defaults + per-control). Test protocol:
     1. Copy the new `dist/VRKnob/` (back up your profile edits first). `settings.defaults.json` appears and lists the new keys.
     2. **Heading bug:** turn slowly (one step per click), then spin fast: the bug moves up to 4× per click, and the log shows `ACT cw x… `.
     3. **COM volume or throttle** (value controls): same, the steps grow when spinning fast.
@@ -848,9 +856,9 @@ Split so that **target selection is tested in the sim before anything is actuate
     5. **Reverse jitter:** if your encoders sometimes "tick back", the log shows `dropped` lines and the knob doesn't jump back.
     6. **Tuning:** try `"accel_max": 1` (no acceleration) or other values in `settings.json`, reload; optionally a per-control override in the profile, e.g. `"accel_max": 8` on the heading bug.
     7. Rerun `sim-tests/c172_smoke.txt` (its clicks are 0.3 s apart, so no acceleration) and send `Log.txt`.
-  - **M2c: moving parts:** live re-posing of animated manipulators/highlights (levers, covers, `CMND=`).
-  - **M2d: remaining types:** detents, `drag_xy`, vrconfig hints.
-  - **M2e: Zibo mod 737-800 stress test** (+ smoke test) ▶ sim-tested (buttons, axis); example profile + `zibo_smoke.txt` built, run pending.
+  - **M2c: moving parts** ✅: live re-posing of animated manipulators/highlights (levers, covers, `CMND=`).
+  - **M2d: remaining types** ✅: detents, `drag_xy`, vrconfig hints.
+  - **M2e: Zibo mod 737-800 stress test** (+ smoke test) ✅ done (`zibo_smoke.txt` 15/15, 2026-11-15).
   - **per-aircraft JSON profiles** (user requests 2026-11-14). Controls are identified robustly (object file + manipulator bindings/label, not indices). Global defaults live in `vrknob::Settings`; a profile overrides them per control:
     - **responsive / ignored:** choose which controls react to gaze, to further reduce wrong picks among close controls;
     - **per-input behaviour** for `cw`, `ccw`, `cw2`, `ccw2`, `push` and `push2`. Each input can be:
