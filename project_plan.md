@@ -11,12 +11,12 @@
 | 3 | Spike B: OBJ8/ACF parser + `obj8dump`, checked against the C172 | ✅ done; verified in the sim (172 ms, 42/42 objects, 155 manipulators) |
 | 4 | Milestone 1 MVP (C172, desktop then VR) | ✅ done: gaze targeting, highlight/cross, lock, encoder actuation, info window, push-to-lock; smoke test passes in the sim (12/12) |
 | 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ✅ done: M2a–M2e; Zibo 737 stress test passed (buttons, axis input, example profile, `zibo_smoke.txt` 15/15) |
-| 6 | Milestone 5: M5a settings window, M5b control editor, M5d distribution (M5c sound dropped) | ▶ M5a ✅; M5b ✅ (editor, list, ignore/activate all, groups, list frame cost fixed); M5d distribution built, sim check pending |
+| 6 | Milestone 5: M5a settings window, M5b control editor, M5d distribution (M5c sound dropped) | ✅ M5a, M5b (editor, list, ignore/activate all, groups), M5d (release zip, version, community profiles); version 1.0.0; licence pending |
 | 7+ | Milestone 3 (eye tracking: no eye-tracking headset yet), M4 MSFS | ⬜ / ⏸ |
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
-1. **User:** check M5d (status log 2026-11-15, "M5d distribution built"): install from the release zip, version display, community profile fallback. Then decide the release version number and a licence (no `LICENSE` file yet).
+1. **User:** choose the licence (recommendation: MIT, see status log 2026-11-15 "Licence question"). Claude then adds `LICENSE` and the contribution note in `profiles/community/README.md`, and builds the 1.0.0 release zip from a clean tree.
 2. **Claude:** then the next milestone, to be chosen with the user (M3 eye tracking needs a headset with eye tracking).
 3. **User:** rerun `sim-tests/c172_smoke.txt` and `sim-tests/zibo_smoke.txt` after larger changes (regression check).
 
@@ -781,6 +781,15 @@
     4. Change one control in the editor: the log shows `profile: b738_4k.json starts as a copy of community/b738_4k.json`. `profiles/b738_4k.json` holds the swaps plus your change; after a reload, `profile b738_4k.json: loaded`.
     5. Copy back your own `profiles/*.json` and `settings.json` from `VRKnob_old` (or keep the old folder and copy only the new `win_x64/VRKnob.xpl`, `profiles/community/` and the READMEs over it). Your old `profiles/b738_4k.json` and `Cessna_172SP.json` then count as your own profiles.
     6. Send `Log.txt`.
+- **2026-11-15:** **M5d tested in the sim: works** (user; log of the 0.1.0 build).
+  - `version 0.1.0 (26f9b55-dirty) starting`;
+  - `profile community/b738_4k.json: loaded` (7 entries, 2 ignored);
+  - the first edit logged `b738_4k.json starts as a copy of community/b738_4k.json`, then saved to the own file.
+  - The user set the version to **1.0.0** (`f572797`).
+- **2026-11-15:** **Licence question** (no `LICENSE` yet).
+  - Recommendation: **MIT**. It is the same as the only bundled dependency (nlohmann/json) and the X-Plane SDK licence is permissive, so there are no compatibility issues. It lets aircraft developers ship VRKnob profiles or bundle the plugin, and it has the least friction for profile contributions.
+  - Alternatives: GPL-3.0 (forks must stay open source); MPL-2.0 (changed VRKnob files must stay open, combining is free).
+  - Whichever is chosen, contributions (including community profiles) are accepted under it ("inbound = outbound" line in the contribution guide).
 ---
 
 ## 1. Goal
