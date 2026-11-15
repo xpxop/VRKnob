@@ -32,7 +32,12 @@ bool TargetResolver::occluded(const Vec3& origin, const Control& c) const {
 GazeResult TargetResolver::resolve(const Ray& ray) {
     GazeResult res;
     const auto scene_hit = cockpit_->scene.raycast(ray);
-    const auto hot_hit = cockpit_->hotspots.raycast(ray);
+    auto hot_hit = cockpit_->hotspots.raycast(ray);
+    // Moving / hideable parts: a small list, tested directly.
+    const auto& dyn = cockpit_->dynamic_tris;
+    for (std::size_t i = 0; i < dyn.size(); ++i)
+        if (const auto t = intersect(ray, dyn[i]); t && (!hot_hit || *t < hot_hit->t))
+            hot_hit = RayHit{*t, cockpit_->dynamic_ids[i]};
 
     if (scene_hit || hot_hit) {
         double t = scene_hit ? scene_hit->t : hot_hit->t;
@@ -55,7 +60,7 @@ GazeResult TargetResolver::resolve(const Ray& ray) {
     int best = -1;
     double best_angle = settings_->cone_deg;
     for (std::size_t i = 0; i < controls.size(); ++i) {
-        if (controls[i].config.ignore) continue;
+        if (controls[i].config.ignore || !controls[i].visible) continue;
         const double a = angle_to(ray, controls[i]);
         if (a < best_angle && !occluded(ray.origin, controls[i])) {
             best = static_cast<int>(i);
@@ -65,7 +70,7 @@ GazeResult TargetResolver::resolve(const Ray& ray) {
     if (focus_ >= 0 && focus_ < static_cast<int>(controls.size()) && best != focus_) {
         const Control& cur = controls[static_cast<std::size_t>(focus_)];
         const double a = angle_to(ray, cur);
-        const bool cur_ok = a < settings_->cone_deg + settings_->hysteresis_deg &&
+        const bool cur_ok = cur.visible && a < settings_->cone_deg + settings_->hysteresis_deg &&
                             !occluded(ray.origin, cur);
         if (cur_ok && (best < 0 || best_angle > a - settings_->hysteresis_deg)) {
             best = focus_;

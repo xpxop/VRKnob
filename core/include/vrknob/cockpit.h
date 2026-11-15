@@ -5,6 +5,7 @@
 //   - scene:    visible, non-moving cockpit geometry near the pilot (for gaze hits/occlusion).
 
 #include "vrknob/aircraft.h"
+#include "vrknob/obj_writer.h"
 #include "vrknob/profile.h"
 #include "vrknob/raycast.h"
 #include "vrknob/settings.h"
@@ -23,6 +24,13 @@ enum class PartKind {
 
 PartKind part_kind(ManipType t);
 
+/// The triangles of one TRIS batch of a manipulator, in raw OBJ coordinates (before its animation
+/// chain and the attachment transform).
+struct PartBatch {
+    int chain = 0; ///< index into Obj8::chains
+    std::vector<Triangle> raw;
+};
+
 /// One manipulator that belongs to a control.
 struct ControlPart {
     int object = -1; ///< index into AircraftModel::objects
@@ -33,6 +41,15 @@ struct ControlPart {
     std::string label;
     std::string signature; ///< manip_signature(), used by profiles
     std::string object_file; ///< _obja file name of the object it belongs to
+
+    Mat4 object_xf;                ///< attachment transform of its object
+    std::vector<PartBatch> batches; ///< raw geometry per animation chain
+    /// Indices into Cockpit::dynamic_refs of every dataref/command that moves, hides or shows this
+    /// part (its chains and its object's hide dataref). Empty = static part.
+    std::vector<int> refs;
+    bool visible = true;           ///< current visibility
+    std::vector<Triangle> posed;   ///< current pose of the visible batches, OBJ frame
+    [[nodiscard]] bool dynamic() const { return !refs.empty(); }
 };
 
 /// A physical control: one or more co-located manipulators (e.g. concentric knobs, knob + push).
@@ -46,6 +63,7 @@ struct Control {
     int secondary = -1;///< part driven by vrknob/cw2, ccw2, -1 if none
     int push = -1;     ///< part driven by vrknob/push, -1 if none
     ControlConfig config; ///< from the aircraft profile (defaults otherwise)
+    bool visible = true;  ///< any part visible
 };
 
 /// Merges parts into controls when
@@ -67,7 +85,13 @@ constexpr std::size_t hotspot_part(std::uint32_t id) { return id & 0xff; }
 
 struct Cockpit {
     std::vector<Control> controls;
-    TriangleBvh hotspots; ///< payload: encode_hotspot(control, part)
+    TriangleBvh hotspots; ///< static parts only; payload: encode_hotspot(control, part)
+    /// Moving / hideable parts (M2c): re-posed by update_dynamic(), hit-tested from these lists.
+    std::vector<DataRef> dynamic_refs;
+    std::vector<double> dynamic_values;               ///< values of the current pose
+    std::vector<std::pair<int, int>> dynamic_parts;   ///< (control, part)
+    std::vector<Triangle> dynamic_tris;               ///< visible posed triangles of dynamic parts
+    std::vector<std::uint32_t> dynamic_ids;           ///< payload per triangle (encode_hotspot)
     TriangleBvh scene;    ///< payload: object index
     Vec3 cg_offset;       ///< OBJ = aircraft (CG) frame + cg_offset
     Vec3 pilot_eye;       ///< OBJ frame (acf _pe_xyz)
@@ -91,6 +115,17 @@ std::vector<DataRef> referenced_datarefs(const AircraftModel& model);
 /// hotspot triangles and are skipped by the resolver.
 Cockpit build_cockpit(const AircraftModel& model, const ValueFn& values, const Settings& settings,
                       const Profile* profile = nullptr);
+
+/// Re-poses the dynamic parts for new dataref values (aligned with `cockpit.dynamic_refs`; command
+/// references carry their pressed state 0/1). Only parts whose inputs changed are recomputed.
+/// Returns true if anything changed.
+bool update_dynamic(Cockpit& cockpit, const AircraftModel& model, const std::vector<double>& values);
+
+/// Highlight geometry of a control: per part and batch, the inflated raw triangles wrapped in a
+/// copy of the part's animation chain (plus its object's attachment transform and hide dataref),
+/// so X-Plane animates the highlight exactly like the original.
+std::vector<AnimatedGroup> highlight_groups(const Cockpit& cockpit, const AircraftModel& model,
+                                           std::size_t control, double factor, double extra);
 
 /// True if profile entry `e` selects control `c`.
 bool entry_selects(const ProfileEntry& e, const Control& c);

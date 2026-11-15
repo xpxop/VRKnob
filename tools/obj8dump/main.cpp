@@ -5,6 +5,7 @@
 //   obj8dump <aircraft.acf> --gaze x y z psi the           resolve one gaze sample
 //            (x y z psi the = sim/graphics/view/pilots_head_*, as logged by the plugin)
 //   obj8dump <aircraft.acf> --profile-template              print a profile template (JSON)
+//   obj8dump <aircraft.acf> --highlight N                   print the generated highlight OBJ of control N
 //   add --profile <file.json> to --controls / --gaze to apply a profile
 //
 // Coordinates are in the OBJ frame (metres, rest pose with all datarefs = 0).
@@ -79,10 +80,16 @@ const char* kind_name(PartKind k) {
     }
 }
 
-int dump_controls(const AircraftModel& model, const double* gaze, const Profile* profile, bool tmpl) {
+int dump_controls(const AircraftModel& model, const double* gaze, const Profile* profile, bool tmpl, int highlight) {
     const Settings settings;
     const auto t0 = std::chrono::steady_clock::now();
     const Cockpit cp = build_cockpit(model, zero_value, settings, profile);
+    if (highlight >= 0) {
+        if (static_cast<std::size_t>(highlight) >= cp.controls.size()) return 1;
+        print(make_obj8_animated(highlight_groups(cp, model, static_cast<std::size_t>(highlight), 1.1, 0.002),
+                                 {UV{0.375, 0.875}, UV{0.625, 0.875}}, "palette.png", "vrknob/overlay/variant"));
+        return 0;
+    }
     if (tmpl) {
         print(profile_template(cp, model.acf_path.filename().string()));
         return 0;
@@ -112,6 +119,14 @@ int dump_controls(const AircraftModel& model, const double* gaze, const Profile*
         const Control& c = cp.controls[i];
         std::string cfg;
         if (c.config.ignore) cfg += " IGNORED";
+        if (!c.visible) cfg += " HIDDEN";
+        for (const auto& part : c.parts)
+            if (part.dynamic()) {
+                cfg += " dynamic(";
+                for (std::size_t r = 0; r < part.refs.size(); ++r)
+                    cfg += (r ? " " : "") + cp.dynamic_refs[static_cast<std::size_t>(part.refs[r])].to_string();
+                cfg += ")";
+            }
         if (c.config.invert) cfg += " inverted";
         if (c.config.step > 0) cfg += std::format(" step={:g}", c.config.step);
         for (std::size_t k = 0; k < c.config.inputs.size(); ++k)
@@ -139,6 +154,7 @@ int main(int argc, char** argv) {
     }
     const std::filesystem::path path = argv[1];
     bool summary = false, list_objects = false, controls = false, tmpl = false;
+    int highlight = -1;
     std::optional<Profile> profile;
     double gaze[5] = {};
     bool have_gaze = false;
@@ -148,6 +164,10 @@ int main(int argc, char** argv) {
         else if (a == "--objects") list_objects = true;
         else if (a == "--controls") controls = true;
         else if (a == "--profile-template") tmpl = controls = true;
+        else if (a == "--highlight" && i + 1 < argc) {
+            highlight = std::atoi(argv[++i]);
+            controls = true;
+        }
         else if (a == "--profile" && i + 1 < argc) {
             auto text = read_text_file(argv[++i]);
             std::vector<std::string> warnings;
@@ -174,7 +194,7 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "error: %s\n", err->c_str());
             return 1;
         }
-        if (controls) return dump_controls(model, have_gaze ? gaze : nullptr, profile ? &*profile : nullptr, tmpl);
+        if (controls) return dump_controls(model, have_gaze ? gaze : nullptr, profile ? &*profile : nullptr, tmpl, highlight);
         print(std::format("aircraft {} (ACF {}), {} attached objects\n", path.filename().string(),
                           model.acf.version, model.objects.size()));
         if (model.acf.pilot_eye_ft) {

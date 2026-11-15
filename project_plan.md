@@ -10,13 +10,13 @@
 | 2 | Spike A: head pose in VR (`headprobe`) | ✅ done: gaze = `pilots_head_*` (HMD pose, CG-relative); 15 aimed marks, mean error 0.5°, max 1.1°, no bias; instance overlays work in VR and desktop |
 | 3 | Spike B: OBJ8/ACF parser + `obj8dump`, checked against the C172 | ✅ done; verified in the sim (172 ms, 42/42 objects, 155 manipulators) |
 | 4 | Milestone 1 MVP (C172, desktop then VR) | ✅ done: gaze targeting, highlight/cross, lock, encoder actuation, info window, push-to-lock; smoke test passes in the sim (12/12) |
-| 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ▶ M2a ✅, M2b ✅ (incl. TCA preset; fast TCA spins limited by the hardware, accepted); M2c (moving parts) next |
+| 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ▶ M2a ✅, M2b ✅; M2c (moving parts) built, waiting for the in-sim test |
 | 6+ | Milestones 3–5 (eye tracking, MSFS, polish) | ⬜ |
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
-1. **User:** OK for the M2c plan (status log 2026-11-15, "M2c plan").
-2. **Claude:** M2c-1 (live hotspots), M2c-2 (animated highlights), then the in-sim test.
+1. **User:** M2c in-sim test (status log 2026-11-15, "M2c built", protocol) and `Log.txt` into `xp12_files/`.
+2. **Claude:** then M2d (remaining manipulator types, detents, vrconfig hints).
 2. **User:** rerun `sim-tests/c172_smoke.txt` after larger changes (regression check).
 
 ### Status log
@@ -347,6 +347,30 @@
     - hide/show yoke: yoke-mounted buttons appear and disappear;
     - G430 popups.
   - **Not included:** moving parts as gaze occluders stay frozen at the load pose (`moving_parts_occlude`, default off). Rebuilding the large scene BVH live can come later if needed.
+- **2026-11-15:** **M2c built** (user OK; 66 tests pass, `./build.sh all` clean; not yet tested in the sim).
+  - **Core:** each `ControlPart` keeps its raw triangles per animation chain (`PartBatch`), its attachment transform, and `refs` (indices into `Cockpit::dynamic_refs`: every dataref/command in its chains plus its object's hide dataref).
+    - Static parts go into the BVH as before. Dynamic parts are hit-tested from a small list (`dynamic_tris`) and re-posed by `update_dynamic(cockpit, model, values)` only when one of their inputs changed.
+    - Controls get `visible`; hidden controls are neither direct hits nor cone picks.
+    - Parts hidden at load are now kept (as hidden), so they can appear later.
+  - **Highlights:** `highlight_groups()` + `make_obj8_animated()` write each part's raw triangles (inflated) inside a **copy of its ANIM chain** (keyframes, hide/show, `CMND=`, original datarefs; plus the attachment transform and object hide dataref), nested in our colour-variant blocks. X-Plane animates the highlight exactly like the original, with no per-frame work. `anim_op_text()` writes ANIM ops; round-trip tested.
+  - **Plugin:**
+    - per frame (while targeting), it reads the dynamic inputs through cached handles; `CMND=` states come from pass-through command handlers that return 1 (`before`);
+    - it calls `update_dynamic()` before resolving;
+    - the `GAZE` stats include `moving parts avg … us`; the load log has `moving parts: N dynamic parts driven by M datarefs/commands`.
+  - **C172:**
+    - 128 controls (6 hidden at the rest pose: yoke AP-disconnect and trim buttons, timer buttons, bobblehead drawer);
+    - 19 dynamic parts driven by 21 inputs: throttle, mixture, flaps, elevator trim, parking brake, fuel selector, magnetos, doors, NAV/GPS toggle, yoke buttons;
+    - 1,002 static + 522 dynamic hotspot triangles;
+    - the throttle hotspot moves 9 cm from idle to full, and the gaze follows (test).
+  - `obj8dump --controls` marks `HIDDEN` and `dynamic(…)`; `obj8dump --highlight N` prints a control's generated highlight OBJ.
+  - **Open (verify in the sim):** do instanced objects animate from sim datarefs and `CMND=` like aircraft objects? The yoke buttons' highlights use both.
+  - **Test protocol (C172, VR or desktop):**
+    1. Copy the new `dist/VRKnob/` (back up profile edits). The log shows `moving parts: 19 dynamic parts …` and `overlay objects loaded: … highlights` (all should load).
+    2. **Throttle, mixture, flaps:** look at the lever and move it with your hardware or the mouse. The light-blue highlight moves with it, and you can look at the new position and turn the encoder to move it further.
+    3. **Yoke:** hide and show the yoke (click the yoke area or use its command). The AP disconnect and trim buttons on the yoke can be targeted only while it is visible, and their highlight moves with the yoke.
+    4. **Elevator trim wheel, fuel selector, parking brake, doors:** the highlight follows.
+    5. Look at one of the timer buttons (elapsed reset / start-stop): they exist only in the matching timer mode.
+    6. Send `Log.txt` and any visual oddities: a highlight that doesn't follow, or one that sits in the wrong place.
 
 ---
 

@@ -3,6 +3,7 @@
 // XPLMInstance (the head-probe reticle and target highlights; later the MVP marker).
 
 #include "vrknob/math.h"
+#include "vrknob/obj8.h"
 #include "vrknob/settings.h"
 
 #include <cstdint>
@@ -32,6 +33,20 @@ struct ObjVariant {
 /// With an empty `dataref` all variants are drawn.
 std::string make_obj8_variants(const std::vector<ObjVariant>& variants, const std::string& texture,
                                const std::string& dataref);
+
+/// One animated group of a generated object: an animation chain (outermost first) around triangles.
+/// OBJ8 text for animated groups, duplicated
+/// once per entry of `uvs`; copy k is visible only while `variant_dataref` is k. Used for highlights
+/// that follow the aircraft's own animations.
+struct AnimatedGroup {
+    std::vector<AnimOp> chain;
+    std::vector<Triangle> tris;
+};
+std::string make_obj8_animated(const std::vector<AnimatedGroup>& groups, const std::vector<UV>& uvs,
+                               const std::string& texture, const std::string& variant_dataref);
+
+/// The OBJ8 lines for one animation op (ANIM_trans/rotate[_begin/_key/_end], ANIM_hide/show).
+std::string anim_op_text(const AnimOp& op);
 
 /// Scales triangles about `center` by `factor`, then pushes vertices `extra` metres further out,
 /// giving a slightly larger shell around the original geometry.

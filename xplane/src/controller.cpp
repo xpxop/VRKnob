@@ -120,7 +120,7 @@ std::string describe(const std::vector<Action>& acts) {
 struct Prepared {
     int generation = 0;
     std::shared_ptr<const AircraftModel> model;
-    std::shared_ptr<const Cockpit> cockpit;
+    std::shared_ptr<Cockpit> cockpit;
     std::string dir_rel;                  ///< relative to the X-Plane folder
     std::vector<std::string> highlight_files; ///< per control
     std::string cross_file;
@@ -182,13 +182,13 @@ Prepared prepare(int generation, std::shared_ptr<const AircraftModel> model,
                                                  "palette.png", kVariantRef);
     bool ok = write("palette.png", png.data(), png.size()) && write("cross.obj", cross.data(), cross.size());
 
-    const auto tris = control_triangles(*cp);
+    // Highlights copy each part's animation chain, so X-Plane moves/hides them with the original.
     p.highlight_files.resize(cp->controls.size());
     for (std::size_t i = 0; i < cp->controls.size() && ok; ++i) {
-        if (tris[i].empty()) continue;
-        const auto shell = inflate(tris[i], cp->controls[i].bounds.center, 1.1, 0.002);
-        const std::string text = make_obj8_variants(
-            {{shell, palette_uv(kFocusCell)}, {shell, palette_uv(kLockedCell)}}, "palette.png", kVariantRef);
+        const auto groups = highlight_groups(*cp, *model, i, 1.1, 0.002);
+        if (groups.empty()) continue;
+        const std::string text = make_obj8_animated(groups, {palette_uv(kFocusCell), palette_uv(kLockedCell)},
+                                                    "palette.png", kVariantRef);
         const std::string name = std::format("c{}.obj", i);
         ok = write(name, text.data(), text.size());
         p.highlight_files[i] = name;
@@ -265,8 +265,19 @@ struct Controller::Impl {
     int generation = 0;
     std::future<Prepared> pending;
     std::shared_ptr<const AircraftModel> model;
-    std::shared_ptr<const Cockpit> cockpit;
+    std::shared_ptr<Cockpit> cockpit; ///< mutated on the main thread by update_dynamic()
     std::unique_ptr<TargetResolver> resolver;
+    /// Live inputs of the dynamic parts (aligned with cockpit->dynamic_refs).
+    struct DynReader {
+        XPLMDataRef ref = nullptr;
+        XPLMDataTypeID types = 0;
+        int index = -1;
+        XPLMCommandRef cmd = nullptr; ///< CMND= reference: value = pressed state
+    };
+    std::vector<DynReader> dyn_readers;
+    std::unique_ptr<double[]> cmd_state; ///< pressed state per reader (stable addresses for refcons)
+    std::vector<double> dyn_values;
+    double stat_dyn_sum_us = 0;
     std::string dir_rel;
     std::vector<std::string> highlight_files;
     std::vector<XPLMObjectRef> highlight_objs;
@@ -320,6 +331,10 @@ struct Controller::Impl {
     void update();
     void set_focus_logged(const Vec3& head, double hpsi, double hthe);
     void update_menu();
+    void setup_dynamic();
+    void release_dynamic();
+    void read_dynamic();
+    static int cmd_state_cb(XPLMCommandRef, XPLMCommandPhase phase, void* refcon);
     void load_settings();
     void check_profile_refs();
     void create_window();
@@ -482,6 +497,7 @@ void Controller::Impl::clear_aircraft() {
     highlight_objs.clear();
     if (cross_obj) XPLMUnloadObject(cross_obj);
     cross_obj = nullptr;
+    release_dynamic();
     resolver.reset();
     cockpit.reset();
     model.reset();
@@ -527,6 +543,7 @@ void Controller::Impl::finish_prepare() {
     cockpit = p.cockpit;
     model = p.model;
     check_profile_refs();
+    setup_dynamic();
     resolver = std::make_unique<TargetResolver>(*cockpit, settings);
     dir_rel = p.dir_rel;
     highlight_files = std::move(p.highlight_files);
@@ -615,6 +632,11 @@ void Controller::Impl::update() {
         const double hpsi = head_psi.get(), hthe = head_the.get();
         ray = gaze_ray(head, hpsi, hthe, cockpit->cg_offset);
 
+        const auto td = std::chrono::steady_clock::now();
+        read_dynamic();
+        update_dynamic(*cockpit, *model, dyn_values);
+        stat_dyn_sum_us += std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - td).count();
+
         const auto t0 = std::chrono::steady_clock::now();
         gaze = resolver->resolve(ray);
         const double us =
@@ -624,9 +646,9 @@ void Controller::Impl::update() {
         ++stat_n;
         if (now - stat_t0 >= kStatsInterval) {
             if (stat_n > 0)
-                log("GAZE {} samples, resolve avg {:.0f} us, max {:.0f} us", stat_n,
-                    stat_sum_us / stat_n, stat_max_us);
-            stat_sum_us = stat_max_us = 0;
+                log("GAZE {} samples, resolve avg {:.0f} us, max {:.0f} us; moving parts avg {:.0f} us",
+                    stat_n, stat_sum_us / stat_n, stat_max_us, stat_dyn_sum_us / stat_n);
+            stat_sum_us = stat_max_us = stat_dyn_sum_us = 0;
             stat_n = 0;
             stat_t0 = now;
         }
@@ -809,6 +831,74 @@ void Controller::Impl::release_pressed() {
                                settings.concentric_primary, lock.gazed_part(), read_dataref));
         pr = {};
     }
+}
+
+void Controller::Impl::setup_dynamic() {
+    release_dynamic();
+    const auto& refs = cockpit->dynamic_refs;
+    dyn_readers.assign(refs.size(), {});
+    cmd_state = std::make_unique<double[]>(refs.size());
+    dyn_values.assign(refs.size(), 0.0);
+    int commands = 0, missing = 0;
+    for (std::size_t i = 0; i < refs.size(); ++i) {
+        auto& r = dyn_readers[i];
+        if (refs[i].is_command) {
+            // Pass-through handler (runs before X-Plane's own) that only records the state.
+            r.cmd = XPLMFindCommand(refs[i].name.c_str());
+            if (r.cmd) {
+                XPLMRegisterCommandHandler(r.cmd, cmd_state_cb, 1, &cmd_state[i]);
+                ++commands;
+            } else {
+                ++missing;
+            }
+            continue;
+        }
+        r.ref = XPLMFindDataRef(refs[i].name.c_str());
+        r.types = r.ref ? XPLMGetDataRefTypes(r.ref) : 0;
+        r.index = refs[i].index;
+        if (!r.ref) ++missing;
+    }
+    log("moving parts: {} dynamic parts driven by {} datarefs/commands ({} commands tracked, {} not found)",
+        cockpit->dynamic_parts.size(), refs.size(), commands, missing);
+}
+
+void Controller::Impl::release_dynamic() {
+    for (std::size_t i = 0; i < dyn_readers.size(); ++i)
+        if (dyn_readers[i].cmd) XPLMUnregisterCommandHandler(dyn_readers[i].cmd, cmd_state_cb, 1, &cmd_state[i]);
+    dyn_readers.clear();
+    dyn_values.clear();
+}
+
+void Controller::Impl::read_dynamic() {
+    for (std::size_t i = 0; i < dyn_readers.size(); ++i) {
+        const auto& r = dyn_readers[i];
+        double v = 0;
+        if (r.cmd) {
+            v = cmd_state[i];
+        } else if (r.ref) {
+            if (r.index >= 0) {
+                if (r.types & xplmType_FloatArray) {
+                    float f = 0;
+                    if (XPLMGetDatavf(r.ref, &f, r.index, 1) == 1) v = f;
+                } else if (r.types & xplmType_IntArray) {
+                    int n = 0;
+                    if (XPLMGetDatavi(r.ref, &n, r.index, 1) == 1) v = n;
+                }
+            } else if (r.types & xplmType_Double) {
+                v = XPLMGetDatad(r.ref);
+            } else if (r.types & xplmType_Float) {
+                v = XPLMGetDataf(r.ref);
+            } else if (r.types & xplmType_Int) {
+                v = XPLMGetDatai(r.ref);
+            }
+        }
+        dyn_values[i] = v;
+    }
+}
+
+int Controller::Impl::cmd_state_cb(XPLMCommandRef, XPLMCommandPhase phase, void* refcon) {
+    *static_cast<double*>(refcon) = phase == xplm_CommandEnd ? 0.0 : 1.0;
+    return 1; // let X-Plane and everyone else handle the command as usual
 }
 
 void Controller::Impl::load_settings() {

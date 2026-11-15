@@ -66,8 +66,10 @@ constexpr Mark kMarks[] = {
 
 TEST_CASE("C172 cockpit: grouping of concentric and push knobs" * doctest::skip(!have_c172())) {
     const Cockpit& cp = c172().cockpit;
-    MESSAGE(cp.controls.size() << " controls, " << cp.hotspots.size() << " hotspot / "
-                               << cp.scene.size() << " scene triangles");
+    MESSAGE(cp.controls.size() << " controls, " << cp.hotspots.size() << " static + " << cp.dynamic_tris.size()
+                               << " dynamic hotspot / " << cp.scene.size() << " scene triangles; "
+                               << cp.dynamic_parts.size() << " dynamic parts driven by " << cp.dynamic_refs.size()
+                               << " datarefs/commands");
     CHECK(cp.controls.size() > 100);
     CHECK(cp.scene.size() > 10000);
 
@@ -106,10 +108,12 @@ TEST_CASE("C172 synthetic gaze: looking from the pilot eye at each control picks
           doctest::skip(!have_c172())) {
     const Fixture& f = c172();
     const Cockpit& cp = f.cockpit;
-    int ok = 0, wrong = 0, none = 0;
+    int ok = 0, wrong = 0, none = 0, visible = 0;
     std::string failures;
     for (std::size_t i = 0; i < cp.controls.size(); ++i) {
         const Control& c = cp.controls[i];
+        if (!c.visible) continue; // hidden at this pose (e.g. yoke-mounted buttons): not a target
+        ++visible;
         TargetResolver r(cp, f.settings);
         const Ray ray{cp.pilot_eye, normalize(c.bounds.center - cp.pilot_eye)};
         const GazeResult g = r.resolve(ray);
@@ -134,9 +138,9 @@ TEST_CASE("C172 synthetic gaze: looking from the pilot eye at each control picks
         }
     const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count() / n;
     MESSAGE("resolve: " << us << " us per gaze sample (this build)");
-    MESSAGE(ok << " of " << cp.controls.size() << " controls picked (" << wrong << " wrong, "
-               << none << " nothing)\n" << failures);
-    CHECK(ok >= static_cast<int>(cp.controls.size() * 95 / 100));
+    MESSAGE(ok << " of " << visible << " visible controls picked (" << wrong << " wrong, " << none
+               << " nothing; " << cp.controls.size() - static_cast<std::size_t>(visible) << " hidden)\n" << failures);
+    CHECK(ok >= visible * 95 / 100);
 }
 
 TEST_CASE("C172: control triangles and referenced datarefs" * doctest::skip(!have_c172())) {
@@ -144,11 +148,11 @@ TEST_CASE("C172: control triangles and referenced datarefs" * doctest::skip(!hav
     const auto tris = control_triangles(f.cockpit);
     REQUIRE(tris.size() == f.cockpit.controls.size());
     std::size_t total = 0;
-    for (const auto& t : tris) {
-        CHECK_FALSE(t.empty());
-        total += t.size();
+    for (std::size_t i = 0; i < tris.size(); ++i) {
+        CHECK(tris[i].empty() == !f.cockpit.controls[i].visible);
+        total += tris[i].size();
     }
-    CHECK(total == f.cockpit.hotspots.size());
+    CHECK(total == f.cockpit.hotspots.size() + f.cockpit.dynamic_tris.size()); // none ignored here
 
     const auto refs = referenced_datarefs(f.model);
     MESSAGE(refs.size() << " datarefs referenced by hide/ANIM");

@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cctype>
 #include <format>
+#include <cmath>
+#include <map>
 #include <numeric>
 
 namespace vrknob {
@@ -32,6 +34,42 @@ bool chain_moves(const Obj8& obj, int chain) {
             return true;
     }
     return false;
+}
+
+Sphere bounds_of(const std::vector<Triangle>& tris) {
+    if (tris.empty()) return {};
+    Vec3 sum;
+    for (const auto& t : tris) sum += t.a + t.b + t.c;
+    const Vec3 c = sum / (3.0 * static_cast<double>(tris.size()));
+    double r2 = 0;
+    for (const auto& t : tris)
+        for (const Vec3& p : {t.a, t.b, t.c}) r2 = std::max(r2, dot(p - c, p - c));
+    return {c, std::sqrt(r2)};
+}
+
+bool object_hidden(const AcfObject& a, const ValueFn& values) {
+    return !a.hide_dataref.empty() && values(a.hide_dataref) != 0.0;
+}
+
+/// Poses a part: `posed` = visible batches, `visible`, `bounds` (from all batches, so hidden
+/// parts still have a position for grouping and the template).
+void pose_part(ControlPart& p, const Obj8& obj, const ValueFn& values, bool hidden_object) {
+    p.posed.clear();
+    std::vector<Triangle> all;
+    bool any_visible = false;
+    for (const auto& b : p.batches) {
+        const ChainPose pose = evaluate_chain(obj, b.chain, values);
+        const Mat4 m = p.object_xf * pose.transform;
+        const bool vis = pose.visible && !hidden_object;
+        for (const auto& t : b.raw) {
+            const Triangle w{m.transform_point(t.a), m.transform_point(t.b), m.transform_point(t.c)};
+            all.push_back(w);
+            if (vis) p.posed.push_back(w);
+        }
+        any_visible = any_visible || vis;
+    }
+    p.visible = any_visible;
+    p.bounds = bounds_of(all);
 }
 
 Sphere enclose(const std::vector<ControlPart>& parts) {
@@ -101,9 +139,36 @@ std::vector<Control> group_parts(std::vector<ControlPart> parts) {
         }
         out[static_cast<std::size_t>(slot[r])].parts.push_back(std::move(parts[i]));
     }
-    for (auto& c : out) c.bounds = enclose(c.parts);
+    for (auto& c : out) {
+        c.bounds = enclose(c.parts);
+        c.visible = std::any_of(c.parts.begin(), c.parts.end(), [](const ControlPart& p) { return p.visible; });
+    }
     return out;
 }
+
+namespace {
+/// Visibility and bounds of a control from its parts (visible parts, or all if none is visible).
+void refresh_control(Control& c) {
+    std::vector<ControlPart> vis;
+    for (const auto& p : c.parts)
+        if (p.visible) vis.push_back(p);
+    c.visible = !vis.empty();
+    c.bounds = enclose(vis.empty() ? c.parts : vis);
+}
+
+void rebuild_dynamic_tris(Cockpit& cp) {
+    cp.dynamic_tris.clear();
+    cp.dynamic_ids.clear();
+    for (const auto& [ci, pi] : cp.dynamic_parts) {
+        const auto& part = cp.controls[static_cast<std::size_t>(ci)].parts[static_cast<std::size_t>(pi)];
+        if (!part.visible) continue;
+        for (const auto& t : part.posed) {
+            cp.dynamic_tris.push_back(t);
+            cp.dynamic_ids.push_back(encode_hotspot(static_cast<std::size_t>(ci), static_cast<std::size_t>(pi)));
+        }
+    }
+}
+} // namespace
 
 void assign_roles(Control& c, ConcentricPrimary concentric) {
     c.outer = c.inner = c.primary = c.secondary = c.push = -1;
@@ -141,12 +206,8 @@ void assign_roles(Control& c, ConcentricPrimary concentric) {
 
 std::vector<std::vector<Triangle>> control_triangles(const Cockpit& cp) {
     std::vector<std::vector<Triangle>> out(cp.controls.size());
-    const auto& tris = cp.hotspots.triangles();
-    const auto& ids = cp.hotspots.ids();
-    for (std::size_t i = 0; i < tris.size(); ++i) {
-        const std::size_t c = hotspot_control(ids[i]);
-        if (c < out.size()) out[c].push_back(tris[i]);
-    }
+    for (std::size_t i = 0; i < cp.controls.size(); ++i)
+        for (const auto& p : cp.controls[i].parts) out[i].insert(out[i].end(), p.posed.begin(), p.posed.end());
     return out;
 }
 
@@ -218,7 +279,7 @@ Cockpit build_cockpit(const AircraftModel& model, const ValueFn& values, const S
     else cp.warnings.emplace_back("no pilot eye point in the .acf; scene culling uses the origin");
 
     std::vector<ControlPart> parts;
-    std::vector<std::vector<Triangle>> part_tris;
+    std::map<std::string, int> dyn_index; ///< DataRef::to_string() -> index into cp.dynamic_refs
     std::vector<Triangle> scene_tris;
     std::vector<std::uint32_t> scene_ids;
     const double r2 = settings.scene_radius_m * settings.scene_radius_m;
@@ -226,25 +287,53 @@ Cockpit build_cockpit(const AircraftModel& model, const ValueFn& values, const S
     for (std::size_t oi = 0; oi < model.objects.size(); ++oi) {
         const LoadedObject& lo = model.objects[oi];
         if (!lo.ok()) continue;
-        if (!lo.attachment.hide_dataref.empty() && values(lo.attachment.hide_dataref) != 0.0)
-            continue;
         const Obj8& obj = lo.obj;
         const Mat4 xf = attachment_transform(lo.attachment);
+        const bool hidden_object = object_hidden(lo.attachment, values);
 
-        // Hotspots: every interactive, visible manipulator.
-        const auto geo = build_manip_geometry(obj, values, xf);
-        for (const auto& g : geo) {
-            const Manipulator& m = obj.manips[static_cast<std::size_t>(g.manip)];
-            if (!m.interactive() || g.triangles.empty()) continue;
-            if (g.bounds.radius > settings.max_control_radius_m) {
+        // Hotspots: every interactive manipulator, raw geometry per animation chain. Parts that
+        // can move or be hidden later (dataref-driven chain or object hide dataref) are dynamic.
+        std::vector<std::vector<PartBatch>> raw(obj.manips.size());
+        for (const auto& b : obj.batches) {
+            if (b.manip < 0 || b.lod != 0) continue;
+            PartBatch pb{b.chain, {}};
+            for (std::uint32_t k = b.offset; k + 2 < b.offset + b.count; k += 3)
+                pb.raw.push_back({obj.vertices[obj.indices[k]], obj.vertices[obj.indices[k + 1]],
+                                  obj.vertices[obj.indices[k + 2]]});
+            raw[static_cast<std::size_t>(b.manip)].push_back(std::move(pb));
+        }
+        for (std::size_t mi = 0; mi < obj.manips.size(); ++mi) {
+            const Manipulator& m = obj.manips[mi];
+            if (!m.interactive() || raw[mi].empty()) continue;
+            ControlPart part;
+            part.object = static_cast<int>(oi);
+            part.manip = static_cast<int>(mi);
+            part.type = m.type;
+            part.kind = part_kind(m.type);
+            part.label = m.label();
+            part.signature = manip_signature(m);
+            part.object_file = lo.attachment.file;
+            part.object_xf = xf;
+            part.batches = std::move(raw[mi]);
+            pose_part(part, obj, values, hidden_object);
+            if (part.bounds.radius > settings.max_control_radius_m) {
                 cp.warnings.push_back(std::format("ignored large hotspot \"{}\" (r = {:.2f} m) in {}",
-                                                  m.label(), g.bounds.radius, lo.attachment.file));
+                                                  m.label(), part.bounds.radius, lo.attachment.file));
                 continue;
             }
-            parts.push_back({static_cast<int>(oi), g.manip, m.type, part_kind(m.type), g.bounds,
-                             m.label(), manip_signature(m), lo.attachment.file});
-            part_tris.push_back(g.triangles);
+            auto add_ref = [&](const DataRef& d) {
+                const auto [it, fresh] = dyn_index.try_emplace(d.to_string(), static_cast<int>(cp.dynamic_refs.size()));
+                if (fresh) cp.dynamic_refs.push_back(d);
+                if (std::find(part.refs.begin(), part.refs.end(), it->second) == part.refs.end())
+                    part.refs.push_back(it->second);
+            };
+            if (!lo.attachment.hide_dataref.empty()) add_ref(lo.attachment.hide_dataref);
+            for (const auto& b : part.batches)
+                for (int op : obj.chains[static_cast<std::size_t>(b.chain)])
+                    if (const auto& d = obj.anims[static_cast<std::size_t>(op)].dataref; !d.empty()) add_ref(d);
+            parts.push_back(std::move(part));
         }
+        if (hidden_object) continue; // its scene geometry stays out (frozen at load)
 
         // Scene: visible, non-manipulator geometry near the pilot; moving parts only if
         // settings.moving_parts_occlude. Glass is skipped so
@@ -277,11 +366,7 @@ Cockpit build_cockpit(const AircraftModel& model, const ValueFn& values, const S
         }
     }
 
-    // Group parts into controls; keep each part's triangles with it through the grouping.
-    std::vector<std::pair<int, int>> keys;
-    keys.reserve(parts.size());
-    for (const auto& p : parts) keys.emplace_back(p.object, p.manip);
-    cp.controls = group_parts(parts);
+    cp.controls = group_parts(std::move(parts));
     for (auto& c : cp.controls) assign_roles(c, settings.concentric_primary);
 
     if (profile) {
@@ -311,17 +396,105 @@ Cockpit build_cockpit(const AircraftModel& model, const ValueFn& values, const S
         if (c.parts.size() > 255) cp.warnings.emplace_back("control with more than 255 parts: " + c.label);
         if (c.config.ignore) continue; // not a gaze target
         for (std::size_t pi = 0; pi < c.parts.size() && pi < 256; ++pi) {
-            const auto key = std::make_pair(c.parts[pi].object, c.parts[pi].manip);
-            const auto k = static_cast<std::size_t>(std::find(keys.begin(), keys.end(), key) - keys.begin());
-            for (const auto& t : part_tris[k]) {
+            const auto& part = c.parts[pi];
+            if (part.dynamic()) {
+                cp.dynamic_parts.emplace_back(static_cast<int>(ci), static_cast<int>(pi));
+                continue;
+            }
+            if (!part.visible) continue;
+            for (const auto& t : part.posed) {
                 hot_tris.push_back(t);
                 hot_ids.push_back(encode_hotspot(ci, pi));
             }
         }
     }
     cp.hotspots = TriangleBvh(std::move(hot_tris), std::move(hot_ids));
+    cp.dynamic_values.resize(cp.dynamic_refs.size());
+    for (std::size_t i = 0; i < cp.dynamic_refs.size(); ++i) cp.dynamic_values[i] = values(cp.dynamic_refs[i]);
+    rebuild_dynamic_tris(cp);
     cp.scene = TriangleBvh(std::move(scene_tris), std::move(scene_ids));
     return cp;
+}
+
+bool update_dynamic(Cockpit& cp, const AircraftModel& model, const std::vector<double>& values) {
+    if (values.size() != cp.dynamic_refs.size()) return false;
+    std::vector<char> changed(values.size(), 0);
+    bool any = false;
+    for (std::size_t i = 0; i < values.size(); ++i)
+        if (std::abs(values[i] - cp.dynamic_values[i]) > 1e-6) changed[i] = any = true;
+    if (!any) return false;
+    cp.dynamic_values = values;
+
+    std::map<std::string, std::size_t> index;
+    for (std::size_t i = 0; i < cp.dynamic_refs.size(); ++i) index.emplace(cp.dynamic_refs[i].to_string(), i);
+    const ValueFn value = [&](const DataRef& d) {
+        const auto it = index.find(d.to_string());
+        return it == index.end() ? 0.0 : values[it->second];
+    };
+    std::vector<int> touched;
+    for (const auto& [ci, pi] : cp.dynamic_parts) {
+        auto& part = cp.controls[static_cast<std::size_t>(ci)].parts[static_cast<std::size_t>(pi)];
+        if (std::none_of(part.refs.begin(), part.refs.end(), [&](int r) { return changed[static_cast<std::size_t>(r)]; }))
+            continue;
+        const LoadedObject& lo = model.objects[static_cast<std::size_t>(part.object)];
+        pose_part(part, lo.obj, value, object_hidden(lo.attachment, value));
+        if (std::find(touched.begin(), touched.end(), ci) == touched.end()) touched.push_back(ci);
+    }
+    for (int ci : touched) refresh_control(cp.controls[static_cast<std::size_t>(ci)]);
+    rebuild_dynamic_tris(cp);
+    return true;
+}
+
+std::vector<AnimatedGroup> highlight_groups(const Cockpit& cp, const AircraftModel& model, std::size_t control,
+                                            double factor, double extra) {
+    std::vector<AnimatedGroup> out;
+    const Control& c = cp.controls[control];
+    for (const auto& part : c.parts) {
+        const LoadedObject& lo = model.objects[static_cast<std::size_t>(part.object)];
+        const AcfObject& a = lo.attachment;
+        // Outermost first: the object's attachment transform and hide dataref, then the chain.
+        std::vector<AnimOp> prefix;
+        if (a.offset_raw != Vec3{}) {
+            AnimOp t;
+            t.kind = AnimKind::Translate;
+            t.key_offsets = {a.offset_raw * kFeetToMetres, a.offset_raw * kFeetToMetres};
+            t.key_values = {0, 0};
+            prefix.push_back(t);
+        }
+        auto static_rotate = [&](Vec3 axis, double deg) {
+            if (deg == 0) return;
+            AnimOp r;
+            r.kind = AnimKind::Rotate;
+            r.axis = axis;
+            r.key_angles = {deg, deg};
+            r.key_values = {0, 0};
+            prefix.push_back(r);
+        };
+        static_rotate({0, 1, 0}, -a.psi);
+        static_rotate({1, 0, 0}, a.the);
+        static_rotate({0, 0, 1}, -a.phi);
+        if (!a.hide_dataref.empty()) { // hidden when the value is not 0
+            AnimOp h;
+            h.kind = AnimKind::Hide;
+            h.dataref = a.hide_dataref;
+            h.range_lo = -1e9;
+            h.range_hi = -1e-6;
+            prefix.push_back(h);
+            h.range_lo = 1e-6;
+            h.range_hi = 1e9;
+            prefix.push_back(h);
+        }
+        for (const auto& b : part.batches) {
+            if (b.raw.empty()) continue;
+            AnimatedGroup g;
+            g.chain = prefix;
+            for (int op : lo.obj.chains[static_cast<std::size_t>(b.chain)])
+                g.chain.push_back(lo.obj.anims[static_cast<std::size_t>(op)]);
+            g.tris = inflate(b.raw, bounds_of(b.raw).center, factor, extra);
+            out.push_back(std::move(g));
+        }
+    }
+    return out;
 }
 
 } // namespace vrknob

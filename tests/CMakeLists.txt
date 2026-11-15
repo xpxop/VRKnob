@@ -22,7 +22,8 @@ add_executable(vrknob_tests
     test_lock.cpp
     test_actuator.cpp
     test_profile.cpp
-    test_encoder.cpp)
+    test_encoder.cpp
+    test_dynamic.cpp)
 target_link_libraries(vrknob_tests PRIVATE vrknob::core doctest::doctest)
 vrknob_set_warnings(vrknob_tests)
 

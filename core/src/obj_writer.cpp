@@ -47,6 +47,94 @@ std::string make_obj8_variants(const std::vector<ObjVariant>& variants, const st
     return s;
 }
 
+std::string anim_op_text(const AnimOp& op) {
+    const std::string ref = op.dataref.empty() ? "none" : op.dataref.to_string();
+    std::string s;
+    const bool table = op.key_values.size() != 2 || op.loop.has_value();
+    switch (op.kind) {
+    case AnimKind::Translate:
+        if (!table && op.key_offsets.size() == 2) {
+            const Vec3 &a = op.key_offsets[0], &b = op.key_offsets[1];
+            s = std::format("ANIM_trans {} {} {} {} {} {} {} {} {}\n", a.x, a.y, a.z, b.x, b.y, b.z,
+                            op.key_values[0], op.key_values[1], ref);
+        } else {
+            s = std::format("ANIM_trans_begin {}\n", ref);
+            for (std::size_t i = 0; i < op.key_values.size() && i < op.key_offsets.size(); ++i)
+                s += std::format("ANIM_trans_key {} {} {} {}\n", op.key_values[i], op.key_offsets[i].x,
+                                 op.key_offsets[i].y, op.key_offsets[i].z);
+            if (op.loop) s += std::format("ANIM_keyframe_loop {}\n", *op.loop);
+            s += "ANIM_trans_end\n";
+        }
+        break;
+    case AnimKind::Rotate:
+        if (!table && op.key_angles.size() == 2) {
+            s = std::format("ANIM_rotate {} {} {} {} {} {} {} {}\n", op.axis.x, op.axis.y, op.axis.z,
+                            op.key_angles[0], op.key_angles[1], op.key_values[0], op.key_values[1], ref);
+        } else {
+            s = std::format("ANIM_rotate_begin {} {} {} {}\n", op.axis.x, op.axis.y, op.axis.z, ref);
+            for (std::size_t i = 0; i < op.key_values.size() && i < op.key_angles.size(); ++i)
+                s += std::format("ANIM_rotate_key {} {}\n", op.key_values[i], op.key_angles[i]);
+            if (op.loop) s += std::format("ANIM_keyframe_loop {}\n", *op.loop);
+            s += "ANIM_rotate_end\n";
+        }
+        break;
+    case AnimKind::Hide:
+    case AnimKind::Show:
+        s = std::format("{} {} {} {}\n", op.kind == AnimKind::Hide ? "ANIM_hide" : "ANIM_show", op.range_lo,
+                        op.range_hi, ref);
+        break;
+    }
+    return s;
+}
+
+std::string make_obj8_animated(const std::vector<AnimatedGroup>& groups, const std::vector<UV>& uvs,
+                               const std::string& texture, const std::string& variant_dataref) {
+    std::size_t per_variant = 0;
+    for (const auto& g : groups) per_variant += g.tris.size() * 3;
+    const std::size_t n = per_variant * uvs.size();
+    std::string s =
+        std::format("I\n800\nOBJ\n\nTEXTURE {}\nPOINT_COUNTS {} 0 0 {}\n\n", texture, n, n);
+    for (const UV& uv : uvs)
+        for (const auto& g : groups)
+            for (const auto& t : g.tris) {
+                const Vec3 nrm = normalize(cross(t.b - t.a, t.c - t.a));
+                for (const Vec3& p : {t.a, t.b, t.c})
+                    s += std::format("VT {:.6f} {:.6f} {:.6f} {:.4f} {:.4f} {:.4f} {:.4f} {:.4f}\n", p.x, p.y,
+                                     p.z, nrm.x, nrm.y, nrm.z, uv.s, uv.t);
+            }
+    s += "\n";
+    std::size_t i = 0;
+    for (; i + 10 <= n; i += 10) {
+        s += "IDX10";
+        for (std::size_t k = i; k < i + 10; ++k) s += std::format(" {}", k);
+        s += "\n";
+    }
+    for (; i < n; ++i) s += std::format("IDX {}\n", i);
+    s += "\nATTR_no_cull\nATTR_no_shadow\n";
+
+    std::size_t offset = 0;
+    for (std::size_t v = 0; v < uvs.size(); ++v) {
+        const bool variants = !variant_dataref.empty();
+        if (variants)
+            s += std::format("ANIM_begin\nANIM_hide -100000 {:.2f} {}\nANIM_hide {:.2f} 100000 {}\n",
+                             static_cast<double>(v) - 0.5, variant_dataref, static_cast<double>(v) + 0.5,
+                             variant_dataref);
+        for (const auto& g : groups) {
+            const std::size_t count = g.tris.size() * 3;
+            if (count == 0) continue;
+            if (!g.chain.empty()) {
+                s += "ANIM_begin\n";
+                for (const auto& op : g.chain) s += anim_op_text(op);
+            }
+            s += std::format("TRIS {} {}\n", offset, count);
+            if (!g.chain.empty()) s += "ANIM_end\n";
+            offset += count;
+        }
+        if (variants) s += "ANIM_end\n";
+    }
+    return s;
+}
+
 std::string make_obj8(const std::vector<Triangle>& tris, const std::string& texture, UV uv) {
     return make_obj8_variants({{tris, uv}}, texture, "");
 }
