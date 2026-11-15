@@ -10,13 +10,13 @@
 | 2 | Spike A: head pose in VR (`headprobe`) | ✅ done: gaze = `pilots_head_*` (HMD pose, CG-relative); 15 aimed marks, mean error 0.5°, max 1.1°, no bias; instance overlays work in VR and desktop |
 | 3 | Spike B: OBJ8/ACF parser + `obj8dump`, checked against the C172 | ✅ done; verified in the sim (172 ms, 42/42 objects, 155 manipulators) |
 | 4 | Milestone 1 MVP (C172, desktop then VR) | ✅ done: gaze targeting, highlight/cross, lock, encoder actuation, info window, push-to-lock; smoke test passes in the sim (12/12) |
-| 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ▶ M2a ✅, M2b ✅ (stepped acceleration, repeat, jitter filter verified); optional: confirmed-reversal filter for bouncy encoders; then M2c |
+| 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ▶ M2a ✅, M2b ✅ (incl. TCA preset; fast TCA spins limited by the hardware, accepted); M2c (moving parts) next |
 | 6+ | Milestones 3–5 (eye tracking, MSFS, polish) | ⬜ |
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
-1. **User:** test the TCA filter in the sim: in `settings.json` set `"encoder_preset": "tca_boeing"` and **remove** `reverse_window_s`, `debounce_s`, `repeat_*` and `accel_max`/`accel_slow_s`/`accel_fast_s` (or start from `settings.defaults.json`). Turn slow, medium and fast on the heading bug, then put `Log.txt` into `xp12_files/`.
-2. **Claude:** then M2c (moving parts).
+1. **User:** OK for the M2c plan (status log 2026-11-15, "M2c plan").
+2. **Claude:** M2c-1 (live hotspots), M2c-2 (animated highlights), then the in-sim test.
 2. **User:** rerun `sim-tests/c172_smoke.txt` after larger changes (regression check).
 
 ### Status log
@@ -332,6 +332,21 @@
 
     This matches the Python simulation within the frame quantisation. The same trace with the default preset shows the problem: the bounces count, and a bounce even triggers click-rate acceleration (gesture 1: 11 steps).
   - Log: `HOLD cw at 40 steps/s` / `HOLD ended after N steps` (formerly REPEAT); dropped presses name `bounce` / `reverse` with the parameters.
+- **2026-11-15:** **M2b closed.** TCA filter in the sim (`xp12_files/Log.txt`): the preset was active, 5 hold bursts and 274 actions, no errors. Slow and medium turning is fine. **Fast TCA spins remain poor, which the user attributes to the encoder hardware; this is accepted, no more workarounds** (the encoder will be replaced). The confirmed-reversal idea is dropped, since the trace showed no reverse bounces.
+- **2026-11-15:** **Highlight as faint blue glass** (user request): the defaults change from focus 50 % / locked 80 % alpha to **focus `[0.55, 0.80, 1.0, 0.15]` / locked `[0.70, 0.90, 1.0, 0.22]`**, so the knob and its animation stay easy to see; locked is a little brighter and whiter. The highlight shell is double-sided, so the visible opacity is about 1 − (1 − a)²: about 28 % / 39 % now, versus 75 % / 96 % before. The user's existing `settings.json` holds the old values explicitly, so they must be edited or removed there. Both colours stay adjustable in `settings.json` (`[r, g, b, alpha]`, then reload).
+- **2026-11-15:** **M2c plan (proposed).** Today hotspots, highlights and hide states are frozen at the pose sampled when the aircraft loaded, so moved levers, flipped covers and toggled visibility (yoke, popups) are not followed.
+  - **M2c-1, live hotspots (core + plugin):**
+    - Mark the parts whose chains depend on datarefs (rotate/translate/hide/show) or whose object has a hide dataref; the rest stays in the static BVH.
+    - Each frame the plugin reads only the datarefs driving those parts. When a value changes, the core re-poses the affected parts (`evaluate_chain`) and refreshes their bounds and visibility. The resolver tests the static BVH plus the small dynamic set.
+    - `CMND=` animation drivers are tracked with pass-through command handlers.
+    - Tests: fixture OBJ with an animated manipulator; C172 throttle 0 ↔ 1 (the hotspot moves ~6 cm and the gaze must follow).
+  - **M2c-2, animated highlights:** copy the part's ANIM chain (with keyframes, hide/show, the original datarefs) into its generated highlight OBJ around the un-posed triangles, so X-Plane animates the highlight exactly like the original, with no per-frame work. Inside it stays our variant dataref for the focus/locked colour. Test: the written OBJ parsed back and posed equals the source pose.
+  - **M2c-3, in-sim test:**
+    - throttle, mixture and flaps moved: highlight and gaze follow;
+    - rocker switches and covers flipped;
+    - hide/show yoke: yoke-mounted buttons appear and disappear;
+    - G430 popups.
+  - **Not included:** moving parts as gaze occluders stay frozen at the load pose (`moving_parts_occlude`, default off). Rebuilding the large scene BVH live can come later if needed.
 
 ---
 

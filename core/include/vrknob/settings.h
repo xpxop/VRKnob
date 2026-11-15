@@ -64,8 +64,11 @@ struct Settings {
 
     // Visual feedback
     bool highlight = true;
-    Rgba focus_color{0.55f, 0.80f, 1.0f, 0.5f};  ///< light blue, 50 %
-    Rgba locked_color{0.55f, 0.80f, 1.0f, 0.8f}; ///< same blue, stronger
+    // Faint "blue glass" (user request 2026-11-15): the knob and its animation must stay easy to
+    // see. The shell is double-sided, so the eye looks through two layers: alpha a appears as
+    // about 1 - (1 - a)^2 (0.15 -> ~28 %, 0.22 -> ~39 %).
+    Rgba focus_color{0.55f, 0.80f, 1.0f, 0.15f};  ///< faint light blue
+    Rgba locked_color{0.70f, 0.90f, 1.0f, 0.22f}; ///< a little brighter and whiter than focus
     bool cross = true;
     bool info_window = true; ///< label / value / lock countdown window (moves into VR)
     double cross_surface_offset_m = 0.01; ///< cross hovers this far in front of the hit surface
