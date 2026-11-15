@@ -17,6 +17,7 @@
 
 #include <array>
 #include <set>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -33,6 +34,7 @@ struct ControlEditor {
     /// Group row: [0] = automatic, then every group of the list (value = group_key, title shown).
     std::vector<std::string> group_values, group_titles;
     std::string auto_group_title; ///< the control's automatic group
+    std::optional<AddedControl> add; ///< set for added controls (rename / delete instead of remove entry)
     int slot = 0; ///< selected input (receives a typed command)
     int page = 0;
 };
@@ -53,7 +55,8 @@ int editor_window_height();
 inline constexpr int kEditorWidth = 640;
 
 /// Run-button ids (UiItem::group of Kind::Run items).
-enum class EditorAction { None = 0, Type = 1, Undo = 2, Remove = 3, Close = 4 };
+/// Rename: added controls only (the label is their identity). Remove deletes an added control.
+enum class EditorAction { None = 0, Type = 1, Undo = 2, Remove = 3, Close = 4, Rename = 5 };
 
 /// Items of the current page. `global` supplies the values shown for unset overrides.
 std::vector<UiItem> editor_page(const ControlEditor& e, const Settings& global, int hover_row);
@@ -61,7 +64,8 @@ std::vector<UiItem> editor_page(const ControlEditor& e, const Settings& global, 
 struct EditorClick {
     bool changed = false;  ///< config changed: apply and save
     bool rebuild = false;  ///< ... and the cockpit must be rebuilt (ignore changed)
-    EditorAction action = EditorAction::None; ///< Type / Close for the window
+    EditorAction action = EditorAction::None; ///< Type / Close / Rename for the window; Remove of an added control
+    std::string text;                         ///< Rename: the new label
 };
 EditorClick click_editor(ControlEditor& e, const Settings& global, const UiItem& item);
 

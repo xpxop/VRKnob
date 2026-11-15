@@ -1,9 +1,13 @@
 #pragma once
 
 #include <format>
+#include <string>
 #include <string_view>
 
 namespace vrknob::xp {
+
+/// "1.0.0 (4b03037)": version plus the git commit of the build ("-dirty" = uncommitted changes).
+std::string full_version();
 
 /// Writes one line "VRKnob: <msg>\n" to X-Plane's Log.txt.
 void log_line(std::string_view msg);

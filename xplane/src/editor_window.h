@@ -47,6 +47,7 @@ private:
     int hover_item_ = -1, hover_row_ = -1;
     std::vector<UiItem> items_;
     bool typing_ = false;
+    bool renaming_ = false; ///< typing the new label of an added control (else a command)
     std::string buffer_;
     std::string status_; ///< one-line message in the help line (e.g. unknown command)
 };

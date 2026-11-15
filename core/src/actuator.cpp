@@ -206,7 +206,7 @@ std::string held_turn_command(const Control& c, const AircraftModel& model, Chan
     if (p < 0) return {};
     const ControlPart& part = c.parts[static_cast<std::size_t>(p)];
     const Manipulator& m =
-        model.objects[static_cast<std::size_t>(part.object)].obj.manips[static_cast<std::size_t>(part.manip)];
+        part_manip(model, part);
     const bool two_commands = m.type == ManipType::CommandSwitchUpDown || m.type == ManipType::CommandSwitchLeftRight ||
                               m.type == ManipType::CommandKnob || m.type == ManipType::CommandAxis;
     const bool held = part.vr_hold || (part.kind == PartKind::Switch && (m.type == ManipType::CommandSwitchUpDown ||
@@ -249,8 +249,7 @@ std::vector<Action> plan_input(const Control& c, const AircraftModel& model, Cha
         if (p < 0) return {};
         if (part_out) *part_out = p;
         const ControlPart& part = c.parts[static_cast<std::size_t>(p)];
-        const Manipulator& m = model.objects[static_cast<std::size_t>(part.object)]
-                                   .obj.manips[static_cast<std::size_t>(part.manip)];
+        const Manipulator& m = part_manip(model, part);
         const bool turning = input == Input::Cw || input == Input::Ccw;
         // vrconfig HOLD_MANIP (spring-loaded two-command knob): push holds the first command.
         const bool two_commands = m.type == ManipType::CommandKnob || m.type == ManipType::CommandSwitchUpDown ||
@@ -352,7 +351,7 @@ std::array<ButtonAction, 4> button_map(const Control& c, const AircraftModel& mo
     for (int pi : order) {
         const ControlPart& part = c.parts[static_cast<std::size_t>(pi)];
         const Manipulator& m =
-            model.objects[static_cast<std::size_t>(part.object)].obj.manips[static_cast<std::size_t>(part.manip)];
+            part_manip(model, part);
         const bool two = m.commands.size() >= 2;
         // Up/down: up/down switches, and spring-loaded (HOLD_MANIP) knobs such as a starter key.
         // Left/right switches keep their left/right mapping even when spring-loaded.
@@ -441,7 +440,7 @@ std::vector<Action> plan_button(const Control& c, const AircraftModel& model, Bu
     if (a.manip) {
         const ControlPart& part = c.parts[static_cast<std::size_t>(a.part)];
         const Manipulator& m =
-            model.objects[static_cast<std::size_t>(part.object)].obj.manips[static_cast<std::size_t>(part.manip)];
+            part_manip(model, part);
         return plan_actions(m, press ? Input::PushBegin : Input::PushEnd, current);
     }
     return {{press ? Action::Kind::CommandBegin : Action::Kind::CommandEnd, a.command, {}, 0}};
@@ -475,7 +474,7 @@ DefaultBinding default_binding_json(const Control& c, const AircraftModel& model
         if (a.part < 0) return "\"none\"";
         if (!a.manip) return jcmd(a.command);
         const ControlPart& part = c.parts[static_cast<std::size_t>(a.part)];
-        const Manipulator& m = model.objects[static_cast<std::size_t>(part.object)].obj.manips[static_cast<std::size_t>(part.manip)];
+        const Manipulator& m = part_manip(model, part);
         const DataRef* d = m.datarefs.empty() || m.datarefs[0].empty() ? nullptr : &m.datarefs[0];
         if (!d) return "\"none\"";
         auto p = [&](std::size_t i) { return i < m.params.size() ? m.params[i] : 0.0; };
@@ -496,7 +495,7 @@ DefaultBinding default_binding_json(const Control& c, const AircraftModel& model
     }
     if (p < 0) return "\"none\"";
     const ControlPart& part = c.parts[static_cast<std::size_t>(p)];
-    const Manipulator& m = model.objects[static_cast<std::size_t>(part.object)].obj.manips[static_cast<std::size_t>(part.manip)];
+    const Manipulator& m = part_manip(model, part);
     const bool cw = dir == Input::Cw;
     const double sign = cw ? 1.0 : -1.0;
     auto prm = [&](std::size_t i) { return i < m.params.size() ? m.params[i] : 0.0; };
@@ -558,7 +557,10 @@ std::string profile_template(const Cockpit& cp, const AircraftModel& model, cons
                        "_defaults up as a real key (cw, ccw, cw2, ccw2, push, pull, push_left, push_right) and "
                        "edit it. Other fields: ignore, invert, step, step2, detent_steps, axis_max_rate_hz.") +
                     ",\n  \"version\": 1,\n  \"controls\": [\n";
-    for (std::size_t i = 0; i < cp.controls.size(); ++i) {
+    // Added controls (profile "add") come last and are left out: they live in the profile already.
+    const auto n = static_cast<std::size_t>(
+        std::count_if(cp.controls.begin(), cp.controls.end(), [](const Control& c) { return !c.added; }));
+    for (std::size_t i = 0; i < n; ++i) {
         const Control& c = cp.controls[i];
         const auto& main = c.parts[static_cast<std::size_t>(c.primary >= 0 ? c.primary : 0)];
         s += "    {\n      \"label\": " + jq(c.label) + ",\n      \"match\": " + jq(main.signature) +
@@ -572,7 +574,7 @@ std::string profile_template(const Cockpit& cp, const AircraftModel& model, cons
             s += std::format("        \"{}\": {}{}\n", kInputSlotNames[k], d.json, k + 1 < kInputSlotNames.size() ? "," : "");
         }
         s += "      }\n    }";
-        s += i + 1 < cp.controls.size() ? ",\n" : "\n";
+        s += i + 1 < n ? ",\n" : "\n";
     }
     return s + "  ]\n}\n";
 }

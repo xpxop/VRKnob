@@ -39,8 +39,10 @@ In **Settings > Joystick**, bind your encoders and buttons to the VRKnob command
 | `vrknob/mode_toggle` | switch between "always on" and "push-to-lock" |
 | `vrknob/edit` | edit the looked-at control |
 | `vrknob/edit_all` | list of all controls of this aircraft |
+| `vrknob/add_control` | add a control where you look (buttons the aircraft handles in its own plugin) |
 | `vrknob/settings` | settings window |
 | `vrknob/reload` | re-read settings and profile |
+| `vrknob/snapshot` | write a diagnostics snapshot for a bug report |
 
 Then look at a knob: a light blue highlight shows what VRKnob would drive, and a small green cross
 shows where you look. Turn your encoder.
@@ -55,16 +57,23 @@ in the sim:
 - **Edit looked-at control...**: inputs, invert, swap inner/outer knob, step sizes, ignore, group.
 - **Edit all controls for this aircraft...**: all controls by name or grouped by panel
   ("Pedestal | Captain | FMC1"), with search and ignore/activate all.
+- **Add control where I look...**: for buttons the aircraft handles in its own plugin, without a
+  clickable 3D part VRKnob could find (e.g. the ToLiss Airbus pushbuttons). It adds a target where you
+  look, and you bind it to the aircraft's command.
 
 Changes apply at once and are saved to `profiles/<aircraft>.json`. VRKnob ships community profiles
-(`profiles/community/`, used when you have no own profile) for the Laminar Cessna 172 SP and the
-Zibo 737-800. The full format is described in `profiles/README.md`. Made a good profile? Please
+(`profiles/community/`, used when you have no own profile) for the Laminar Cessna 172 SP, the
+Zibo 737-800 and the ToLiss A321. The full format is described in `profiles/README.md`. Made a good profile? Please
 share it; see `profiles/community/README.md`.
 
 ## Troubleshooting
 
 VRKnob writes to `X-Plane 12/Log.txt`; every line starts with `VRKnob:`. When reporting a problem,
 include that file and say which aircraft, which control and what you did.
+
+If a control doesn't react to your gaze, look at it and run **Plugins > VRKnob > Write diagnostics
+snapshot** (`vrknob/snapshot`). It writes `diagnostics/<aircraft>_<time>.txt` in the plugin folder with
+your head pose and the aircraft's dataref values. Attach that file too.
 
 ## Building from source
 

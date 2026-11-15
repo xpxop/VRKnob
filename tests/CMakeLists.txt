@@ -28,7 +28,8 @@ add_executable(vrknob_tests
     test_axis.cpp
     test_settings_ui.cpp
     test_control_editor.cpp
-    test_groups.cpp)
+    test_groups.cpp
+    test_snapshot.cpp)
 target_link_libraries(vrknob_tests PRIVATE vrknob::core doctest::doctest)
 vrknob_set_warnings(vrknob_tests)
 

@@ -12,13 +12,14 @@
 | 4 | Milestone 1 MVP (C172, desktop then VR) | ✅ done: gaze targeting, highlight/cross, lock, encoder actuation, info window, push-to-lock; smoke test passes in the sim (12/12) |
 | 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ✅ done: M2a–M2e; Zibo 737 stress test passed (buttons, axis input, example profile, `zibo_smoke.txt` 15/15) |
 | 6 | Milestone 5: M5a settings window, M5b control editor, M5d distribution (M5c sound dropped) | ✅ M5a, M5b (editor, list, ignore/activate all, groups), M5d (release zip, version, community profiles); version 1.0.0; licence pending |
+| 6b | Plugin-driven cockpits (ToLiss A321): added controls, dataref_values, scene refresh, diagnostics snapshot | ▶ built, sim test pending |
 | 7+ | Milestone 3 (eye tracking: no eye-tracking headset yet), M4 MSFS | ⬜ / ⏸ |
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
-1. **User:** choose the licence (recommendation: MIT, see status log 2026-11-15 "Licence question"). Claude then adds `LICENSE` and the contribution note in `profiles/community/README.md`, and builds the 1.0.0 release zip from a clean tree.
-2. **Claude:** then the next milestone, to be chosen with the user (M3 eye tracking needs a headset with eye tracking).
-3. **User:** rerun `sim-tests/c172_smoke.txt` and `sim-tests/zibo_smoke.txt` after larger changes (regression check).
+1. **User:** test the ToLiss work (status log 2026-11-16, "Plugin-driven cockpits built"). Send `Log.txt`, a snapshot from `diagnostics/` and `profiles/a321.json`.
+2. **User (on hold):** choose the licence (recommendation: MIT, see status log 2026-11-15 "Licence question"). Then Claude adds `LICENSE` and the contribution note and builds the 1.0.0 zip from a clean tree.
+3. **User:** rerun `sim-tests/c172_smoke.txt` and `sim-tests/zibo_smoke.txt` after larger changes (regression check; the scene refresh touches every aircraft).
 
 ### Status log
 - **2026-11-14:** Project laid out. MSFS put on hold, X-Plane first. The SDK docs (`XPSDK430/XPlane-Plugin-SDK.md`) and the C172 files were reviewed, and their findings are folded into this plan (§3, §4). Toolchain set up: clang/lld 20, ninja and xwin. clang 18 was rejected because the current MSVC STL needs clang ≥ 19.
@@ -790,6 +791,56 @@
   - Recommendation: **MIT**. It is the same as the only bundled dependency (nlohmann/json) and the X-Plane SDK licence is permissive, so there are no compatibility issues. It lets aircraft developers ship VRKnob profiles or bundle the plugin, and it has the least friction for profile contributions.
   - Alternatives: GPL-3.0 (forks must stay open source); MPL-2.0 (changed VRKnob files must stay open, combining is free).
   - Whichever is chosen, contributions (including community profiles) are accepted under it ("inbound = outbound" line in the contribution guide).
+- **2026-11-15:** **Licence on hold** (user). New issue: **ToLiss A321** (`xp12_files/ToLissA321_V1p8/`, `a321.acf`) "has lots of hidden controls". Offline analysis (no ToLiss `Log.txt` yet):
+  - **Manipulators:** only `cockpit_INN.obj` has manipulators (201; the other 52 objects are visual only). VRKnob builds 152 controls (121 visible). They cover rotaries, sliders, the FCU knobs (turn only), ACPs, RMPs, seats, tiller, sidesticks and windows. Self-test: 114/121 picked.
+  - **Hidden controls are correct:** the 31 hidden ones are aircraft options (CPDLC, LR/XLR fuel panel, old IRS panel, RMP3, gravity gear, paper stack). `1-sim/vrManipsVisible` (75 hide ANIMs) and `1-sim/fus` are not real datarefs (read as 0, never hide); `ckpt/panelsCheck` only rotates panels.
+  - **The real gap: all pushbuttons are invisible to VRKnob.** Overhead, FCU push/pull, ECAM control panel, MCDU, glareshield and pedestal buttons have no OBJ manipulator. They are `ATTR_cockpit` geometry (215 blocks): X-Plane turns a click on it into a 2D panel pixel (`sim/graphics/view/click_3d_x/y_pixels`), and the ToLiss plugin hit-tests that in its compiled code. The 3D panel only has 5 big `gen_trigger` regions (EFB, IACP → `AirbusFBW/EFBTrigger`, `IACPTrigger`). There is no click API to emulate.
+  - **What exists to build on:**
+    - ToLiss creates about 2,300 commands and datarefs: `toliss_airbus/aircondcommands/Pack1Toggle`, `…/lightcommands/…`, `…/eleccommands/…`, and `AirbusFBW/PushAltitude|PullAltitude|PushHDGSel|PullHDGSel|PushSPDSel|PullSPDSel|PushVSSel|PullVSSel`, …
+    - The visual parts animate with `ckpt/pushbutton/N`, `ckpt/oh/…/anim` and cover datarefs (348 distinct `ckpt/` datarefs in `knobs.obj` / `lamps.obj`).
+  - **Possible ways forward (proposed to the user):**
+    1. FCU push/pull via a ToLiss community profile (bindings on the existing FCU knob controls). This works with today's code.
+    2. New feature **"added controls"**: look at a spot and choose "Add control here". VRKnob puts a target at the gaze hit point on the panel surface and opens the editor; you name it and bind push/pull/turn to commands. It is stored in the profile (`"add": {"at": [x,y,z], "radius": r}`). This is general for every aircraft whose plugin handles clicks itself.
+    3. Possibly seed candidate positions from the animated visual parts without a manipulator, so they can be picked in the list instead of placed by gaze.
+- **2026-11-16:** User chose "added controls + profile". Symptom (user): ADIRS knobs etc. listed as "(hidden)"; the editor's ring sits on the knob, but looking at it highlights nothing; pushbuttons never highlight.
+  - **Cause:** `1-sim/…`, `anim/…` and `ckpt/…` are real SASL datarefs, not exporter junk. `1-sim/vrManipsVisible` is 1 in VR and hides 75 of the 201 manipulators (ToLiss handles VR clicks itself). Offline with that value: 21 of 152 controls visible. This is presumed; a snapshot will confirm it.
+  - The occlusion scene was built once with the load-time values. SASL datarefs created later stayed at 0 for the scene: for ToLiss, `ObjectKill`, `SpecialCabinKillArray`, `ObjectInhibit` and the panel-variant datarefs could leave wrong panel geometry in the scene.
+- **2026-11-16:** **Plugin-driven cockpits built** (102 tests pass, `./build.sh all` clean; not yet tested in the sim).
+  - **Diagnostics snapshot:**
+    - Command `vrknob/snapshot` (menu **Write diagnostics snapshot**) writes `diagnostics/<acf>_<time>.txt`: version, acf, head pose, the values of all referenced datarefs, and the missing ones (`core/snapshot.{h,cpp}`).
+    - `obj8dump <acf> --snapshot <file>` rebuilds with those values; the head pose becomes `--gaze`.
+    - `full_version()` moved to `xplane/src/log.{h,cpp}`.
+  - **Profile `dataref_values`** (root): VRKnob uses these values instead of the sim's (build, `update_dynamic`, scene check). Logged at load.
+  - **Scene refresh:**
+    - `Cockpit::scene_chains` (object, chain, visibility at build, nearby triangles) and `scene_refs`. A chain is hideable when it has hide/show ops or its object has a hide dataref. Hidden objects' chains are now recorded too (previously skipped).
+    - `scene_visibility_changes()` returns how many nearby triangles changed visibility.
+    - The plugin checks every 2 s and rebuilds when ≥ 200 triangles changed in two consecutive checks, at most every 30 s and not while locked or editing. Log: `scene: N triangles … changed visibility …: rebuilding`.
+    - Annunciator lamps (C172 `bus_volts` 118 tris, Zibo warnings) stay under the threshold.
+  - **Added controls** (`"add": {"at": [x, y, z], "radius": r}` + `label`; implied match `"added"`):
+    - One part without manipulator (`object = manip = -1`, kind Push, an icosphere of 80 hotspot triangles), appended after the manipulator controls; static, visible, a normal gaze target.
+    - `part_manip()` gives an empty manipulator, so they do nothing by default; bindings work as usual.
+    - Highlight: the sphere, inflated, without a chain. Not in the template. Upsert keeps them even with a default config; `same_key` treats an entry with `add` as match `added`. Positions are rounded to 0.1 mm.
+    - New setting `added_control_radius_m` (0.012 m; settings window, Gaze tab).
+    - Plugin:
+      - `vrknob/add_control` (menu **Add control where I look...**): the gaze ray (past `occlusion_near_m`) meets the scene, or else the gazed hotspot. It writes the entry "Added N" at once, rebuilds, then opens the editor on it.
+      - Editor for added controls: header "(added control)" + **rename** (keyboard; the label is the identity: remove + write under the new label, rebuild, reopen), **delete control** (removes the entry, rebuilds).
+  - **ToLiss community profile** `profiles/community/a321.json` (+ identical `a321_StdDef.json`, same cockpit OBJ):
+    - `dataref_values` `1-sim/vrManipsVisible: 0`;
+    - FCU SPD/HDG/ALT/VS: turn = `sim/autopilot/airspeed_up/down`, `heading_up/down`, `altitude_up/down`, `vertical_speed_up/down`; push/pull = `AirbusFBW/Push…/Pull…` (SPDSel, HDGSel, Altitude, VSSel);
+    - baro `step` 0.01 inHg (model: 0.5);
+    - ND range/mode and the ADIRS selectors `step` 1.
+    - Offline in the simulated VR state: 121/152 visible, 13 entries → 16 controls, no warnings.
+  - Tests: snapshot round trip; scene check + `dataref_values` (C172); added controls (parse, gaze pick, bindings, highlight, template, upsert/remove, editor); every community profile parses without warnings.
+  - **Test protocol (ToLiss A321, VR):**
+    1. Install `dist/VRKnob/`. If there is an own `profiles/a321.json`, rename it so that the community profile loads. Load the A321.
+    2. Log: `profile community/a321.json: loaded`, `VRKnob uses 1-sim/vrManipsVisible = 0 (dataref_values)`. Possibly `scene: … rebuilding` a few seconds after the load.
+    3. Look at the ADIRS knobs, a wiper knob, the ND range knob and the FCU knobs: they highlight. ADIRS / ND go one position per click. FCU: turn changes SPD/HDG/ALT/VS, push = managed, pull = selected. Baro in small steps.
+    4. Look at a knob that doesn't react and run **Write diagnostics snapshot**.
+    5. Look at the PACK 1 pushbutton and choose **Add control where I look...**: the editor opens for "Added 1". **rename** → "PACK 1". Select `push`, **type command** → `toliss_airbus/aircondcommands/Pack1Toggle`. Close, look at it, press push: PACK 1 toggles.
+    6. **Edit all controls**: "PACK 1" is listed. Reopen its editor and check that **delete control** works (then add it again if you want).
+    7. Desktop (no VR): the knobs still work.
+    8. Zibo or C172: no `scene: … rebuilding` loops in the log; smoke tests still pass.
+    9. Send `Log.txt`, the snapshot from `diagnostics/` and `profiles/a321.json`.
 ---
 
 ## 1. Goal

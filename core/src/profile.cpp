@@ -3,6 +3,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <format>
 
 namespace vrknob {
@@ -103,10 +104,20 @@ ojson binding_json(const InputBinding& b) {
 }
 
 /// Keys of an entry, in a stable order (bindings in slot order).
+/// 0.1 mm precision for positions (keeps the profile readable).
+double round_m(double v) { return std::round(v * 10000.0) / 10000.0; }
+
 ojson entry_json(const ProfileEntry& e) {
     ojson j = ojson::object();
     if (!e.label.empty()) j["label"] = e.label;
-    if (!e.match.empty()) j["match"] = e.match;
+    if (e.add) { // identified by "add" + label; "match" is implied
+        ojson a = ojson::object();
+        a["at"] = ojson::array({round_m(e.add->at[0]), round_m(e.add->at[1]), round_m(e.add->at[2])});
+        if (e.add->radius > 0) a["radius"] = round_m(e.add->radius);
+        j["add"] = a;
+    } else if (!e.match.empty()) {
+        j["match"] = e.match;
+    }
     if (!e.object.empty()) j["object"] = e.object;
     const ControlConfig& c = e.config;
     if (c.ignore) j["ignore"] = true;
@@ -130,8 +141,10 @@ ojson entry_json(const ProfileEntry& e) {
 }
 
 bool same_key(const ojson& j, const std::string& label, const std::string& match, const std::string& object) {
+    if (!j.is_object()) return false;
     auto str = [&](const char* k) { return j.contains(k) && j[k].is_string() ? j[k].get<std::string>() : std::string(); };
-    return j.is_object() && str("label") == label && str("match") == match && str("object") == object;
+    const std::string m = j.contains("add") ? std::string(kAddedMatch) : str("match");
+    return str("label") == label && m == match && str("object") == object;
 }
 
 } // namespace
@@ -194,7 +207,7 @@ std::string upsert_profile_entries(std::string_view text, const std::vector<Prof
     ojson& list = root["controls"];
     for (const ProfileEntry& e : entries) {
         const ojson fresh = entry_json(e);
-        const bool keep = !config_is_default(e.config);
+        const bool keep = e.add || !config_is_default(e.config); // added controls stay until removed
         bool done = false;
         for (std::size_t i = 0; i < list.size(); ++i) {
             if (!same_key(list[i], e.label, e.match, e.object)) continue;
@@ -276,6 +289,18 @@ bool parse_profile(std::string_view text, Profile& out, std::vector<std::string>
                 else warnings.push_back("group_names \"" + k + "\": must be a string");
             }
     }
+    if (root.contains("dataref_values")) {
+        if (!root["dataref_values"].is_object()) warnings.emplace_back("\"dataref_values\" must be an object");
+        else
+            for (const auto& [k, v] : root["dataref_values"].items()) {
+                if (k.starts_with("_")) continue; // notes
+                const DataRef d = DataRef::parse(k);
+                if (d.empty() || d.is_command) warnings.push_back("dataref_values \"" + k + "\": not a dataref");
+                else if (v.is_number()) out.dataref_values[d.to_string()] = v.get<double>();
+                else if (v.is_boolean()) out.dataref_values[d.to_string()] = v.get<bool>() ? 1.0 : 0.0;
+                else warnings.push_back("dataref_values \"" + k + "\": must be a number");
+            }
+    }
     if (!root.contains("controls")) return true;
     if (!root["controls"].is_array()) {
         warnings.emplace_back("\"controls\" must be an array");
@@ -298,6 +323,21 @@ bool parse_profile(std::string_view text, Profile& out, std::vector<std::string>
             if (key == "match" || key == "label" || key == "object") {
                 if (!v.is_string()) err = "must be a string";
                 else (key == "match" ? e.match : key == "label" ? e.label : e.object) = v.get<std::string>();
+            } else if (key == "add") {
+                // {"at": [x, y, z], "radius": r}
+                AddedControl a;
+                const bool at_ok = v.is_object() && v.contains("at") && v["at"].is_array() && v["at"].size() == 3 &&
+                                   std::all_of(v["at"].begin(), v["at"].end(), [](const json& n) { return n.is_number(); });
+                if (!at_ok) err = "must be {\"at\": [x, y, z], \"radius\": r}";
+                else {
+                    for (std::size_t k = 0; k < 3; ++k) a.at[k] = v["at"][k].get<double>();
+                    if (v.contains("radius")) {
+                        if (v["radius"].is_number() && v["radius"].get<double>() >= 0) a.radius = v["radius"].get<double>();
+                        else err = "radius must be a number >= 0";
+                    }
+                    e.add = a;
+                }
+                if (!err.empty()) ok = false;
             } else if (key == "group") {
                 if (!v.is_string()) err = "must be a string";
                 else e.config.group = v.get<std::string>();
@@ -324,6 +364,13 @@ bool parse_profile(std::string_view text, Profile& out, std::vector<std::string>
                 warnings.push_back(std::format("{} \"{}\": {}", where, key, err));
                 if (key == "match" || key == "label" || key == "object") ok = false;
             }
+        }
+        if (e.add) {
+            if (e.label.empty()) {
+                warnings.push_back(where + ": an added control (\"add\") needs a \"label\", skipped");
+                continue;
+            }
+            e.match = kAddedMatch;
         }
         if (e.match.empty() && e.label.empty()) {
             warnings.push_back(where + ": needs \"match\" or \"label\", skipped");

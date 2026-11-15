@@ -350,3 +350,21 @@ TEST_CASE("profile paths: own profile first, then the community one") {
     CHECK(profile_to_load(p) == p.own);
     fs::remove_all(dir);
 }
+
+TEST_CASE("profile: every community profile parses without warnings") {
+    namespace fs = std::filesystem;
+    int n = 0;
+    for (const auto& f : fs::directory_iterator(VRKNOB_PROFILES_DIR)) {
+        if (f.path().extension() != ".json") continue;
+        ++n;
+        const auto text = read_text_file(f.path());
+        REQUIRE(text);
+        Profile p;
+        std::vector<std::string> w;
+        CAPTURE(f.path().filename().string());
+        CHECK(parse_profile(*text, p, w));
+        CHECK(w.empty());
+        CHECK_FALSE(p.entries.empty());
+    }
+    CHECK(n >= 4);
+}

@@ -11,7 +11,6 @@
 #include "log.h"
 #include "vrknob/paths.h"
 #include "vrknob/version.h"
-#include "vrknob_git.h"
 
 #include <XPLMDefs.h>
 #include <XPLMMenus.h>
@@ -33,12 +32,6 @@ namespace {
 constexpr const char* kName = "VRKnob";
 constexpr const char* kSignature = "vrknob.plugin";
 constexpr const char* kDescription = "Look at a cockpit control and turn it with your encoder.";
-
-/// "0.1.0 (4b03037)": version plus the git commit of the build ("-dirty" = uncommitted changes).
-std::string full_version() {
-    const std::string git = VRKNOB_GIT_DESCRIBE;
-    return std::string(vrknob::version_string()) + (git.empty() ? "" : " (" + git + ")");
-}
 
 XPLMFlightLoopID g_deferred_init = nullptr;
 XPLMFlightLoopID g_load_poll = nullptr;
@@ -137,7 +130,7 @@ float deferred_init_cb(float, float, int, void*) {
 PLUGIN_API int XPluginStart(char* outName, char* outSig, char* outDesc) {
     copy_out(outName, kName);
     copy_out(outSig, kSignature);
-    copy_out(outDesc, ("VRKnob " + full_version() + ". " + kDescription).c_str()); // shown in PluginAdmin
+    copy_out(outDesc, ("VRKnob " + vrknob::xp::full_version() + ". " + kDescription).c_str()); // shown in PluginAdmin
 
     enable_feature("XPLM_USE_NATIVE_PATHS");
     enable_feature("XPLM_USE_NATIVE_WIDGET_WINDOWS");
@@ -147,7 +140,7 @@ PLUGIN_API int XPluginStart(char* outName, char* outSig, char* outDesc) {
     int xplm_version = 0;
     XPLMHostApplicationID host{};
     XPLMGetVersions(&xplane_version, &xplm_version, &host);
-    vrknob::xp::log("version {} starting (X-Plane {}, XPLM {})", full_version(),
+    vrknob::xp::log("version {} starting (X-Plane {}, XPLM {})", vrknob::xp::full_version(),
                     xplane_version, xplm_version);
 
     XPLMCreateFlightLoop_t params{};
@@ -169,7 +162,7 @@ PLUGIN_API int XPluginStart(char* outName, char* outSig, char* outDesc) {
     XPLMAppendMenuSeparator(g_menu);
     g_headprobe = std::make_unique<vrknob::xp::HeadProbe>(g_menu);
     XPLMAppendMenuSeparator(g_menu);
-    const int about = XPLMAppendMenuItem(g_menu, ("VRKnob " + full_version()).c_str(), nullptr, 0);
+    const int about = XPLMAppendMenuItem(g_menu, ("VRKnob " + vrknob::xp::full_version()).c_str(), nullptr, 0);
     XPLMEnableMenuItem(g_menu, about, 0); // information only
     return 1;
 }

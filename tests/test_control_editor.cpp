@@ -3,10 +3,13 @@
 #include "vrknob/actuator.h"
 #include "vrknob/control_editor.h"
 #include "vrknob/profile.h"
+#include "vrknob/resolver.h"
+#include "vrknob/cockpit.h"
 
 #include <doctest/doctest.h>
 
 #include <filesystem>
+#include <format>
 
 using namespace vrknob;
 
@@ -326,4 +329,92 @@ TEST_CASE("control list: ignore all / activate all act on the shown controls" *
     click_list(list, cp, button(ListAction::ActivateAll));
     click_list(list, cp, button(ListAction::Down));
     CHECK(list.armed == 0);
+}
+
+TEST_CASE("added controls: profile, gaze target, bindings, editor (C172)" *
+          doctest::skip(!std::filesystem::exists(VRKNOB_XP12_FILES_DIR "/Cessna 172 SP/Cessna_172SP.acf"))) {
+    AircraftModel model;
+    REQUIRE_FALSE(load_aircraft(VRKNOB_XP12_FILES_DIR "/Cessna 172 SP/Cessna_172SP.acf", model));
+    const Settings s;
+    const Cockpit plain = build_cockpit(model, zero_value, s);
+    // A spot on the panel: where a ray from the pilot eye, forward and a bit down, meets the scene.
+    const Ray ray{plain.pilot_eye, normalize(Vec3{0.1, -0.35, -1})};
+    const auto h = plain.scene.raycast(ray);
+    REQUIRE(h);
+    const Vec3 at = ray.origin + ray.dir * h->t;
+
+    const std::string text = std::format(R"({{"controls": [
+        {{"label": "My button", "add": {{"at": [{}, {}, {}]}}, "push": {{"command": "sim/lights/landing_lights_toggle"}}}},
+        {{"add": {{"at": [0, 0, 0]}}}},
+        {{"label": "bad", "add": {{"at": [1, 2]}}}}]}})",
+                                         at.x, at.y, at.z);
+    Profile p;
+    std::vector<std::string> w;
+    REQUIRE(parse_profile(text, p, w));
+    CHECK(w.size() == 2); // no label; bad "at"
+    REQUIRE(p.entries.size() == 1);
+    CHECK(p.entries[0].match == kAddedMatch);
+
+    const Cockpit cp = build_cockpit(model, zero_value, s, &p);
+    REQUIRE(cp.controls.size() == plain.controls.size() + 1);
+    const int ci = static_cast<int>(cp.controls.size()) - 1;
+    const Control& c = cp.controls.back();
+    CHECK(c.label == "My button");
+    REQUIRE(c.added);
+    CHECK(c.bounds.radius == doctest::Approx(s.added_control_radius_m));
+    CHECK(cp.warnings.empty() == plain.warnings.empty()); // "selects no control" is not reported
+
+    // Gaze: looking at the spot picks the added control.
+    TargetResolver r(cp, s);
+    CHECK(r.resolve(ray).control == ci);
+
+    // Inputs: only the bound ones do something.
+    const auto push = plan_button(c, model, Button::Push, true, zero_value);
+    REQUIRE(push.size() == 1);
+    CHECK(push[0].kind == Action::Kind::CommandBegin);
+    CHECK(push[0].command == "sim/lights/landing_lights_toggle");
+    CHECK(plan_button(c, model, Button::Pull, true, zero_value).empty());
+    CHECK(plan_input(c, model, Channel::Primary, Input::Cw, ConcentricPrimary::Outer, -1, zero_value).empty());
+
+    // Highlight: the sphere, no animation; not in the template.
+    const auto hg = highlight_groups(cp, model, static_cast<std::size_t>(ci), 1.1, 0.002);
+    REQUIRE(hg.size() == 1);
+    CHECK(hg[0].chain.empty());
+    CHECK(profile_template(cp, model, "x.acf").find("My button") == std::string::npos);
+
+    // Profile round trip: written with "add", no "match"; upsert keeps one entry, even with a default config.
+    ProfileEntry e = control_entry(cp, ci);
+    REQUIRE(e.add);
+    e.config = ControlConfig{};
+    std::string t = upsert_profile_entry(text, e, "about");
+    CHECK(t.find("\"match\": \"added\"") == std::string::npos);
+    Profile p2;
+    REQUIRE(parse_profile(t, p2, w));
+    REQUIRE(p2.entries.size() == 1);
+    CHECK(p2.entries[0].add);
+    CHECK(p2.entries[0].config.inputs[4].kind == InputBinding::Kind::Default);
+    const auto removed = remove_profile_entry(t, "My button", std::string(kAddedMatch), "");
+    REQUIRE(removed);
+    Profile p3;
+    REQUIRE(parse_profile(*removed, p3, w));
+    CHECK(p3.entries.empty());
+
+    // Editor: rename button; "delete control" leaves the config alone and asks the plugin.
+    ControlEditor ed = open_editor(cp, model, ci);
+    REQUIRE(ed.add);
+    const auto items = editor_page(ed, s, -1);
+    auto run = [&](EditorAction a) {
+        return std::find_if(items.begin(), items.end(), [&](const UiItem& it) {
+            return it.kind == UiItem::Kind::Run && it.group == static_cast<int>(a);
+        });
+    };
+    REQUIRE(run(EditorAction::Rename) != items.end());
+    REQUIRE(run(EditorAction::Remove) != items.end());
+    CHECK(run(EditorAction::Remove)->text == "delete control");
+    const ControlConfig before = ed.config;
+    const EditorClick del = click_editor(ed, s, *run(EditorAction::Remove));
+    CHECK(del.action == EditorAction::Remove);
+    CHECK_FALSE(del.changed);
+    CHECK(ed.config.inputs[4].kind == before.inputs[4].kind);
+    CHECK(click_editor(ed, s, *run(EditorAction::Rename)).action == EditorAction::Rename);
 }

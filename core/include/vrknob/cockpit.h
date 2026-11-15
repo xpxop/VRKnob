@@ -11,6 +11,7 @@
 #include "vrknob/raycast.h"
 #include "vrknob/settings.h"
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -70,7 +71,13 @@ struct Control {
     int push = -1;     ///< part driven by vrknob/push, -1 if none
     ControlConfig config; ///< from the aircraft profile (defaults otherwise)
     bool visible = true;  ///< any part visible
+    /// Added control (profile "add"): one part without manipulator (object = manip = -1), a sphere
+    /// of hotspot triangles; does nothing unless its inputs are bound.
+    std::optional<AddedControl> added;
 };
+
+/// The manipulator of a part; an empty one (no type, commands or datarefs) for added controls.
+const Manipulator& part_manip(const AircraftModel& model, const ControlPart& part);
 
 /// Merges parts into controls when
 ///  - their centres coincide (closer than half the smaller radius), or
@@ -100,6 +107,21 @@ struct Cockpit {
     std::vector<Triangle> dynamic_tris;               ///< visible posed triangles of dynamic parts
     std::vector<std::uint32_t> dynamic_ids;           ///< payload per triangle (encode_hotspot)
     TriangleBvh scene;    ///< payload: object index
+    /// Static scene geometry that can be hidden (object hide dataref, hide/show in a non-moving
+    /// chain), with its visibility at build time. The scene is not re-posed at runtime: the plugin
+    /// checks scene_visibility_changes() every few seconds and rebuilds the cockpit when enough
+    /// nearby geometry appeared or disappeared (aircraft plugins that create or set these datarefs
+    /// after the aircraft loaded, aircraft options switched in flight).
+    struct SceneChain {
+        int object = 0, chain = 0;
+        bool visible = true;
+        int tris = 0; ///< triangles near the pilot
+    };
+    std::vector<SceneChain> scene_chains;
+    std::vector<DataRef> scene_refs; ///< the datarefs scene_chains depend on (to sample)
+    /// Dataref values fixed by the profile ("dataref_values"); they replace the sim's values.
+    std::map<std::string, double> value_overrides;
+    std::vector<std::pair<std::size_t, double>> dynamic_overrides; ///< (index in dynamic_refs, value)
     Vec3 cg_offset;       ///< OBJ = aircraft (CG) frame + cg_offset
     Vec3 pilot_eye;       ///< OBJ frame (acf _pe_xyz)
     std::vector<std::string> warnings;
@@ -128,6 +150,10 @@ std::vector<DataRef> referenced_datarefs(const AircraftModel& model);
 /// hotspot triangles and are skipped by the resolver.
 Cockpit build_cockpit(const AircraftModel& model, const ValueFn& values, const Settings& settings,
                       const Profile* profile = nullptr);
+
+/// Number of scene triangles (near the pilot) whose visibility differs between `values` and the
+/// build. Main-thread cheap: only hide/show evaluation of the recorded scene chains.
+int scene_visibility_changes(const Cockpit& cockpit, const AircraftModel& model, const ValueFn& values);
 
 /// Re-poses the dynamic parts for new dataref values (aligned with `cockpit.dynamic_refs`; command
 /// references carry their pressed state 0/1). Only parts whose inputs changed are recomputed.

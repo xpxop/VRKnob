@@ -146,6 +146,7 @@ ControlEditor open_editor(const Cockpit& cockpit, const AircraftModel& model, in
     e.match = key.match;
     e.config = key.config;
     e.original = e.config;
+    e.add = c.added;
 
     // Everything the model offers for this control.
     std::vector<InputBinding> offered;
@@ -161,7 +162,7 @@ ControlEditor open_editor(const Cockpit& cockpit, const AircraftModel& model, in
     }
     for (const auto& p : c.parts) {
         const Manipulator& m =
-            model.objects[static_cast<std::size_t>(p.object)].obj.manips[static_cast<std::size_t>(p.manip)];
+            part_manip(model, p);
         for (const auto& cmd : m.commands) {
             if (cmd.empty()) continue;
             InputBinding b;
@@ -209,6 +210,7 @@ ProfileEntry control_entry(const Cockpit& cockpit, int control) {
     p.match = c.parts[static_cast<std::size_t>(c.primary >= 0 ? c.primary : 0)].signature;
     p.config = c.config;
     p.config.from_profile = false;
+    p.add = c.added;
     return p;
 }
 
@@ -218,6 +220,7 @@ ProfileEntry editor_entry(const ControlEditor& e) {
     p.match = e.match;
     p.object = e.object;
     p.config = e.config;
+    p.add = e.add;
     return p;
 }
 
@@ -253,9 +256,19 @@ std::vector<UiItem> editor_page(const ControlEditor& e, const Settings& g, int h
         items.push_back(std::move(t));
     }
     const bool in_file = !config_is_default(e.config);
-    items.push_back({UiItem::Kind::Label,
-                     {kMargin, kHeaderTop, kEditorWidth - kMargin, kHeaderTop + 22},
-                     fit(e.title, 48) + (in_file ? "   (profile entry, saved automatically)" : "   (model defaults)")});
+    if (e.add) { // added control: rename button in the header
+        items.push_back({UiItem::Kind::Label,
+                         {kMargin, kHeaderTop, kEditorWidth - kMargin - 104, kHeaderTop + 22},
+                         fit(e.title, 40) + "   (added control)"});
+        UiItem rn{UiItem::Kind::Run, {kEditorWidth - kMargin - 100, kHeaderTop, kEditorWidth - kMargin, kHeaderTop + 22},
+                  "rename"};
+        rn.group = static_cast<int>(EditorAction::Rename);
+        items.push_back(std::move(rn));
+    } else {
+        items.push_back({UiItem::Kind::Label,
+                         {kMargin, kHeaderTop, kEditorWidth - kMargin, kHeaderTop + 22},
+                         fit(e.title, 48) + (in_file ? "   (profile entry, saved automatically)" : "   (model defaults)")});
+    }
     std::string help = "Look at a control and press vrknob/edit (or use the menu) to edit another one.";
     int y = kRowsTop;
     auto row = [&](int id, const std::string& label, int label_r, const std::string& value, bool changed,
@@ -311,7 +324,7 @@ std::vector<UiItem> editor_page(const ControlEditor& e, const Settings& g, int h
     };
     if (page == 0) action(0, EditorAction::Type, "type command");
     action(1, EditorAction::Undo, "undo changes");
-    action(2, EditorAction::Remove, "remove entry");
+    action(2, EditorAction::Remove, e.add ? "delete control" : "remove entry");
     action(3, EditorAction::Close, "close");
     items.push_back({UiItem::Kind::Help, {kMargin, kHelpTop, kEditorWidth - kMargin, kHelpTop + 22}, help});
     return items;
@@ -328,8 +341,17 @@ EditorClick click_editor(ControlEditor& e, const Settings& g, const UiItem& item
         switch (static_cast<EditorAction>(item.group)) {
         case EditorAction::Type: res.action = EditorAction::Type; return res;
         case EditorAction::Close: res.action = EditorAction::Close; return res;
+        case EditorAction::Rename:
+            if (e.add) res.action = EditorAction::Rename;
+            return res;
+        case EditorAction::Remove:
+            if (e.add) { // the plugin deletes the control (profile entry + rebuild)
+                res.action = EditorAction::Remove;
+                return res;
+            }
+            e.config = ControlConfig{};
+            break;
         case EditorAction::Undo: e.config = e.original; break;
-        case EditorAction::Remove: e.config = ControlConfig{}; break;
         default: return res;
         }
         res.changed = true;

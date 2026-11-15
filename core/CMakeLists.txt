@@ -31,7 +31,8 @@ add_library(vrknob_core STATIC
     src/groups.cpp
     src/encoder.cpp
     src/vrconfig.cpp
-    src/axis.cpp)
+    src/axis.cpp
+    src/snapshot.cpp)
 add_library(vrknob::core ALIAS vrknob_core)
 
 target_include_directories(vrknob_core PUBLIC

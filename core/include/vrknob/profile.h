@@ -87,17 +87,31 @@ struct ControlConfig {
     bool from_profile = false;  ///< set when a profile entry selected this control
 };
 
+/// An added control ("add" in a profile entry): a gaze target VRKnob creates where the aircraft has
+/// no manipulator, e.g. the ToLiss pushbuttons, which the aircraft plugin handles itself. It does
+/// nothing by default; its inputs are bound to commands or datarefs like any other control.
+struct AddedControl {
+    std::array<double, 3> at{}; ///< centre, OBJ/cockpit frame (metres), as obj8dump prints centres
+    double radius = 0;          ///< metres; 0 = Settings::added_control_radius_m
+};
+inline constexpr std::string_view kAddedMatch = "added"; ///< "match" (signature) of added controls
+
 struct ProfileEntry {
-    std::string match;  ///< manipulator signature, may be empty
+    std::string match;  ///< manipulator signature, may be empty ("added" for added controls)
     std::string label;  ///< exact part label, may be empty
     std::string object; ///< substring of the OBJ file name, may be empty
     ControlConfig config;
+    std::optional<AddedControl> add; ///< set: this entry creates the control (needs a label)
     int index = 0;      ///< position in the file (for messages)
 };
 
 struct Profile {
     std::vector<ProfileEntry> entries;
     std::map<std::string, std::string> group_names; ///< automatic group title -> user name
+    /// "dataref_values": values VRKnob uses instead of the sim's for hide/show and posing (by
+    /// DataRef::to_string()), e.g. {"1-sim/vrManipsVisible": 0} keeps the ToLiss manipulators that
+    /// the aircraft hides in VR targetable.
+    std::map<std::string, double> dataref_values;
 };
 
 /// Parses a profile. Problems are appended to `warnings`; bad entries are skipped, not fatal.

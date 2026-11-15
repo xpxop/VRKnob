@@ -18,6 +18,7 @@
 #include "vrknob/resolver.h"
 #include "vrknob/settings.h"
 #include "vrknob/settings_io.h"
+#include "vrknob/snapshot.h"
 
 #include <XPLMCamera.h>
 #include <XPLMDataAccess.h>
@@ -40,6 +41,7 @@
 #include <map>
 #include <optional>
 #include <unordered_map>
+#include <utility>
 #include <string>
 #include <vector>
 
@@ -281,6 +283,9 @@ struct Controller::Impl {
     fs::path plugin_dir; ///< <X-Plane>/Resources/plugins/VRKnob
     std::shared_ptr<const AircraftModel> last_model; ///< for vrknob/reload
     XPLMCommandRef cmd_reload = nullptr;
+    XPLMCommandRef cmd_snapshot = nullptr;
+    XPLMCommandRef cmd_add = nullptr;
+    std::string edit_after_build; ///< label of an added control whose editor opens after the rebuild
     XPLMCommandRef cmd_settings = nullptr; ///< vrknob/settings: settings window
     std::unique_ptr<SettingsWindow> settings_window;
     double save_due = -1;    ///< elapsed time at which to write settings.json (-1 = nothing pending)
@@ -333,6 +338,13 @@ struct Controller::Impl {
     std::vector<DynReader> dyn_readers;
     std::unique_ptr<double[]> cmd_state; ///< pressed state per reader (stable addresses for refcons)
     std::vector<double> dyn_values;
+    // Scene refresh (Cockpit::scene_chains): checked every kSceneCheckS; a rebuild needs the same
+    // change in two checks, >= kSceneMinTris triangles and kSceneMinGapS since the last one.
+    static constexpr float kSceneCheckS = 2.0f, kSceneMinGapS = 30.0f;
+    static constexpr int kSceneMinTris = 200;
+    float scene_check_at = 0, scene_rebuilt_at = -1e9f;
+    int scene_changed_before = 0;
+    void check_scene(float now);
     float dyn_retry_at = 0;  ///< next lookup of still-missing inputs (xlua creates them late)
     int dyn_missing = 0;
     double stat_dyn_sum_us = 0;
@@ -437,10 +449,16 @@ struct Controller::Impl {
     void release_pressed();
     void log_lock_change(const char* why);
     [[nodiscard]] const Manipulator& manipulator(const ControlPart& p) const {
-        return model->objects[static_cast<std::size_t>(p.object)].obj.manips[static_cast<std::size_t>(p.manip)];
+        return part_manip(*model, p);
     }
 
     static int command_cb(XPLMCommandRef cmd, XPLMCommandPhase phase, void* refcon);
+    /// vrknob/snapshot: writes <plugin>/diagnostics/<acf>_<time>.txt (core/snapshot.h).
+    void write_snapshot();
+    /// vrknob/add_control: adds a control where the gaze meets the cockpit (profile "add").
+    void add_control();
+    void delete_added(const ControlEditor& ed);
+    void rename_added(const ControlEditor& ed, const std::string& label);
     static float pre_cb(float, float, int, void* refcon);
     static float post_cb(float, float, int, void* refcon);
 };
@@ -482,6 +500,12 @@ Controller::Impl::Impl(XPLMMenuID m) : menu(m) {
     XPLMRegisterCommandHandler(cmd_edit, command_cb, 1, this);
     cmd_edit_all = XPLMCreateCommand("vrknob/edit_all", "VRKnob: open/close the list of all controls of this aircraft");
     XPLMRegisterCommandHandler(cmd_edit_all, command_cb, 1, this);
+    cmd_add = XPLMCreateCommand("vrknob/add_control",
+                                "VRKnob: add a control where you look (for buttons the aircraft handles itself)");
+    XPLMRegisterCommandHandler(cmd_add, command_cb, 1, this);
+    cmd_snapshot = XPLMCreateCommand("vrknob/snapshot",
+                                     "VRKnob: write a diagnostics snapshot (dataref values, head pose) for bug reports");
+    XPLMRegisterCommandHandler(cmd_snapshot, command_cb, 1, this);
     cmd_trace = XPLMCreateCommand("vrknob/encoder_trace", "VRKnob: encoder trace on/off (logs raw turn command timing)");
     cmd_mark = XPLMCreateCommand("vrknob/encoder_mark", "VRKnob: write a numbered marker into the encoder trace");
     XPLMRegisterCommandHandler(cmd_trace, command_cb, 1, this);
@@ -522,11 +546,13 @@ Controller::Impl::Impl(XPLMMenuID m) : menu(m) {
         XPLMAppendMenuItemWithCommand(menu, "Settings...", cmd_settings);
         XPLMAppendMenuItemWithCommand(menu, "Edit looked-at control...", cmd_edit);
         XPLMAppendMenuItemWithCommand(menu, "Edit all controls for this aircraft...", cmd_edit_all);
+        XPLMAppendMenuItemWithCommand(menu, "Add control where I look...", cmd_add);
         XPLMAppendMenuItemWithCommand(menu, "Reload settings and profile", cmd_reload);
         item_trace = XPLMAppendMenuItemWithCommand(menu, "Encoder trace", cmd_trace);
         XPLMAppendMenuItemWithCommand(menu, "Encoder trace: mark", cmd_mark);
         XPLMAppendMenuItemWithCommand(menu, "Learn axis for cw/ccw", cmd_learn[0]);
         XPLMAppendMenuItemWithCommand(menu, "Learn axis for cw2/ccw2", cmd_learn[1]);
+        XPLMAppendMenuItemWithCommand(menu, "Write diagnostics snapshot", cmd_snapshot);
         update_menu();
     }
 
@@ -565,7 +591,7 @@ Controller::Impl::Impl(XPLMMenuID m) : menu(m) {
 Controller::Impl::~Impl() {
     if (pending.valid()) pending.wait();
     clear_aircraft();
-    for (auto* c : {cmd_toggle, cmd_hold, cmd_mode, cmd_reload, cmd_settings, cmd_edit, cmd_edit_all, cmd_trace, cmd_mark, cmd_learn[0], cmd_learn[1]})
+    for (auto* c : {cmd_toggle, cmd_hold, cmd_mode, cmd_reload, cmd_snapshot, cmd_add, cmd_settings, cmd_edit, cmd_edit_all, cmd_trace, cmd_mark, cmd_learn[0], cmd_learn[1]})
         XPLMUnregisterCommandHandler(c, command_cb, 1, this);
     for (const auto& ic : input_cmds) XPLMUnregisterCommandHandler(ic.ref, command_cb, 1, this);
     if (pre_loop) XPLMDestroyFlightLoop(pre_loop);
@@ -642,6 +668,21 @@ void Controller::Impl::apply_model(std::shared_ptr<const AircraftModel> new_mode
                          plugin_dir / "profiles" / "templates" / (stem + ".json"));
 }
 
+void Controller::Impl::check_scene(float now) {
+    if (now < scene_check_at || cockpit->scene_chains.empty()) return;
+    scene_check_at = now + kSceneCheckS;
+    const int changed = scene_visibility_changes(*cockpit, *model, [](const DataRef& d) { return read_dataref(d); });
+    const int before = std::exchange(scene_changed_before, changed);
+    if (changed < kSceneMinTris || before < kSceneMinTris || now - scene_rebuilt_at < kSceneMinGapS) return;
+    if (lock.locked() || edited_control() >= 0 || pending_model) return; // not while turning / editing
+    log("scene: {} triangles near the pilot changed visibility since the cockpit was built (datarefs set by the "
+        "aircraft after loading, or an option switched): rebuilding",
+        changed);
+    scene_rebuilt_at = now;
+    scene_changed_before = 0;
+    pending_model = last_model;
+}
+
 void Controller::Impl::finish_prepare() {
     if (!pending.valid() ||
         pending.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
@@ -654,6 +695,10 @@ void Controller::Impl::finish_prepare() {
     if (p.cockpit->profile_entries > 0)
         log("profile: {} entries, {} controls configured, {} ignored", p.cockpit->profile_entries,
             p.cockpit->profile_matched, p.cockpit->profile_ignored);
+    for (const auto& [k, v] : p.cockpit->value_overrides)
+        log("profile: VRKnob uses {} = {:g} (dataref_values), not the sim's value", k, v);
+    scene_changed_before = 0;
+    scene_check_at = XPLMGetElapsedTime() + kSceneCheckS;
     log("cockpit built in {:.0f} ms: {} controls, {} hotspot / {} scene triangles", p.ms,
         p.cockpit->controls.size(), p.cockpit->hotspots.size(), p.cockpit->scene.size());
     cockpit = p.cockpit;
@@ -661,6 +706,12 @@ void Controller::Impl::finish_prepare() {
     check_profile_refs();
     setup_dynamic();
     resolver = std::make_unique<TargetResolver>(*cockpit, settings);
+    if (!edit_after_build.empty()) { // a control was just added or renamed: edit it
+        for (std::size_t i = 0; i < cockpit->controls.size(); ++i)
+            if (cockpit->controls[i].added && cockpit->controls[i].label == edit_after_build && editor_window)
+                editor_window->open(open_editor(*cockpit, *model, static_cast<int>(i)), vr_enabled.geti() != 0);
+        edit_after_build.clear();
+    }
     dir_rel = p.dir_rel;
     highlight_files = std::move(p.highlight_files);
     highlight_objs.assign(highlight_files.size(), {nullptr, nullptr});
@@ -757,6 +808,7 @@ void Controller::Impl::update() {
         ~InfoOnExit() { self->update_info(now); }
     } info_on_exit{this, now};
 
+    if (cockpit && model) check_scene(now);
     if (cockpit && model && (targeting() || lock.locked())) { // moving parts: hit tests and the ring
         const auto td = std::chrono::steady_clock::now();
         read_dynamic();
@@ -1341,7 +1393,75 @@ void Controller::Impl::toggle_editor() {
 }
 
 void Controller::Impl::on_editor_changed(const EditorClick& r) {
-    apply_entry(editor_entry(editor_window->editor()), r.rebuild);
+    const ControlEditor& ed = editor_window->editor();
+    if (ed.add && r.action == EditorAction::Remove) return delete_added(ed);
+    if (ed.add && r.action == EditorAction::Rename) return rename_added(ed, r.text);
+    apply_entry(editor_entry(ed), r.rebuild);
+}
+
+void Controller::Impl::add_control() {
+    if (!cockpit || !model || !last_model) {
+        log("ADD: no aircraft cockpit yet");
+        return;
+    }
+    // Where the gaze meets the cockpit: the visible surface (past the near zone: own seat), else a hotspot.
+    const Vec3 head{head_x.get(), head_y.get(), head_z.get()};
+    const Ray r = gaze_ray(head, head_psi.get(), head_the.get(), cockpit->cg_offset);
+    const Ray past_near{r.origin + r.dir * settings.occlusion_near_m, r.dir};
+    std::optional<Vec3> at;
+    if (const auto h = cockpit->scene.raycast(past_near)) at = past_near.origin + past_near.dir * h->t;
+    else if (gaze.hit) at = *gaze.hit;
+    if (!at) {
+        log("ADD: look at a panel (the gaze meets no cockpit surface)");
+        return;
+    }
+    std::string label;
+    for (int n = 1; label.empty(); ++n) {
+        const std::string l = std::format("Added {}", n);
+        if (std::none_of(cockpit->controls.begin(), cockpit->controls.end(), [&](const Control& c) { return c.label == l; }))
+            label = l;
+    }
+    ProfileEntry e;
+    e.label = label;
+    e.match = kAddedMatch;
+    e.add = AddedControl{{at->x, at->y, at->z}, 0};
+    if (!pending_entries.empty()) save_profile_entry();
+    if (!write_profile([&](const std::string& text, const std::string& about) {
+            return upsert_profile_entry(text, e, about);
+        }))
+        return;
+    log("ADD control \"{}\" at ({:.4f}, {:.4f}, {:.4f}); bind its inputs in the editor", label, at->x, at->y, at->z);
+    if (editor_window) editor_window->close();
+    edit_after_build = label;
+    pending_model = last_model; // rebuild with the new control, then open its editor
+}
+
+void Controller::Impl::delete_added(const ControlEditor& ed) {
+    if (!pending_entries.empty()) save_profile_entry();
+    write_profile([&](const std::string& text, const std::string&) {
+        return remove_profile_entry(text, ed.label, std::string(kAddedMatch), "").value_or(text);
+    });
+    log("EDIT added control \"{}\" deleted", ed.label);
+    editor_window->close();
+    pending_model = last_model;
+}
+
+void Controller::Impl::rename_added(const ControlEditor& ed, const std::string& label) {
+    if (std::any_of(cockpit->controls.begin(), cockpit->controls.end(), [&](const Control& c) { return c.label == label; })) {
+        log("EDIT: a control named \"{}\" exists already", label);
+        return;
+    }
+    if (!pending_entries.empty()) save_profile_entry();
+    ProfileEntry e = editor_entry(ed);
+    write_profile([&](const std::string& text, const std::string& about) {
+        const std::string without = remove_profile_entry(text, ed.label, std::string(kAddedMatch), "").value_or(text);
+        e.label = label;
+        return upsert_profile_entry(without, e, about);
+    });
+    log("EDIT added control \"{}\" renamed to \"{}\"", ed.label, label);
+    editor_window->close();
+    edit_after_build = label;
+    pending_model = last_model;
 }
 
 void Controller::Impl::apply_entry(const ProfileEntry& entry, bool rebuild, bool quiet) {
@@ -1464,6 +1584,35 @@ bool Controller::Impl::write_profile(
     }
     log("profile: wrote {}", path.string());
     return true;
+}
+
+void Controller::Impl::write_snapshot() {
+    if (!last_model) {
+        log("snapshot: no aircraft loaded");
+        return;
+    }
+    Snapshot snap;
+    snap.version = full_version();
+    snap.acf = last_model->acf_path.generic_string();
+    snap.head = std::array<double, 5>{head_x.get(), head_y.get(), head_z.get(), head_psi.get(), head_the.get()};
+    for (const auto& d : referenced_datarefs(*last_model)) {
+        if (XPLMFindDataRef(d.name.c_str())) snap.values[d.to_string()] = read_dataref(d);
+        else snap.missing.push_back(d.to_string());
+    }
+    const auto t = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
+    const fs::path path = plugin_dir / "diagnostics" /
+                          std::format("{}_{:%Y%m%d-%H%M%S}.txt", last_model->acf_path.stem().string(), t);
+    std::error_code ec;
+    fs::create_directories(path.parent_path(), ec);
+    std::ofstream out(path, std::ios::binary);
+    out << snapshot_text(snap);
+    if (!out) {
+        log("snapshot: cannot write {}", path.string());
+        return;
+    }
+    log("snapshot: wrote {} ({} datarefs, {} missing; head {:.4f} {:.4f} {:.4f} {:.2f} {:.2f}; focus #{})",
+        path.string(), snap.values.size(), snap.missing.size(), (*snap.head)[0], (*snap.head)[1], (*snap.head)[2],
+        (*snap.head)[3], (*snap.head)[4], gaze.control);
 }
 
 void Controller::Impl::check_profile_refs() {
@@ -1705,6 +1854,14 @@ int Controller::Impl::command_cb(XPLMCommandRef cmd, XPLMCommandPhase phase, voi
     }
     if (cmd == self->cmd_settings) {
         if (self->settings_window) self->settings_window->toggle(self->vr_enabled.geti() != 0);
+        return 1;
+    }
+    if (cmd == self->cmd_snapshot) {
+        self->write_snapshot();
+        return 1;
+    }
+    if (cmd == self->cmd_add) {
+        self->add_control();
         return 1;
     }
     if (cmd == self->cmd_reload) {

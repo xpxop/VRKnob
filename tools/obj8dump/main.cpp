@@ -10,6 +10,8 @@
 //   obj8dump <aircraft.acf> --highlight N                   print the generated highlight OBJ of control N
 //   obj8dump <aircraft.acf> --groups                        control list groups (Area | Side | Name) and members
 //   add --profile <file.json> to --controls / --gaze to apply a profile
+//   add --snapshot <file> (written by vrknob/snapshot in the sim) to use the sim's dataref values;
+//            its head pose is used as --gaze unless one is given
 //
 // Coordinates are in the OBJ frame (metres, rest pose with all datarefs = 0).
 
@@ -21,6 +23,7 @@
 #include "vrknob/profile.h"
 #include "vrknob/obj8.h"
 #include "vrknob/paths.h"
+#include "vrknob/snapshot.h"
 
 #include <algorithm>
 #include <chrono>
@@ -40,6 +43,7 @@ namespace {
 
 void print(const std::string& s) { std::fputs(s.c_str(), stdout); }
 bool g_groups = false; ///< --groups
+ValueFn g_values = zero_value; // --snapshot
 
 std::string bindings(const Manipulator& m) {
     std::string s;
@@ -92,7 +96,7 @@ int dump_controls(const AircraftModel& model, const double* gaze, const Profile*
                   bool selftest, int explain) {
     const Settings settings;
     const auto t0 = std::chrono::steady_clock::now();
-    const Cockpit cp = build_cockpit(model, zero_value, settings, profile);
+    const Cockpit cp = build_cockpit(model, g_values, settings, profile);
     if (explain >= 0 && static_cast<std::size_t>(explain) < cp.controls.size()) {
         const Control& c = cp.controls[static_cast<std::size_t>(explain)];
         const Vec3 to = c.bounds.center - cp.pilot_eye;
@@ -180,6 +184,21 @@ int dump_controls(const AircraftModel& model, const double* gaze, const Profile*
                       std::count_if(cp.controls.begin(), cp.controls.end(), [](const Control& c) { return c.visible; }),
                       cp.hotspots.size(), cp.dynamic_tris.size(), cp.scene.size(), ms, cp.dynamic_parts.size(),
                       cp.dynamic_refs.size()));
+    if (!cp.scene_chains.empty()) {
+        int tris = 0, hidden = 0;
+        for (const auto& sc : cp.scene_chains) {
+            tris += sc.tris;
+            if (!sc.visible) hidden += sc.tris;
+        }
+        std::string names;
+        for (std::size_t k = 0; k < cp.scene_refs.size() && k < 10; ++k)
+            names += (k ? ", " : "") + cp.scene_refs[k].to_string();
+        print(std::format("scene: {} hideable chains, {} triangles near the pilot ({} hidden now), driven by {} "
+                          "datarefs: {}{}\n",
+                          cp.scene_chains.size(), tris, hidden, cp.scene_refs.size(), names,
+                          cp.scene_refs.size() > 10 ? ", ..." : ""));
+    }
+    for (const auto& [k, v] : cp.value_overrides) print(std::format("profile fixes {} = {:g}\n", k, v));
     if (profile)
         print(std::format("profile: {} entries, {} controls configured, {} ignored\n", cp.profile_entries,
                           cp.profile_matched, cp.profile_ignored));
@@ -244,7 +263,7 @@ int main(int argc, char** argv) {
     int explain = -1;
     std::optional<Profile> profile;
     double gaze[5] = {};
-    bool have_gaze = false;
+    bool have_gaze = false, snapshot_gaze = false;
     for (int i = 2; i < argc; ++i) {
         const std::string_view a = argv[i];
         if (a == "--summary") summary = true;
@@ -275,6 +294,24 @@ int main(int argc, char** argv) {
             for (double& g : gaze) g = std::strtod(argv[++i], nullptr);
             have_gaze = controls = true;
         }
+        else if (a == "--snapshot" && i + 1 < argc) {
+            const auto text = read_text_file(argv[++i]);
+            if (!text) {
+                std::fprintf(stderr, "error: cannot read snapshot %s\n", argv[i]);
+                return 1;
+            }
+            std::vector<std::string> warnings;
+            const Snapshot snap = parse_snapshot(*text, warnings);
+            for (const auto& w : warnings) std::fprintf(stderr, "snapshot warning: %s\n", w.c_str());
+            std::fprintf(stderr, "snapshot: VRKnob %s, %zu values, %zu missing\n", snap.version.c_str(),
+                         snap.values.size(), snap.missing.size());
+            g_values = snapshot_values(snap);
+            controls = true;
+            if (snap.head && !have_gaze) {
+                for (int k = 0; k < 5; ++k) gaze[k] = (*snap.head)[static_cast<std::size_t>(k)];
+                snapshot_gaze = true;
+            }
+        }
     }
 
     std::map<std::string, int> type_counts;
@@ -287,7 +324,9 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "error: %s\n", err->c_str());
             return 1;
         }
-        if (controls) return dump_controls(model, have_gaze ? gaze : nullptr, profile ? &*profile : nullptr, tmpl, highlight, selftest, explain);
+        // A snapshot's head pose is used only when nothing else was asked for.
+        const bool use_gaze = have_gaze || (snapshot_gaze && !selftest && explain < 0 && highlight < 0 && !tmpl && !g_groups);
+        if (controls) return dump_controls(model, use_gaze ? gaze : nullptr, profile ? &*profile : nullptr, tmpl, highlight, selftest, explain);
         print(std::format("aircraft {} (ACF {}), {} attached objects\n", path.filename().string(),
                           model.acf.version, model.objects.size()));
         if (model.acf.pilot_eye_ft) {

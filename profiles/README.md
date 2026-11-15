@@ -25,6 +25,10 @@ template itself is a valid profile that changes nothing.
 
 **Community profiles shipped with VRKnob** (`profiles/community/`):
 - `Cessna_172SP.json` (Laminar C172): push flips the rocker switches; one ignored hotspot.
+- `a321.json` / `a321_StdDef.json` (ToLiss A321): keeps the knobs targetable in VR (`dataref_values`),
+  FCU knobs turn with the X-Plane autopilot commands and push/pull with the ToLiss commands, baro in
+  0.01 inHg steps, ND range/mode and ADIRS one position per click. Pushbuttons: add them yourself (see
+  "Added controls").
 - `b738_4k.json` (Zibo 737-800; copy it to `b738.json` for `b738.acf`): on concentric knobs whose
   outer ring is a selector, `"swap": true` moves the value you turn often to `cw`/`ccw` and the
   selector to `cw2`/`ccw2`. That applies to MCP heading (bank angle on `cw2`), Capt/FO baro (IN/HPA
@@ -137,6 +141,43 @@ Input bindings:
 | `{ "flip": "x" }` | run the control's own cw action if `x` is 0, else its ccw action (push on a rocker switch) |
 
 Keys starting with `_` are ignored (notes). Problems are reported in `Log.txt` (`VRKnob: profile …`).
+
+### Added controls (`add`)
+
+Some aircraft handle part of their cockpit in their own plugin, with no OBJ manipulator VRKnob could
+find. The ToLiss Airbus pushbuttons (overhead, ECAM, MCDU, FCU push/pull) are an example. For those you
+can add a control yourself:
+
+1. Look at the button and choose **Plugins > VRKnob > Add control where I look...** (command
+   `vrknob/add_control`). VRKnob puts a small round target where your gaze meets the panel, names it
+   "Added 1" and opens its editor.
+2. **rename** (top right in the editor) gives it a real name. Then bind its inputs: select an input
+   (e.g. `push`) and use **type command** to type the aircraft's command, e.g.
+   `toliss_airbus/aircondcommands/Pack1Toggle`. Aircraft usually list their commands in their manual or
+   in X-Plane's **Settings > Keyboard**.
+3. **delete control** in the editor removes it again.
+
+In the file, an added control is an entry with `"add"` and a `label` (its identity; no `match`):
+
+```json
+{ "label": "PACK 1", "add": { "at": [-0.1310, 1.0405, -1.8820], "radius": 0.012 },
+  "push": { "command": "toliss_airbus/aircondcommands/Pack1Toggle" } }
+```
+
+`at` is the centre in the cockpit frame (metres, as `obj8dump --controls` prints centres); `radius` is
+optional (default: setting `added_control_radius_m`, 0.012 m). Added controls do nothing until an input
+is bound. They are not listed in the template.
+
+### Fixed dataref values (`dataref_values`)
+
+```json
+"dataref_values": { "1-sim/vrManipsVisible": 0 }
+```
+
+VRKnob uses these values instead of the sim's whenever it decides which parts are visible and where
+moving parts are. The aircraft itself is not changed. Use this when an aircraft hides its manipulators
+in a mode where VRKnob should still use them. The ToLiss Airbus does this in VR, where its plugin handles
+the knobs itself. The log lists each fixed value at load (`VRKnob uses … (dataref_values)`).
 
 ## Global settings (`settings.json`)
 

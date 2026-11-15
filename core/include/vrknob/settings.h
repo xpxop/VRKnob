@@ -73,6 +73,9 @@ struct Settings {
     /// Hotspots larger than this (radius) are not gaze targets, e.g. the C172's invisible
     /// "hide/show the yokes" area (r = 0.28 m) that would swallow the panel behind it.
     double max_control_radius_m = 0.15;
+    /// Default radius of added controls (profile "add", vrknob/add_control): about the size of
+    /// an airliner pushbutton.
+    double added_control_radius_m = 0.012;
     ConcentricPrimary concentric_primary = ConcentricPrimary::Outer;
     /// Levers with detents (ATTR_axis_detent_range, e.g. flaps) move from detent to detent per click.
     bool detent_steps = true;

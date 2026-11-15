@@ -150,6 +150,9 @@ std::vector<SettingRow> make_rows() {
     r.push_back(number("max_control_radius_m", G, "Max control radius (m)",
                        "Larger hotspots (doors, hide-yoke areas) are not targets.", &Settings::max_control_radius_m,
                        0.01, 0.02, 1, true));
+    r.push_back(number("added_control_radius_m", G, "Added control radius (m)",
+                       "Size of added controls without their own radius (Add control here).",
+                       &Settings::added_control_radius_m, 0.002, 0.004, 0.05, true));
 
     const char* D = "Display";
     r.push_back(boolean("highlight", D, "Highlight", "Highlight the focused / locked control.", &Settings::highlight,

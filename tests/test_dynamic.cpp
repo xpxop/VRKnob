@@ -244,3 +244,37 @@ TEST_CASE("Zibo 737: highlight objects of all controls are free of exponent nota
     }
     CHECK(checked > 1000);
 }
+
+TEST_CASE("scene visibility changes and profile dataref_values (C172)" *
+          doctest::skip(!std::filesystem::exists(VRKNOB_XP12_FILES_DIR "/Cessna 172 SP/Cessna_172SP.acf"))) {
+    AircraftModel model;
+    REQUIRE_FALSE(load_aircraft(VRKNOB_XP12_FILES_DIR "/Cessna 172 SP/Cessna_172SP.acf", model));
+    const Settings s;
+    const Cockpit cp = build_cockpit(model, zero_value, s);
+    REQUIRE_FALSE(cp.scene_chains.empty());
+    CHECK(scene_visibility_changes(cp, model, zero_value) == 0);
+    // The outside view hides cockpit geometry: a large change.
+    const ValueFn external = [](const DataRef& d) { return d.name == "sim/graphics/view/view_is_external" ? 1.0 : 0.0; };
+    CHECK(scene_visibility_changes(cp, model, external) > 1000);
+
+    // A profile can fix that dataref: the sim's value no longer matters.
+    Profile p;
+    std::vector<std::string> w;
+    REQUIRE(parse_profile(R"({"dataref_values": {"sim/graphics/view/view_is_external": 0, "bad": "x"}})", p, w));
+    CHECK(w.size() == 1);
+    const Cockpit fixed = build_cockpit(model, external, s, &p);
+    CHECK(fixed.scene.size() == cp.scene.size());
+    CHECK(scene_visibility_changes(fixed, model, external) == 0);
+
+    // Fixed values also win for the moving parts.
+    REQUIRE_FALSE(cp.dynamic_refs.empty());
+    const std::string ref = cp.dynamic_refs[0].to_string();
+    Profile q;
+    q.dataref_values[ref] = 0.5;
+    Cockpit dyn = build_cockpit(model, zero_value, s, &q);
+    REQUIRE(dyn.dynamic_overrides.size() == 1);
+    std::vector<double> sim(dyn.dynamic_refs.size(), 0.0);
+    sim[dyn.dynamic_overrides[0].first] = 7.0;
+    update_dynamic(dyn, model, sim);
+    CHECK(dyn.dynamic_values[dyn.dynamic_overrides[0].first] == 0.5);
+}

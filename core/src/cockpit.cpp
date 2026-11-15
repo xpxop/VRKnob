@@ -27,6 +27,27 @@ Mat4 attachment_transform(const AcfObject& a) {
 }
 
 /// True if the chain moves geometry with a dataref (rotate/translate driven by a value).
+/// Icosphere (80 triangles) around `c`.
+std::vector<Triangle> sphere_triangles(const Vec3& c, double r) {
+    const double t = (1.0 + std::sqrt(5.0)) / 2.0;
+    std::vector<Vec3> v{{-1, t, 0}, {1, t, 0}, {-1, -t, 0}, {1, -t, 0}, {0, -1, t}, {0, 1, t},
+                        {0, -1, -t}, {0, 1, -t}, {t, 0, -1}, {t, 0, 1}, {-t, 0, -1}, {-t, 0, 1}};
+    const int f[20][3] = {{0, 11, 5}, {0, 5, 1},  {0, 1, 7},   {0, 7, 10}, {0, 10, 11}, {1, 5, 9}, {5, 11, 4},
+                          {11, 10, 2}, {10, 7, 6}, {7, 1, 8},  {3, 9, 4},  {3, 4, 2},   {3, 2, 6}, {3, 6, 8},
+                          {3, 8, 9},  {4, 9, 5},  {2, 4, 11}, {6, 2, 10}, {8, 6, 7},   {9, 8, 1}};
+    auto on = [&](Vec3 p) { return c + normalize(p) * r; };
+    std::vector<Triangle> out;
+    for (const auto& tri : f) {
+        const Vec3 a = v[static_cast<std::size_t>(tri[0])], b = v[static_cast<std::size_t>(tri[1])],
+                   d = v[static_cast<std::size_t>(tri[2])];
+        const Vec3 ab = (a + b) * 0.5, bd = (b + d) * 0.5, da = (d + a) * 0.5;
+        for (const auto& [p, q, w] : {std::array{a, ab, da}, std::array{b, bd, ab}, std::array{d, da, bd},
+                                      std::array{ab, bd, da}})
+            out.push_back({on(p), on(q), on(w)});
+    }
+    return out;
+}
+
 bool chain_moves(const Obj8& obj, int chain) {
     for (int op : obj.chains[static_cast<std::size_t>(chain)]) {
         const AnimOp& a = obj.anims[static_cast<std::size_t>(op)];
@@ -251,6 +272,12 @@ std::vector<std::vector<Triangle>> control_triangles(const Cockpit& cp) {
     return out;
 }
 
+const Manipulator& part_manip(const AircraftModel& model, const ControlPart& part) {
+    static const Manipulator none;
+    if (part.object < 0 || part.manip < 0) return none;
+    return model.objects[static_cast<std::size_t>(part.object)].obj.manips[static_cast<std::size_t>(part.manip)];
+}
+
 std::vector<DataRef> referenced_datarefs(const AircraftModel& model) {
     std::vector<DataRef> out;
     auto add = [&](const DataRef& d) {
@@ -276,9 +303,22 @@ bool entry_selects(const ProfileEntry& e, const Control& c) {
 }
 
 
-Cockpit build_cockpit(const AircraftModel& model, const ValueFn& values, const Settings& settings,
+namespace {
+/// `values` with the profile's fixed dataref values ("dataref_values") taking precedence.
+ValueFn with_overrides(const ValueFn& values, const std::map<std::string, double>& overrides) {
+    if (overrides.empty()) return values;
+    return [&values, &overrides](const DataRef& d) {
+        const auto it = overrides.find(d.to_string());
+        return it != overrides.end() ? it->second : values(d);
+    };
+}
+} // namespace
+
+Cockpit build_cockpit(const AircraftModel& model, const ValueFn& sim_values, const Settings& settings,
                       const Profile* profile) {
     Cockpit cp;
+    if (profile) cp.value_overrides = profile->dataref_values;
+    const ValueFn values = with_overrides(sim_values, cp.value_overrides);
     cp.cg_offset =
         Vec3{0, model.acf.cg_y_ft.value_or(0), model.acf.cg_z_ft.value_or(0)} * kFeetToMetres;
     if (model.acf.pilot_eye_ft) cp.pilot_eye = *model.acf.pilot_eye_ft * kFeetToMetres;
@@ -288,6 +328,10 @@ Cockpit build_cockpit(const AircraftModel& model, const ValueFn& values, const S
     std::map<std::string, int> dyn_index; ///< DataRef::to_string() -> index into cp.dynamic_refs
     std::vector<Triangle> scene_tris;
     std::vector<std::uint32_t> scene_ids;
+    auto add_scene_ref = [&](const DataRef& d) {
+        if (d.empty() || d.is_command) return;
+        if (std::find(cp.scene_refs.begin(), cp.scene_refs.end(), d) == cp.scene_refs.end()) cp.scene_refs.push_back(d);
+    };
     const double r2 = settings.scene_radius_m * settings.scene_radius_m;
 
     std::vector<std::pair<std::string, const AcfObject*>> seen; // duplicate attachment detection
@@ -313,6 +357,7 @@ Cockpit build_cockpit(const AircraftModel& model, const ValueFn& values, const S
         const Obj8& obj = lo.obj;
         const Mat4 xf = attachment_transform(lo.attachment);
         const bool hidden_object = object_hidden(lo.attachment, values);
+        if (in_scene(lo.attachment, uses_inside_flag)) add_scene_ref(lo.attachment.hide_dataref);
 
         // Hotspots: every interactive manipulator, raw geometry per animation chain. Parts that
         // can move or be hidden later (dataref-driven chain or object hide dataref) are dynamic.
@@ -363,7 +408,6 @@ Cockpit build_cockpit(const AircraftModel& model, const ValueFn& values, const S
                     if (const auto& d = obj.anims[static_cast<std::size_t>(op)].dataref; !d.empty()) add_ref(d);
             parts.push_back(std::move(part));
         }
-        if (hidden_object) continue; // its scene geometry stays out (frozen at load)
 
         // Scene: visible, non-manipulator geometry near the pilot; moving parts only if
         // settings.moving_parts_occlude. See-through objects are skipped so the gaze passes
@@ -371,16 +415,37 @@ Cockpit build_cockpit(const AircraftModel& model, const ValueFn& values, const S
         // figures) are skipped when the aircraft marks its interior objects.
         if (!in_scene(lo.attachment, uses_inside_flag)) continue;
         std::vector<ChainPose> poses(obj.chains.size());
-        std::vector<int> state(obj.chains.size(), 0); // 0 = unknown, 1 = usable, 2 = skip
+        std::vector<int> state(obj.chains.size(), 0); // 0 unknown, 1 in scene, 2 moving, 3 hidden
+        std::vector<int> scene_chain(obj.chains.size(), -1); // index in cp.scene_chains
+        auto near = [&](const Vec3& p) { return dot(p - cp.pilot_eye, p - cp.pilot_eye) <= r2; };
         for (const auto& b : obj.batches) {
             if (b.manip >= 0 || b.lod != 0 || b.draw_disabled) continue;
             const auto ci = static_cast<std::size_t>(b.chain);
             if (state[ci] == 0) {
                 poses[ci] = evaluate_chain(obj, b.chain, values);
-                state[ci] = (poses[ci].visible &&
-                             (settings.moving_parts_occlude || !chain_moves(obj, b.chain)))
-                                ? 1
+                // Hidden objects / chains stay out of the scene (recorded for the runtime check).
+                state[ci] = (settings.moving_parts_occlude || !chain_moves(obj, b.chain))
+                                ? (poses[ci].visible && !hidden_object ? 1 : 3)
                                 : 2;
+                bool hideable = !lo.attachment.hide_dataref.empty();
+                for (int op : obj.chains[ci])
+                    if (const AnimOp& anim = obj.anims[static_cast<std::size_t>(op)];
+                        (anim.kind == AnimKind::Hide || anim.kind == AnimKind::Show) && !anim.dataref.empty()) {
+                        hideable = true;
+                        add_scene_ref(anim.dataref);
+                    }
+                if (state[ci] != 2 && hideable) {
+                    scene_chain[ci] = static_cast<int>(cp.scene_chains.size());
+                    cp.scene_chains.push_back({static_cast<int>(oi), b.chain, state[ci] == 1, 0});
+                }
+            }
+            if (state[ci] == 2) continue;
+            if (scene_chain[ci] >= 0) { // count near triangles, visible or not
+                const Mat4 m = xf * poses[ci].transform;
+                int n = 0;
+                for (std::uint32_t k = b.offset; k + 2 < b.offset + b.count; k += 3)
+                    if (near(m.transform_point(obj.vertices[obj.indices[k]]))) ++n;
+                cp.scene_chains[static_cast<std::size_t>(scene_chain[ci])].tris += n;
             }
             if (state[ci] != 1) continue;
             const Mat4 m = xf * poses[ci].transform;
@@ -388,7 +453,6 @@ Cockpit build_cockpit(const AircraftModel& model, const ValueFn& values, const S
                 const Triangle t{m.transform_point(obj.vertices[obj.indices[k]]),
                                  m.transform_point(obj.vertices[obj.indices[k + 1]]),
                                  m.transform_point(obj.vertices[obj.indices[k + 2]])};
-                auto near = [&](const Vec3& p) { return dot(p - cp.pilot_eye, p - cp.pilot_eye) <= r2; };
                 if (near(t.a) || near(t.b) || near(t.c)) {
                     scene_tris.push_back(t);
                     scene_ids.push_back(static_cast<std::uint32_t>(oi));
@@ -403,6 +467,7 @@ Cockpit build_cockpit(const AircraftModel& model, const ValueFn& values, const S
     if (profile) {
         cp.profile_entries = static_cast<int>(profile->entries.size());
         for (const auto& e : profile->entries) {
+            if (e.add) continue; // creates its control below
             int n = 0;
             for (auto& c : cp.controls)
                 if (entry_selects(e, c)) {
@@ -419,6 +484,31 @@ Cockpit build_cockpit(const AircraftModel& model, const ValueFn& values, const S
             cp.profile_ignored += c.config.ignore ? 1 : 0;
         }
     }
+
+    // Added controls (profile "add"): spheres of hotspot triangles, after the manipulator controls.
+    if (profile)
+        for (const auto& e : profile->entries) {
+            if (!e.add) continue;
+            const Vec3 at{e.add->at[0], e.add->at[1], e.add->at[2]};
+            const double r = e.add->radius > 0 ? e.add->radius : settings.added_control_radius_m;
+            ControlPart part;
+            part.kind = PartKind::Push;
+            part.label = e.label;
+            part.signature = std::string(kAddedMatch);
+            part.bounds = {at, r};
+            part.posed = sphere_triangles(at, r);
+            Control c;
+            c.label = e.label;
+            c.bounds = part.bounds;
+            c.parts.push_back(std::move(part));
+            c.push = 0;
+            c.config = e.config;
+            c.config.from_profile = true;
+            c.added = *e.add;
+            ++cp.profile_matched;
+            cp.profile_ignored += c.config.ignore ? 1 : 0;
+            cp.controls.push_back(std::move(c));
+        }
 
     std::vector<Triangle> hot_tris;
     std::vector<std::uint32_t> hot_ids;
@@ -446,11 +536,27 @@ Cockpit build_cockpit(const AircraftModel& model, const ValueFn& values, const S
     cp.scene = TriangleBvh(std::move(scene_tris), std::move(scene_ids));
     compute_groups(cp, model);
     apply_groups(cp, profile ? profile->group_names : std::map<std::string, std::string>{});
+    for (std::size_t i = 0; i < cp.dynamic_refs.size(); ++i)
+        if (const auto it = cp.value_overrides.find(cp.dynamic_refs[i].to_string()); it != cp.value_overrides.end())
+            cp.dynamic_overrides.emplace_back(i, it->second);
     return cp;
 }
 
-bool update_dynamic(Cockpit& cp, const AircraftModel& model, const std::vector<double>& values) {
-    if (values.size() != cp.dynamic_refs.size()) return false;
+int scene_visibility_changes(const Cockpit& cp, const AircraftModel& model, const ValueFn& sim_values) {
+    const ValueFn values = with_overrides(sim_values, cp.value_overrides);
+    int changed = 0;
+    for (const auto& sc : cp.scene_chains) {
+        const LoadedObject& lo = model.objects[static_cast<std::size_t>(sc.object)];
+        const bool visible = !object_hidden(lo.attachment, values) && evaluate_chain(lo.obj, sc.chain, values).visible;
+        if (visible != sc.visible) changed += sc.tris;
+    }
+    return changed;
+}
+
+bool update_dynamic(Cockpit& cp, const AircraftModel& model, const std::vector<double>& sim_values) {
+    if (sim_values.size() != cp.dynamic_refs.size()) return false;
+    std::vector<double> values = sim_values;
+    for (const auto& [i, v] : cp.dynamic_overrides) values[i] = v;
     std::vector<char> changed(values.size(), 0);
     bool any = false;
     for (std::size_t i = 0; i < values.size(); ++i)
@@ -483,6 +589,12 @@ std::vector<AnimatedGroup> highlight_groups(const Cockpit& cp, const AircraftMod
     std::vector<AnimatedGroup> out;
     const Control& c = cp.controls[control];
     for (const auto& part : c.parts) {
+        if (part.object < 0) { // added control: its sphere, already in the cockpit frame
+            AnimatedGroup g;
+            g.tris = inflate(part.posed, part.bounds.center, factor, extra);
+            out.push_back(std::move(g));
+            continue;
+        }
         const LoadedObject& lo = model.objects[static_cast<std::size_t>(part.object)];
         const AcfObject& a = lo.attachment;
         // Outermost first: the object's attachment transform and hide dataref, then the chain.

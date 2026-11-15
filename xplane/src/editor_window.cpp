@@ -42,7 +42,7 @@ EditorWindow::~EditorWindow() {
 void EditorWindow::open(ControlEditor editor, bool vr) {
     editor_ = std::move(editor);
     open_ = true;
-    typing_ = false;
+    typing_ = renaming_ = false;
     status_.clear();
     place(vr);
     XPLMSetWindowIsVisible(window_, 1);
@@ -84,7 +84,9 @@ void EditorWindow::draw_cb(XPLMWindowID id, void* refcon) {
     XPLMGetWindowGeometry(id, &l, &t, &r, &b);
     self->items_ = editor_page(self->editor_, self->global_, self->hover_row_);
     std::string help = self->status_;
-    if (self->typing_)
+    if (self->typing_ && self->renaming_)
+        help = std::format("name: {}_   (Enter = rename, Esc = cancel)", self->buffer_);
+    else if (self->typing_)
         help = std::format("{}: {}_   (Enter = set, Esc = cancel)",
                            kInputSlotNames[static_cast<std::size_t>(self->editor_.slot)], self->buffer_);
     draw_ui_items(self->items_, l, t, self->hover_item_, help);
@@ -95,19 +97,29 @@ void EditorWindow::handle(const EditorClick& r) {
         close();
         return;
     }
-    if (r.action == EditorAction::Type) {
+    if (r.action == EditorAction::Type || r.action == EditorAction::Rename) {
         typing_ = true;
-        buffer_.clear();
+        renaming_ = r.action == EditorAction::Rename;
+        buffer_ = renaming_ ? editor_.label : std::string();
         status_.clear();
         XPLMTakeKeyboardFocus(window_);
         return;
     }
-    if (r.changed) on_change_(r);
+    if (r.changed || r.action == EditorAction::Remove) on_change_(r);
 }
 
 void EditorWindow::finish_typing(bool accept) {
     typing_ = false;
     XPLMTakeKeyboardFocus(nullptr);
+    if (renaming_) {
+        renaming_ = false;
+        if (!accept || buffer_.empty() || buffer_ == editor_.label) return;
+        EditorClick r;
+        r.action = EditorAction::Rename;
+        r.text = buffer_;
+        on_change_(r);
+        return;
+    }
     if (!accept || buffer_.empty()) return;
     if (!XPLMFindCommand(buffer_.c_str())) {
         status_ = "unknown command: " + buffer_;
@@ -162,7 +174,7 @@ XPLMCursorStatus EditorWindow::cursor_cb(XPLMWindowID, int x, int y, void* refco
 void EditorWindow::key_cb(XPLMWindowID, char key, XPLMKeyFlags flags, char vkey, void* refcon, int losing) {
     auto* self = static_cast<EditorWindow*>(refcon);
     if (losing) {
-        self->typing_ = false;
+        self->typing_ = self->renaming_ = false;
         return;
     }
     if (!self->typing_ || !(flags & xplm_DownFlag)) return;
@@ -171,7 +183,7 @@ void EditorWindow::key_cb(XPLMWindowID, char key, XPLMKeyFlags flags, char vkey,
     else if (vk == XPLM_VK_ESCAPE) self->finish_typing(false);
     else if (vk == XPLM_VK_BACK) {
         if (!self->buffer_.empty()) self->buffer_.pop_back();
-    } else if (key >= 32 && key < 127 && self->buffer_.size() < 200) {
+    } else if (key >= 32 && key < 127 && self->buffer_.size() < (self->renaming_ ? 60u : 200u)) {
         self->buffer_ += key;
     }
 }
