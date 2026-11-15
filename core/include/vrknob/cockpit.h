@@ -49,6 +49,7 @@ struct ControlPart {
     std::vector<int> refs;
     bool visible = true;           ///< current visibility
     std::vector<Triangle> posed;   ///< current pose of the visible batches, OBJ frame
+    bool vr_hold = false;          ///< vrconfig HOLD_MANIP: spring-loaded, push holds the first command
     [[nodiscard]] bool dynamic() const { return !refs.empty(); }
 };
 

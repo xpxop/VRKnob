@@ -19,6 +19,7 @@
 #include <XPLMProcessing.h>
 #include <XPLMUtilities.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstdio>
@@ -86,6 +87,15 @@ void log_load_result(const vrknob::xp::LoadResult& r) {
     std::string summary;
     for (const auto& [type, n] : types) summary += std::format(" {}={}", type, n);
     vrknob::xp::log("  by type:{}", summary);
+    for (const auto& w : m.warnings) vrknob::xp::log("  {}", w);
+    if (m.vrconfig) {
+        const auto holds = std::count_if(m.vrconfig->manips.begin(), m.vrconfig->manips.end(),
+                                         [](const auto& h) { return h.hold; });
+        vrknob::xp::log("  vrconfig: {} manipulator hints ({} HOLD_MANIP), {} teleport hotspots",
+                        m.vrconfig->manips.size(), holds, m.vrconfig->teleport_hotspots);
+    } else {
+        vrknob::xp::log("  vrconfig: none");
+    }
 }
 
 void start_aircraft_load() {

@@ -854,7 +854,7 @@ void Controller::Impl::handle_input(Channel channel, Input in, double scale, boo
         if (pr.control < 0) return;
         const Control& ctl = cockpit->controls[static_cast<std::size_t>(pr.control)];
         const auto acts = plan_input(ctl, *model, channel, in, settings.concentric_primary, lock.gazed_part(),
-                                     read_dataref);
+                                     read_dataref, nullptr, 1.0, settings.detent_steps);
         execute(acts);
         if (!acts.empty()) log("ACT release{} #{} -> {}", ch, pr.control, describe(acts));
         lock.push_held(now, false);
@@ -874,7 +874,7 @@ void Controller::Impl::handle_input(Channel channel, Input in, double scale, boo
     const Control& ctl = cockpit->controls[static_cast<std::size_t>(c)];
     int part = -1;
     const auto acts = plan_input(ctl, *model, channel, in, settings.concentric_primary, lock.gazed_part(),
-                                 read_dataref, &part, scale);
+                                 read_dataref, &part, scale, settings.detent_steps);
     execute(acts);
     if (!quiet)
     log("ACT {}{}{} #{} \"{}\" {} -> {}", to_string(in), ch,
@@ -895,7 +895,8 @@ void Controller::Impl::release_pressed() {
         if (pr.control >= 0 && cockpit && model)
             execute(plan_input(cockpit->controls[static_cast<std::size_t>(pr.control)], *model,
                                i == 0 ? Channel::Primary : Channel::Secondary, Input::PushEnd,
-                               settings.concentric_primary, lock.gazed_part(), read_dataref));
+                               settings.concentric_primary, lock.gazed_part(), read_dataref, nullptr, 1.0,
+                               settings.detent_steps));
         pr = {};
     }
 }

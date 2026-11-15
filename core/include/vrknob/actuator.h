@@ -10,10 +10,15 @@
 //   axis_knob, axis_switch_*: +/- click delta (or the wheel delta), clamped
 //   drag_axis, drag_axis_pix, drag_rotate: +/- wheel delta, else 5 % of the range, clamped
 //   wrap: +/- click delta, wrapping within [min, max]
-//   delta: push adds the click delta, clamped
 //   toggle: push flips between v1/v2; cw sets v1, ccw sets v2
-//   push: push writes v_down, release writes v_up;  radio: push writes v_down
-//   drag_xy, noop, none: nothing
+//   push: push writes v_down, release writes v_up
+//   detents: levers with >= 2 detent stops (ATTR_axis_detent_range, e.g. flaps) move to the next /
+//       previous stop per click instead of a fixed step (PlanOptions::detents)
+//   drag_xy: cw/ccw step the x dataref, cw2/ccw2 the y dataref (5 % or the wheel delta)
+//   delta: push or cw adds the click delta;  radio: push or cw sets the value
+//   vrconfig HOLD_MANIP on a two-command knob (spring-loaded, e.g. starter): push holds the first
+//       command (begin/end) while cw/ccw still step
+//   noop, none: nothing
 
 #include "vrknob/cockpit.h"
 #include "vrknob/aircraft.h"
@@ -37,11 +42,19 @@ struct Action {
     bool operator==(const Action&) const = default;
 };
 
+struct PlanOptions {
+    double step = 0;      ///< > 0 replaces the manipulator's own step for value knobs/levers
+    double scale = 1.0;   ///< multiplies that step (acceleration)
+    bool detents = true;  ///< levers with >= 2 detent stops move from stop to stop
+    int axis = 0;         ///< drag_xy: 0 = x dataref, 1 = y dataref
+};
+
 /// Actions for one input on one manipulator. `current` reads present dataref values.
-/// `step` > 0 replaces the manipulator's own step for value knobs/levers (axis, drag, wrap).
-/// `scale` multiplies the step (default or override) of value knobs/levers.
-std::vector<Action> plan_actions(const Manipulator& m, Input in, const ValueFn& current, double step = 0,
-                                 double scale = 1.0);
+std::vector<Action> plan_actions(const Manipulator& m, Input in, const ValueFn& current,
+                                 const PlanOptions& options = {});
+
+/// Detent stops of a manipulator (sorted, unique boundaries of its ATTR_axis_detent_range).
+std::vector<double> detent_stops(const Manipulator& m);
 
 /// Which input channel a command belongs to: 1 = vrknob/cw|ccw|push, 2 = vrknob/cw2|ccw2|push2.
 enum class Channel { Primary, Secondary };
@@ -62,8 +75,9 @@ InputSlot input_slot(Channel channel, Input in);
 /// configured step; command knobs repeat their command `step` times).
 /// `part_out` receives the part used by the default path (-1 for bindings).
 /// `scale` (>= 1, from encoder acceleration) multiplies value steps and command repeats of turns.
+/// `detents` = Settings::detent_steps (the control's profile may override it).
 std::vector<Action> plan_input(const Control& c, const AircraftModel& model, Channel channel, Input in,
                                ConcentricPrimary concentric, int gazed_part, const ValueFn& current,
-                               int* part_out = nullptr, double scale = 1.0);
+                               int* part_out = nullptr, double scale = 1.0, bool detents = true);
 
 } // namespace vrknob

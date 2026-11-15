@@ -26,7 +26,8 @@ add_library(vrknob_core STATIC
     src/lock.cpp
     src/profile.cpp
     src/settings_io.cpp
-    src/encoder.cpp)
+    src/encoder.cpp
+    src/vrconfig.cpp)
 add_library(vrknob::core ALIAS vrknob_core)
 
 target_include_directories(vrknob_core PUBLIC

@@ -316,6 +316,9 @@ Cockpit build_cockpit(const AircraftModel& model, const ValueFn& values, const S
             part.object_xf = xf;
             part.batches = std::move(raw[mi]);
             pose_part(part, obj, values, hidden_object);
+            if (model.vrconfig)
+                for (const auto& h : model.vrconfig->manips)
+                    if (h.signature == part.signature) part.vr_hold = part.vr_hold || h.hold;
             if (part.bounds.radius > settings.max_control_radius_m) {
                 cp.warnings.push_back(std::format("ignored large hotspot \"{}\" (r = {:.2f} m) in {}",
                                                   m.label(), part.bounds.radius, lo.attachment.file));

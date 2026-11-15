@@ -20,6 +20,15 @@ std::optional<std::string> load_aircraft(const std::filesystem::path& acf_path, 
     if (auto err = parse_acf(*text, out.acf))
         return std::format("{}:{}: {}", acf_path.string(), err->line, err->message);
 
+    // VR configuration next to the .acf (case-insensitive lookup, like the objects).
+    if (auto vr = resolve_path(acf_path.parent_path(), acf_path.stem().string() + "_vrconfig.txt")) {
+        if (auto vtext = read_text_file(*vr)) {
+            VrConfig cfg;
+            if (parse_vrconfig(*vtext, cfg, out.warnings)) out.vrconfig = std::move(cfg);
+            else out.warnings.push_back(vr->filename().string() + ": not a VRCONFIG file");
+        }
+    }
+
     // Attached object paths are relative to <aircraft folder>/objects/.
     const auto objects_dir = acf_path.parent_path() / "objects";
     for (const auto& att : out.acf.objects) {

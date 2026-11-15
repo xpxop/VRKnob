@@ -38,6 +38,33 @@ std::vector<Action> step_clamped(const Manipulator& m, std::size_t dref_index, I
     return {set(*d, std::clamp(v, lo, hi))};
 }
 
+/// Lever step: to the next / previous detent stop if the manipulator has >= 2 stops (and detents
+/// are on), else +/- step; clamped to [a, b].
+std::vector<Action> step_lever(const Manipulator& m, std::size_t dref_index, Input in, double step, double a,
+                               double b, const ValueFn& current, bool detents) {
+    const DataRef* d = dref(m, dref_index);
+    if (!d || (in != Input::Cw && in != Input::Ccw)) return {};
+    const auto stops = detent_stops(m);
+    if (!detents || stops.size() < 2) return step_clamped(m, dref_index, in, step, a, b, current);
+    constexpr double kEps = 1e-4;
+    const double v = current(*d);
+    double target = in == Input::Cw ? stops.back() : stops.front();
+    if (in == Input::Cw) {
+        for (double s : stops)
+            if (s > v + kEps) {
+                target = s;
+                break;
+            }
+    } else {
+        for (auto it = stops.rbegin(); it != stops.rend(); ++it)
+            if (*it < v - kEps) {
+                target = *it;
+                break;
+            }
+    }
+    return {set(*d, std::clamp(target, std::min(a, b), std::max(a, b)))};
+}
+
 /// Step for continuous drags: the wheel delta, else 5 % of the range.
 double drag_step(const Manipulator& m, double a, double b) {
     if (m.wheel_delta && *m.wheel_delta != 0) return std::abs(*m.wheel_delta);
@@ -46,9 +73,20 @@ double drag_step(const Manipulator& m, double a, double b) {
 
 } // namespace
 
-std::vector<Action> plan_actions(const Manipulator& m, Input in, const ValueFn& current, double step,
-                                 double scale) {
+std::vector<double> detent_stops(const Manipulator& m) {
+    std::vector<double> s;
+    for (const auto& d : m.detents) {
+        s.push_back(d.start);
+        s.push_back(d.end);
+    }
+    std::sort(s.begin(), s.end());
+    s.erase(std::unique(s.begin(), s.end(), [](double a, double b) { return std::abs(a - b) < 1e-6; }), s.end());
+    return s;
+}
+
+std::vector<Action> plan_actions(const Manipulator& m, Input in, const ValueFn& current, const PlanOptions& o) {
     const bool turn = in == Input::Cw || in == Input::Ccw;
+    const double step = o.step, scale = o.scale;
     switch (m.type) {
     case ManipType::CommandKnob:
     case ManipType::CommandSwitchUpDown:
@@ -79,11 +117,16 @@ std::vector<Action> plan_actions(const Manipulator& m, Input in, const ValueFn& 
     }
     case ManipType::DragAxis:
     case ManipType::DragAxisPix: // params: dx dy dz|dx step exp, v1 v2
-        return step_clamped(m, 0, in, (step > 0 ? step : drag_step(m, param(m, 3), param(m, 4))) * scale,
-                            param(m, 3), param(m, 4), current);
+        return step_lever(m, 0, in, (step > 0 ? step : drag_step(m, param(m, 3), param(m, 4))) * scale,
+                          param(m, 3), param(m, 4), current, o.detents);
     case ManipType::DragRotate: // params: xyz, axis, angle1 angle2, lift, v1min v1max, v2min v2max
-        return step_clamped(m, 0, in, (step > 0 ? step : drag_step(m, param(m, 9), param(m, 10))) * scale,
-                            param(m, 9), param(m, 10), current);
+        return step_lever(m, 0, in, (step > 0 ? step : drag_step(m, param(m, 9), param(m, 10))) * scale,
+                          param(m, 9), param(m, 10), current, o.detents);
+    case ManipType::DragXY: { // params: dx dy, v1min v1max (x), v2min v2max (y); datarefs x, y
+        const std::size_t a = o.axis == 1 ? 1 : 0;
+        const double lo = param(m, 2 + 2 * a), hi = param(m, 3 + 2 * a);
+        return step_clamped(m, a, in, (step > 0 ? step : drag_step(m, lo, hi)) * scale, lo, hi, current);
+    }
     case ManipType::Wrap: { // params: click hold min max
         const DataRef* d = dref(m, 0);
         if (!d || !turn) return {};
@@ -98,7 +141,7 @@ std::vector<Action> plan_actions(const Manipulator& m, Input in, const ValueFn& 
     }
     case ManipType::Delta: { // params: click hold min max
         const DataRef* d = dref(m, 0);
-        if (!d || in != Input::PushBegin) return {};
+        if (!d || (in != Input::PushBegin && in != Input::Cw)) return {};
         return {set(*d, std::clamp(current(*d) + param(m, 0), std::min(param(m, 2), param(m, 3)),
                                    std::max(param(m, 2), param(m, 3))))};
     }
@@ -120,7 +163,7 @@ std::vector<Action> plan_actions(const Manipulator& m, Input in, const ValueFn& 
     }
     case ManipType::Radio: {
         const DataRef* d = dref(m, 0);
-        if (!d || in != Input::PushBegin) return {};
+        if (!d || (in != Input::PushBegin && in != Input::Cw)) return {};
         return {set(*d, param(m, 0))};
     }
     default: return {};
@@ -157,7 +200,7 @@ InputSlot input_slot(Channel channel, Input in) {
 
 std::vector<Action> plan_input(const Control& c, const AircraftModel& model, Channel channel, Input in,
                                ConcentricPrimary concentric, int gazed_part, const ValueFn& current,
-                               int* part_out, double scale) {
+                               int* part_out, double scale, bool detents) {
     scale = std::max(1.0, scale);
     if (part_out) *part_out = -1;
     const ControlConfig& cfg = c.config;
@@ -167,14 +210,33 @@ std::vector<Action> plan_input(const Control& c, const AircraftModel& model, Cha
     const double step = channel == Channel::Primary ? cfg.step : cfg.step2;
 
     auto default_path = [&](Channel ch, Input input) -> std::vector<Action> {
-        const int p = select_part(c, ch, input, concentric, gazed_part);
+        int p = select_part(c, ch, input, concentric, gazed_part);
+        int axis = 0;
+        // drag_xy (single part): the secondary channel drives its second axis.
+        if (p < 0 && ch == Channel::Secondary && c.primary >= 0 &&
+            c.parts[static_cast<std::size_t>(c.primary)].type == ManipType::DragXY) {
+            p = c.primary;
+            axis = 1;
+        }
         if (p < 0) return {};
         if (part_out) *part_out = p;
         const ControlPart& part = c.parts[static_cast<std::size_t>(p)];
         const Manipulator& m = model.objects[static_cast<std::size_t>(part.object)]
                                    .obj.manips[static_cast<std::size_t>(part.manip)];
         const bool turning = input == Input::Cw || input == Input::Ccw;
-        auto acts = plan_actions(m, input, current, step, turning ? scale : 1.0);
+        // vrconfig HOLD_MANIP (spring-loaded two-command knob): push holds the first command.
+        const bool two_commands = m.type == ManipType::CommandKnob || m.type == ManipType::CommandSwitchUpDown ||
+                                  m.type == ManipType::CommandSwitchLeftRight || m.type == ManipType::CommandAxis;
+        if (part.vr_hold && two_commands && !m.commands.empty() && !turning) {
+            if (input == Input::PushBegin) return {{Action::Kind::CommandBegin, m.commands[0], {}, 0}};
+            if (input == Input::PushEnd) return {{Action::Kind::CommandEnd, m.commands[0], {}, 0}};
+        }
+        PlanOptions o;
+        o.step = step;
+        o.scale = turning ? scale : 1.0;
+        o.detents = cfg.detent_steps.value_or(detents);
+        o.axis = axis;
+        auto acts = plan_actions(m, input, current, o);
         // Command knobs: "step" = how many times the command runs per click (times acceleration).
         const auto repeat = static_cast<int>(std::lround(std::max(1.0, step) * (turning ? scale : 1.0)));
         if (repeat > 1 && acts.size() == 1 && acts[0].kind == Action::Kind::CommandOnce)

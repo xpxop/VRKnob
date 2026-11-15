@@ -36,6 +36,7 @@ Per-control fields:
 | key | meaning |
 | --- | --- |
 | `ignore` | `true`: the control is not a gaze target |
+| `detent_steps` | `false`: a lever with detents (e.g. flaps) moves in fixed steps instead of detent to detent |
 | `invert` | `true`: swap cw/ccw (and cw2/ccw2) |
 | `step`, `step2` | per click: value delta for value knobs/levers, or how many times a command runs for command knobs (primary / secondary channel) |
 | `cw` `ccw` `cw2` `ccw2` `push` `push2` | input binding (below) |
@@ -60,6 +61,16 @@ Keys starting with `_` are ignored (notes). Problems are reported in `Log.txt` (
 
 `settings.json` in the plugin folder holds the global defaults; `settings.defaults.json` (rewritten
 on every start) lists every key with its default value.
+
+### Controls
+
+| key | default | meaning |
+| --- | --- | --- |
+| `detent_steps` | true | levers with detents (e.g. the C172 flaps 0/10/20/30°) move one detent per click |
+| `concentric_primary` | `"outer"` | which knob of a concentric pair `cw`/`ccw` turn: `"outer"`, `"inner"` or `"gazed"` |
+
+Spring-loaded controls marked `HOLD_MANIP` in the aircraft's `*_vrconfig.txt` (e.g. the C172
+magneto key in START) are held with **push**: hold `vrknob/push` to keep the first command active.
 
 ### Highlight
 

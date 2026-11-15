@@ -20,6 +20,7 @@
 // Per-control fields:
 //   "ignore": true            the control is not a gaze target
 //   "invert": true            swap cw/ccw (and cw2/ccw2)
+//   "detent_steps": bool      levers with detents move detent to detent (default: settings)
 //   "step": n, "step2": n     per click: dataref delta for value knobs/levers, or how many times a
 //                             command runs for command knobs (primary / secondary channel)
 //   "accel_cutoff1_hz", "accel_cutoff2_hz", "accel_rate1_hz", "accel_rate2_hz",
@@ -67,6 +68,7 @@ struct ControlConfig {
     /// Encoder overrides (unset = global setting).
     std::optional<double> accel_cutoff1_hz, accel_cutoff2_hz, accel_rate1_hz, accel_rate2_hz;
     std::optional<double> bounce_max_s, bounce_ratio, reverse_window_s, hold_fast_s, hold_rate_hz;
+    std::optional<bool> detent_steps; ///< override of Settings::detent_steps
     bool from_profile = false;  ///< set when a profile entry selected this control
 };
 

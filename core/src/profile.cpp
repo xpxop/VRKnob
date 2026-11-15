@@ -125,6 +125,9 @@ bool parse_profile(std::string_view text, Profile& out, std::vector<std::string>
             if (key == "match" || key == "label" || key == "object") {
                 if (!v.is_string()) err = "must be a string";
                 else (key == "match" ? e.match : key == "label" ? e.label : e.object) = v.get<std::string>();
+            } else if (key == "detent_steps") {
+                if (!v.is_boolean()) err = "must be true or false";
+                else e.config.detent_steps = v.get<bool>();
             } else if (key == "ignore" || key == "invert") {
                 if (!v.is_boolean()) err = "must be true or false";
                 else (key == "ignore" ? e.config.ignore : e.config.invert) = v.get<bool>();

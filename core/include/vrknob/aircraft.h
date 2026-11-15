@@ -4,6 +4,7 @@
 
 #include "vrknob/acf.h"
 #include "vrknob/obj8.h"
+#include "vrknob/vrconfig.h"
 
 #include <filesystem>
 #include <string>
@@ -23,6 +24,9 @@ struct AircraftModel {
     std::filesystem::path acf_path;
     Acf acf;
     std::vector<LoadedObject> objects;
+    /// <acf stem>_vrconfig.txt next to the .acf, if present.
+    std::optional<VrConfig> vrconfig;
+    std::vector<std::string> warnings; ///< non-fatal problems (e.g. vrconfig)
 
     /// Total manipulator definitions over all loaded objects.
     [[nodiscard]] std::size_t manipulator_count() const;

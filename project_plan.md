@@ -10,13 +10,13 @@
 | 2 | Spike A: head pose in VR (`headprobe`) | ✅ done: gaze = `pilots_head_*` (HMD pose, CG-relative); 15 aimed marks, mean error 0.5°, max 1.1°, no bias; instance overlays work in VR and desktop |
 | 3 | Spike B: OBJ8/ACF parser + `obj8dump`, checked against the C172 | ✅ done; verified in the sim (172 ms, 42/42 objects, 155 manipulators) |
 | 4 | Milestone 1 MVP (C172, desktop then VR) | ✅ done: gaze targeting, highlight/cross, lock, encoder actuation, info window, push-to-lock; smoke test passes in the sim (12/12) |
-| 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ▶ M2a ✅, M2b ✅, M2c ✅ (moving parts; highlight styles ring/mesh/shell, ring default); M2d next |
+| 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ▶ M2a ✅, M2b ✅, M2c ✅; M2d (detents, vrconfig hints, all manipulator types) built, waiting for the in-sim test |
 | 6+ | Milestones 3–5 (eye tracking, MSFS, polish) | ⬜ |
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
-1. **User:** OK for the M2d plan (status log 2026-11-15, "M2d plan").
-2. **Claude:** M2d, then M2e (Zibo 737 stress test).
+1. **User:** M2d in-sim test (status log 2026-11-15, "M2d built", protocol); `Log.txt` into `xp12_files/`.
+2. **Claude:** M2e (Zibo 737 stress test). **User:** put the Zibo 737's aircraft folder (`.acf`, objects, `*_vrconfig.txt`) into `xp12_files/`.
 2. **Claude:** then M2d (remaining manipulator types, detents, vrconfig hints).
 2. **User:** rerun `sim-tests/c172_smoke.txt` after larger changes (regression check).
 
@@ -410,6 +410,21 @@
     - `drag_xy`: cw/ccw = x dataref, cw2/ccw2 = y dataref, 5 % steps or the wheel delta;
     - check every one of the 22 manipulator types for a defined mapping, with one unit test each (`command_axis`, `axis_switch_*`, `delta`, `radio`, `push` with continue, `noop`, …).
   - **Tests:** C172 flaps detent stepping; vrconfig parsing with the real file; HOLD_MANIP push on the magneto key.
+- **2026-11-15:** **M2d built** (user OK; 74 tests pass, `./build.sh all` clean; not yet tested in the sim).
+  - **Detents:** `detent_stops()` = sorted unique boundaries of `ATTR_axis_detent_range`. `drag_axis` / `drag_axis_pix` / `drag_rotate` with ≥ 2 stops move to the next / previous stop per click. A single stop (the C172 trim wheel's `0 0`) is ignored.
+    - Setting `detent_steps` (default true), per-control profile override `detent_steps`.
+    - `plan_actions()` now takes `PlanOptions` (step, scale, detents, axis).
+  - **vrconfig:** `core/vrconfig` parses `BEGIN_MANIP … HOLD_MANIP / DEG_PER_ACTION / YOKE_MANIP_TRANSLATE … END_MANIP` and counts teleport hotspots. `load_aircraft()` reads `<acf stem>_vrconfig.txt` (case-insensitive) into `AircraftModel::vrconfig`. Parts whose signature matches a `HOLD_MANIP` hint get `vr_hold`: on a two-command knob, **push holds the first command** (begin/end) while cw/ccw still step. C172: 3 hints (fuel selector, magneto key HOLD_MANIP, yoke), 4 teleport hotspots. The plugin logs `vrconfig: … hints (… HOLD_MANIP), … teleport hotspots`.
+  - **All 22 manipulator types** now have a defined, tested behaviour:
+    - `drag_xy`: cw/ccw = x dataref, cw2/ccw2 = y dataref;
+    - `delta` and `radio` now also react to cw;
+    - `noop` / `none`: nothing.
+  - **Tests:** a table test over all 22 types; detent stepping (flaps-like, trim single stop, detents off); vrconfig parser; C172 real files (vrconfig 3 hints / 4 hotspots, magneto key push → `CommandBegin laminar/c172/ignition_up`, flaps cw 0 → 0.333 → 0.666); drag_xy both axes; `detent_steps` keys.
+  - **Test protocol (C172):**
+    1. Copy the new `dist/VRKnob/` (back up profile edits). The log shows `vrconfig: 3 manipulator hints (1 HOLD_MANIP), 4 teleport hotspots`.
+    2. **Flaps:** look at the flap lever and click cw / ccw: one click per setting, 0 → 10 → 20 → 30° and back.
+    3. **Magneto key:** cw / ccw step OFF / R / L / BOTH; at BOTH, **hold push**: the starter cranks (START) and the key springs back to BOTH on release.
+    4. Optional: `"detent_steps": false` + reload: the flaps move in 5 % steps again.
 
 ---
 

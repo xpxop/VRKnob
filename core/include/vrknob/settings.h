@@ -62,6 +62,8 @@ struct Settings {
     /// "hide/show the yokes" area (r = 0.28 m) that would swallow the panel behind it.
     double max_control_radius_m = 0.15;
     ConcentricPrimary concentric_primary = ConcentricPrimary::Outer;
+    /// Levers with detents (ATTR_axis_detent_range, e.g. flaps) move from detent to detent per click.
+    bool detent_steps = true;
 
     // Encoder handling for turn inputs (see core/include/vrknob/encoder.h)
     EncoderPreset encoder_preset = EncoderPreset::Default;

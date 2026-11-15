@@ -77,7 +77,7 @@ TEST_CASE("actuator: dataref types") {
     CHECK(set_value(plan_actions(push, Input::PushBegin, value(0))) == 1);
     CHECK(set_value(plan_actions(push, Input::PushEnd, value(1))) == 0);
 
-    CHECK(plan_actions(manip(ManipType::DragXY, {}), Input::Cw, value(0)).empty());
+    CHECK(plan_actions(manip(ManipType::DragXY, {}), Input::Cw, value(0)).empty()); // no datarefs
 }
 
 TEST_CASE("select_part: primary/secondary/push and gazed concentric knobs") {
