@@ -5,6 +5,8 @@
 //   obj8dump <aircraft.acf> --gaze x y z psi the           resolve one gaze sample
 //            (x y z psi the = sim/graphics/view/pilots_head_*, as logged by the plugin)
 //   obj8dump <aircraft.acf> --profile-template              print a profile template (JSON)
+//   obj8dump <aircraft.acf> --selftest                      aim from the pilot eye at every visible control
+//   obj8dump <aircraft.acf> --explain N                     what the ray from the pilot eye to control N hits
 //   obj8dump <aircraft.acf> --highlight N                   print the generated highlight OBJ of control N
 //   add --profile <file.json> to --controls / --gaze to apply a profile
 //
@@ -12,11 +14,13 @@
 
 #include "vrknob/aircraft.h"
 #include "vrknob/cockpit.h"
+#include "vrknob/raycast.h"
 #include "vrknob/resolver.h"
 #include "vrknob/profile.h"
 #include "vrknob/obj8.h"
 #include "vrknob/paths.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -80,10 +84,60 @@ const char* kind_name(PartKind k) {
     }
 }
 
-int dump_controls(const AircraftModel& model, const double* gaze, const Profile* profile, bool tmpl, int highlight) {
+int dump_controls(const AircraftModel& model, const double* gaze, const Profile* profile, bool tmpl, int highlight,
+                  bool selftest, int explain) {
     const Settings settings;
     const auto t0 = std::chrono::steady_clock::now();
     const Cockpit cp = build_cockpit(model, zero_value, settings, profile);
+    if (explain >= 0 && static_cast<std::size_t>(explain) < cp.controls.size()) {
+        const Control& c = cp.controls[static_cast<std::size_t>(explain)];
+        const Vec3 to = c.bounds.center - cp.pilot_eye;
+        const Ray ray{cp.pilot_eye, normalize(to)};
+        print(std::format("control #{} \"{}\": centre {:.3f} m away, r = {:.3f} m, visible {}\n", explain, c.label,
+                          length(to), c.bounds.radius, c.visible));
+        if (auto h = cp.scene.raycast(ray))
+            print(std::format("  scene hit at {:.3f} m (object #{} {})\n", h->t, h->id,
+                              model.objects[h->id].attachment.file));
+        else
+            print("  no scene hit\n");
+        for (std::size_t pi = 0; pi < c.parts.size(); ++pi) {
+            const auto& p = c.parts[pi];
+            std::optional<double> best;
+            for (const auto& t : p.posed)
+                if (auto d = intersect(ray, t); d && (!best || *d < *best)) best = d;
+            print(std::format("  part {} \"{}\" {}{}: {}\n", pi, p.label, p.dynamic() ? "dynamic" : "static",
+                              p.visible ? "" : " HIDDEN", best ? std::format("hit at {:.3f} m", *best) : "no hit"));
+        }
+        TargetResolver r(cp, settings);
+        const GazeResult g = r.resolve(ray);
+        print(std::format("  resolver: #{} {} (occlusion tolerance {:.3f} m)\n", g.control, g.direct ? "direct" : "cone",
+                          settings.occlusion_tolerance_m));
+        return 0;
+    }
+    if (selftest) {
+        TargetResolver r(cp, settings);
+        int visible = 0, ok = 0;
+        std::string fails;
+        const auto t1 = std::chrono::steady_clock::now();
+        for (std::size_t i = 0; i < cp.controls.size(); ++i) {
+            const Control& c = cp.controls[i];
+            if (!c.visible || c.config.ignore) continue;
+            ++visible;
+            r.reset();
+            const GazeResult g = r.resolve({cp.pilot_eye, normalize(c.bounds.center - cp.pilot_eye)});
+            if (g.control == static_cast<int>(i)) ++ok;
+            else
+                fails += std::format("  #{} \"{}\" -> {}\n", i, c.label,
+                                     g.control < 0 ? std::string("nothing")
+                                                   : "#" + std::to_string(g.control) + " \"" +
+                                                         cp.controls[static_cast<std::size_t>(g.control)].label + "\"");
+        }
+        const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t1).count() /
+                          std::max(visible, 1);
+        print(std::format("selftest: {} of {} visible controls picked from the pilot eye ({:.0f} us per resolve)\n{}",
+                          ok, visible, us, fails));
+        return 0;
+    }
     if (highlight >= 0) {
         if (static_cast<std::size_t>(highlight) >= cp.controls.size()) return 1;
         print(make_obj8_animated(highlight_groups(cp, model, static_cast<std::size_t>(highlight), 1.1, 0.002),
@@ -96,8 +150,12 @@ int dump_controls(const AircraftModel& model, const double* gaze, const Profile*
     }
     const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     for (const auto& w : cp.warnings) print(std::format("warning: {}\n", w));
-    print(std::format("{} controls, {} hotspot triangles, {} scene triangles (built in {:.0f} ms)\n",
-                      cp.controls.size(), cp.hotspots.size(), cp.scene.size(), ms));
+    print(std::format("{} controls ({} visible), {} static + {} dynamic hotspot triangles, {} scene triangles "
+                      "(built in {:.0f} ms); {} dynamic parts driven by {} datarefs/commands\n",
+                      cp.controls.size(),
+                      std::count_if(cp.controls.begin(), cp.controls.end(), [](const Control& c) { return c.visible; }),
+                      cp.hotspots.size(), cp.dynamic_tris.size(), cp.scene.size(), ms, cp.dynamic_parts.size(),
+                      cp.dynamic_refs.size()));
     if (profile)
         print(std::format("profile: {} entries, {} controls configured, {} ignored\n", cp.profile_entries,
                           cp.profile_matched, cp.profile_ignored));
@@ -155,6 +213,8 @@ int main(int argc, char** argv) {
     const std::filesystem::path path = argv[1];
     bool summary = false, list_objects = false, controls = false, tmpl = false;
     int highlight = -1;
+    bool selftest = false;
+    int explain = -1;
     std::optional<Profile> profile;
     double gaze[5] = {};
     bool have_gaze = false;
@@ -164,6 +224,11 @@ int main(int argc, char** argv) {
         else if (a == "--objects") list_objects = true;
         else if (a == "--controls") controls = true;
         else if (a == "--profile-template") tmpl = controls = true;
+        else if (a == "--selftest") selftest = controls = true;
+        else if (a == "--explain" && i + 1 < argc) {
+            explain = std::atoi(argv[++i]);
+            controls = true;
+        }
         else if (a == "--highlight" && i + 1 < argc) {
             highlight = std::atoi(argv[++i]);
             controls = true;
@@ -194,7 +259,7 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "error: %s\n", err->c_str());
             return 1;
         }
-        if (controls) return dump_controls(model, have_gaze ? gaze : nullptr, profile ? &*profile : nullptr, tmpl, highlight);
+        if (controls) return dump_controls(model, have_gaze ? gaze : nullptr, profile ? &*profile : nullptr, tmpl, highlight, selftest, explain);
         print(std::format("aircraft {} (ACF {}), {} attached objects\n", path.filename().string(),
                           model.acf.version, model.objects.size()));
         if (model.acf.pilot_eye_ft) {

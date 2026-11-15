@@ -23,6 +23,9 @@ enum class PartKind {
 };
 
 PartKind part_kind(ManipType t);
+/// Like part_kind(t), but a non-button manipulator with a "rotate_*" cursor is a knob (Rotary):
+/// e.g. the Zibo 737 builds its radio knobs as command_switch_left_right + rotate_medium/large.
+PartKind part_kind(ManipType t, std::string_view cursor);
 
 /// The triangles of one TRIS batch of a manipulator, in raw OBJ coordinates (before its animation
 /// chain and the attachment transform).
@@ -50,6 +53,7 @@ struct ControlPart {
     bool visible = true;           ///< current visibility
     std::vector<Triangle> posed;   ///< current pose of the visible batches, OBJ frame
     bool vr_hold = false;          ///< vrconfig HOLD_MANIP: spring-loaded, push holds the first command
+    int rotate_size = 0;           ///< cursor rotate_small/medium/large = 1/2/3 (outer knob hint), 0 = other
     [[nodiscard]] bool dynamic() const { return !refs.empty(); }
 };
 
@@ -69,8 +73,9 @@ struct Control {
 
 /// Merges parts into controls when
 ///  - their centres coincide (closer than half the smaller radius), or
-///  - the smaller part's centre lies inside a larger rotary part and it is either an inner knob
-///    (30-80 % of the outer radius) or a push button (knob with push function).
+///  - two knobs overlap (centres closer than 1.25 x the larger radius, smaller >= 30 % of it):
+///    a concentric knob, or
+///  - a push button's centre lies inside a knob (knob with push function).
 /// Same-size neighbours (switch rows) and buttons on large non-rotary hotspots stay separate.
 std::vector<Control> group_parts(std::vector<ControlPart> parts);
 

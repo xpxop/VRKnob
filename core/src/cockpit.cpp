@@ -47,6 +47,17 @@ Sphere bounds_of(const std::vector<Triangle>& tris) {
     return {c, std::sqrt(r2)};
 }
 
+// _obj_flags bits as observed in the Laminar C172 and the Zibo 737 (not documented):
+//   1: drawn in the inside / cockpit view (all cockpit objects; not wings, gear, fuselage shell)
+//   2: glass lighting = translucent (windows, dust/fuzz, display tint, HUD glass)
+constexpr long long kObjFlagInside = 1;
+constexpr long long kObjFlagGlass = 2;
+
+bool in_scene(const AcfObject& a, bool uses_inside_flag) {
+    if ((a.flags & kObjFlagGlass) != 0 || contains_ci(a.file, "glass")) return false;
+    return !uses_inside_flag || (a.flags & kObjFlagInside) != 0;
+}
+
 bool object_hidden(const AcfObject& a, const ValueFn& values) {
     return !a.hide_dataref.empty() && values(a.hide_dataref) != 0.0;
 }
@@ -81,6 +92,12 @@ Sphere enclose(const std::vector<ControlPart>& parts) {
     return {c, r};
 }
 } // namespace
+
+PartKind part_kind(ManipType t, std::string_view cursor) {
+    const PartKind k = part_kind(t);
+    if (k != PartKind::Push && cursor.starts_with("rotate")) return PartKind::Rotary;
+    return k;
+}
 
 PartKind part_kind(ManipType t) {
     switch (t) {
@@ -123,10 +140,22 @@ std::vector<Control> group_parts(std::vector<ControlPart> parts) {
             // The smaller part's centre lies inside the larger knob: an inner knob (clearly
             // smaller, but not tiny) or a push button in the knob's centre. Inner knobs often
             // stick out of the outer knob's bounding sphere, so only the centre is tested.
-            const bool inside = d < rl && large.kind == PartKind::Rotary;
-            const bool inner_knob = small.kind == PartKind::Rotary && rs <= 0.8 * rl && rs >= 0.3 * rl;
-            const bool push_in_knob = small.kind == PartKind::Push;
-            if (coincident || (inside && (inner_knob || push_in_knob))) parent[find(i)] = find(j);
+            // Two knobs whose centres are closer than 1.25 x the larger radius overlap, so they are
+            // one concentric knob (separate knobs sit at least two radii apart). Sizes may be equal:
+            // the Zibo 737 stacks same-size hotspot cylinders along the knob axis.
+            // Same-size knobs with the same cursor only merge when practically at the same spot
+            // (variants of one knob); neighbouring audio-panel volume knobs have overlapping
+            // oversized hotspots. Drag levers (reverse thrust etc.) never form knob pairs.
+            auto knob_like = [](const ControlPart& p) {
+                return p.kind == PartKind::Rotary && p.type != ManipType::DragRotate &&
+                       p.type != ManipType::DragAxis && p.type != ManipType::DragAxisPix && p.type != ManipType::DragXY;
+            };
+            const bool sizes_differ = small.rotate_size > 0 && large.rotate_size > 0 &&
+                                      small.rotate_size != large.rotate_size;
+            const bool knob_pair = knob_like(large) && knob_like(small) && rs >= 0.3 * rl &&
+                                   ((d < 1.25 * rl && (sizes_differ || rs <= 0.8 * rl)) || d < 0.5 * rl);
+            const bool push_in_knob = large.kind == PartKind::Rotary && small.kind == PartKind::Push && d < rl;
+            if (coincident || knob_pair || push_in_knob) parent[find(i)] = find(j);
         }
 
     std::vector<Control> out;
@@ -175,9 +204,13 @@ void assign_roles(Control& c, ConcentricPrimary concentric) {
     std::vector<int> rotary;
     for (std::size_t i = 0; i < c.parts.size(); ++i)
         if (c.parts[i].kind == PartKind::Rotary) rotary.push_back(static_cast<int>(i));
+    // Outer first: by cursor size (rotate_large > medium > small), then by radius.
     std::stable_sort(rotary.begin(), rotary.end(), [&](int a, int b) {
-        return c.parts[static_cast<std::size_t>(a)].bounds.radius >
-               c.parts[static_cast<std::size_t>(b)].bounds.radius;
+        const auto& pa = c.parts[static_cast<std::size_t>(a)];
+        const auto& pb = c.parts[static_cast<std::size_t>(b)];
+        if (pa.rotate_size != pb.rotate_size && pa.rotate_size > 0 && pb.rotate_size > 0)
+            return pa.rotate_size > pb.rotate_size;
+        return pa.bounds.radius > pb.bounds.radius;
     });
     if (!rotary.empty()) c.outer = rotary[0];
     if (rotary.size() > 1) c.inner = rotary[1];
@@ -284,9 +317,26 @@ Cockpit build_cockpit(const AircraftModel& model, const ValueFn& values, const S
     std::vector<std::uint32_t> scene_ids;
     const double r2 = settings.scene_radius_m * settings.scene_radius_m;
 
+    std::vector<std::pair<std::string, const AcfObject*>> seen; // duplicate attachment detection
+    const bool uses_inside_flag = std::any_of(model.objects.begin(), model.objects.end(), [](const LoadedObject& o) {
+        return (o.attachment.flags & kObjFlagInside) != 0;
+    });
     for (std::size_t oi = 0; oi < model.objects.size(); ++oi) {
         const LoadedObject& lo = model.objects[oi];
         if (!lo.ok()) continue;
+        // The same OBJ attached twice at the same place (the Zibo 737 attaches b738_cockpit.obj
+        // twice with different lighting flags) would double every control: use it once.
+        const auto& a = lo.attachment;
+        const std::string key = lo.path.empty() ? a.file : lo.path.generic_string();
+        const auto dup = std::find_if(seen.begin(), seen.end(), [&](const auto& s) {
+            return s.first == key && s.second->offset_raw == a.offset_raw && s.second->psi == a.psi &&
+                   s.second->the == a.the && s.second->phi == a.phi && s.second->hide_dataref == a.hide_dataref;
+        });
+        if (dup != seen.end()) {
+            cp.warnings.push_back(std::format("object {} is attached twice at the same place; using it once", a.file));
+            continue;
+        }
+        seen.emplace_back(key, &a);
         const Obj8& obj = lo.obj;
         const Mat4 xf = attachment_transform(lo.attachment);
         const bool hidden_object = object_hidden(lo.attachment, values);
@@ -309,7 +359,11 @@ Cockpit build_cockpit(const AircraftModel& model, const ValueFn& values, const S
             part.object = static_cast<int>(oi);
             part.manip = static_cast<int>(mi);
             part.type = m.type;
-            part.kind = part_kind(m.type);
+            part.kind = part_kind(m.type, m.cursor);
+            part.rotate_size = m.cursor.starts_with("rotate_large")    ? 3
+                               : m.cursor.starts_with("rotate_medium") ? 2
+                               : m.cursor.starts_with("rotate_small")  ? 1
+                                                                       : 0;
             part.label = m.label();
             part.signature = manip_signature(m);
             part.object_file = lo.attachment.file;
@@ -339,9 +393,10 @@ Cockpit build_cockpit(const AircraftModel& model, const ValueFn& values, const S
         if (hidden_object) continue; // its scene geometry stays out (frozen at load)
 
         // Scene: visible, non-manipulator geometry near the pilot; moving parts only if
-        // settings.moving_parts_occlude. Glass is skipped so
-        // the gaze passes through windows.
-        if (contains_ci(lo.attachment.file, "glass")) continue;
+        // settings.moving_parts_occlude. See-through objects are skipped so the gaze passes
+        // through windows, dust and tint layers; exterior-only objects (wings, fuselage shell, pilot
+        // figures) are skipped when the aircraft marks its interior objects.
+        if (!in_scene(lo.attachment, uses_inside_flag)) continue;
         std::vector<ChainPose> poses(obj.chains.size());
         std::vector<int> state(obj.chains.size(), 0); // 0 = unknown, 1 = usable, 2 = skip
         for (const auto& b : obj.batches) {

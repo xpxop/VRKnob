@@ -23,21 +23,33 @@ bool TargetResolver::occluded(const Vec3& origin, const Control& c) const {
     const Vec3 to = c.bounds.center - origin;
     const double d = length(to);
     if (d <= 0) return false;
-    const Ray r{origin, to / d};
-    // Anything visible before the control's front (minus tolerance) blocks it.
+    const Vec3 dir = to / d;
+    // Anything visible between the near limit and the control's front (minus tolerance) blocks it.
+    const double near = settings_->occlusion_near_m;
     const double limit = d - c.bounds.radius - settings_->occlusion_tolerance_m;
-    return limit > 0 && cockpit_->scene.raycast(r, limit).has_value();
+    return limit > near && cockpit_->scene.raycast(Ray{origin + dir * near, dir}, limit - near).has_value();
 }
 
 GazeResult TargetResolver::resolve(const Ray& ray) {
     GazeResult res;
-    const auto scene_hit = cockpit_->scene.raycast(ray);
+    // Visible geometry right next to the head (own seat, armrest, HUD unit) is ignored: in VR one
+    // looks past it by moving the head a little.
+    const double near = settings_->occlusion_near_m;
+    auto scene_hit = cockpit_->scene.raycast(Ray{ray.origin + ray.dir * near, ray.dir});
+    if (scene_hit) scene_hit->t += near;
     auto hot_hit = cockpit_->hotspots.raycast(ray);
-    // Moving / hideable parts: a small list, tested directly.
-    const auto& dyn = cockpit_->dynamic_tris;
-    for (std::size_t i = 0; i < dyn.size(); ++i)
-        if (const auto t = intersect(ray, dyn[i]); t && (!hot_hit || *t < hot_hit->t))
-            hot_hit = RayHit{*t, cockpit_->dynamic_ids[i]};
+    // Moving / hideable parts: bounding-sphere test per part, then its triangles.
+    for (const auto& [ci, pi] : cockpit_->dynamic_parts) {
+        const auto& part = cockpit_->controls[static_cast<std::size_t>(ci)].parts[static_cast<std::size_t>(pi)];
+        if (!part.visible) continue;
+        const Vec3 oc = part.bounds.center - ray.origin;
+        const double along = dot(oc, ray.dir);
+        if (along < -part.bounds.radius) continue; // behind the eye
+        if (dot(oc, oc) - along * along > part.bounds.radius * part.bounds.radius) continue; // misses
+        for (const auto& tri : part.posed)
+            if (const auto t = intersect(ray, tri); t && (!hot_hit || *t < hot_hit->t))
+                hot_hit = RayHit{*t, encode_hotspot(static_cast<std::size_t>(ci), static_cast<std::size_t>(pi))};
+    }
 
     if (scene_hit || hot_hit) {
         double t = scene_hit ? scene_hit->t : hot_hit->t;

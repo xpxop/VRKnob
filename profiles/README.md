@@ -67,6 +67,7 @@ on every start) lists every key with its default value.
 | key | default | meaning |
 | --- | --- | --- |
 | `detent_steps` | true | levers with detents (e.g. the C172 flaps 0/10/20/30°) move one detent per click |
+| `occlusion_near_m` | 0.35 | cockpit geometry closer than this to your eye (own seat, armrest, HUD unit) doesn't block the gaze |
 | `concentric_primary` | `"outer"` | which knob of a concentric pair `cw`/`ccw` turn: `"outer"`, `"inner"` or `"gazed"` |
 
 Spring-loaded controls marked `HOLD_MANIP` in the aircraft's `*_vrconfig.txt` (e.g. the C172

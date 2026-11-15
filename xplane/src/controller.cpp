@@ -301,6 +301,8 @@ struct Controller::Impl {
     std::vector<DynReader> dyn_readers;
     std::unique_ptr<double[]> cmd_state; ///< pressed state per reader (stable addresses for refcons)
     std::vector<double> dyn_values;
+    float dyn_retry_at = 0;  ///< next lookup of still-missing inputs (xlua creates them late)
+    int dyn_missing = 0;
     double stat_dyn_sum_us = 0;
     std::string dir_rel;
     std::vector<std::array<std::string, 2>> highlight_files;
@@ -926,7 +928,9 @@ void Controller::Impl::setup_dynamic() {
         r.index = refs[i].index;
         if (!r.ref) ++missing;
     }
-    log("moving parts: {} dynamic parts driven by {} datarefs/commands ({} commands tracked, {} not found)",
+    dyn_missing = missing;
+    dyn_retry_at = XPLMGetElapsedTime() + 2.0f;
+    log("moving parts: {} dynamic parts driven by {} datarefs/commands ({} commands tracked, {} not found yet)",
         cockpit->dynamic_parts.size(), refs.size(), commands, missing);
 }
 
@@ -935,9 +939,35 @@ void Controller::Impl::release_dynamic() {
         if (dyn_readers[i].cmd) XPLMUnregisterCommandHandler(dyn_readers[i].cmd, cmd_state_cb, 1, &cmd_state[i]);
     dyn_readers.clear();
     dyn_values.clear();
+    dyn_missing = 0;
 }
 
 void Controller::Impl::read_dynamic() {
+    // Aircraft plugins (xlua, SASL) may create their datarefs/commands after our cockpit build:
+    // look up the missing ones again every 2 s until all are found.
+    if (dyn_missing > 0 && XPLMGetElapsedTime() >= dyn_retry_at) {
+        dyn_retry_at = XPLMGetElapsedTime() + 2.0f;
+        int found = 0;
+        const auto& refs = cockpit->dynamic_refs;
+        for (std::size_t i = 0; i < dyn_readers.size(); ++i) {
+            auto& r = dyn_readers[i];
+            if (refs[i].is_command && !r.cmd) {
+                if ((r.cmd = XPLMFindCommand(refs[i].name.c_str()))) {
+                    XPLMRegisterCommandHandler(r.cmd, cmd_state_cb, 1, &cmd_state[i]);
+                    ++found;
+                }
+            } else if (!refs[i].is_command && !r.ref) {
+                if ((r.ref = XPLMFindDataRef(refs[i].name.c_str()))) {
+                    r.types = XPLMGetDataRefTypes(r.ref);
+                    ++found;
+                }
+            }
+        }
+        if (found > 0) {
+            dyn_missing -= found;
+            log("moving parts: {} more inputs found ({} still missing)", found, dyn_missing);
+        }
+    }
     for (std::size_t i = 0; i < dyn_readers.size(); ++i) {
         const auto& r = dyn_readers[i];
         double v = 0;
@@ -1006,7 +1036,7 @@ void Controller::Impl::check_profile_refs() {
             }
             if (!ok && std::find(missing.begin(), missing.end(), name) == missing.end()) {
                 missing.push_back(name);
-                log("profile: \"{}\" ({}) does not exist in this sim", name, c.label);
+                log("profile: \"{}\" ({}) does not exist (yet; aircraft plugins may create it later)", name, c.label);
             }
         }
     }

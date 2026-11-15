@@ -73,6 +73,7 @@ const std::vector<std::pair<const char*, Field>>& fields() {
         {"cone_deg", plain(&Settings::cone_deg)},
         {"hysteresis_deg", plain(&Settings::hysteresis_deg)},
         {"occlusion_tolerance_m", plain(&Settings::occlusion_tolerance_m)},
+        {"occlusion_near_m", plain(&Settings::occlusion_near_m)},
         {"scene_radius_m", plain(&Settings::scene_radius_m)},
         {"moving_parts_occlude", plain(&Settings::moving_parts_occlude)},
         {"max_control_radius_m", plain(&Settings::max_control_radius_m)},

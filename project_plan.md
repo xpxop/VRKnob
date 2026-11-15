@@ -10,13 +10,13 @@
 | 2 | Spike A: head pose in VR (`headprobe`) | ✅ done: gaze = `pilots_head_*` (HMD pose, CG-relative); 15 aimed marks, mean error 0.5°, max 1.1°, no bias; instance overlays work in VR and desktop |
 | 3 | Spike B: OBJ8/ACF parser + `obj8dump`, checked against the C172 | ✅ done; verified in the sim (172 ms, 42/42 objects, 155 manipulators) |
 | 4 | Milestone 1 MVP (C172, desktop then VR) | ✅ done: gaze targeting, highlight/cross, lock, encoder actuation, info window, push-to-lock; smoke test passes in the sim (12/12) |
-| 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ▶ M2a ✅, M2b ✅, M2c ✅; M2d (detents, vrconfig hints, all manipulator types) built, waiting for the in-sim test |
+| 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ▶ M2a–M2d ✅; M2e (Zibo 737 stress test): offline analysis + fixes done, first in-sim test pending |
 | 6+ | Milestones 3–5 (eye tracking, MSFS, polish) | ⬜ |
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
-1. **User:** M2d in-sim test (status log 2026-11-15, "M2d built", protocol); `Log.txt` into `xp12_files/`.
-2. **Claude:** M2e (Zibo 737 stress test). **User:** put the Zibo 737's aircraft folder (`.acf`, objects, `*_vrconfig.txt`) into `xp12_files/`.
+1. **User:** first Zibo in-sim test (status log 2026-11-15, "M2e offline", protocol); `Log.txt` into `xp12_files/`.
+2. **Claude:** analyse it (load and per-frame times, late inputs, spring switches), then a Zibo example profile and a Zibo smoke test.
 2. **Claude:** then M2d (remaining manipulator types, detents, vrconfig hints).
 2. **User:** rerun `sim-tests/c172_smoke.txt` after larger changes (regression check).
 
@@ -425,6 +425,51 @@
     2. **Flaps:** look at the flap lever and click cw / ccw: one click per setting, 0 → 10 → 20 → 30° and back.
     3. **Magneto key:** cw / ccw step OFF / R / L / BOTH; at BOTH, **hold push**: the starter cranks (START) and the key springs back to BOTH on release.
     4. Optional: `"detent_steps": false` + reload: the flaps move in 5 % steps again.
+- **2026-11-15:** **M2d verified in the sim** (user: everything tested works). Log: `vrconfig: 3 manipulator hints (1 HOLD_MANIP), 4 teleport hotspots`; flaps `cw`/`ccw` = 0 / 0.333 / 0.666 (and 5 % steps with `detent_steps: false`); magneto key stepped.
+- **2026-11-15:** **M2e offline: Zibo 737-800 (`xp12_files/B737-800X/`, `b738.acf` and `b738_4k.acf`, identical for VRKnob).**
+  - **Size:**
+    - 69 attached objects;
+    - 1,884 manipulators (1,424 `command`, 122 `command_switch_left_right`, 90 `axis_knob`, 66 `command_knob`, 34 `toggle`, 32 `drag_rotate`, 20 `drag_xy`, …);
+    - vrconfig with 78 hints (many `HOLD_MANIP` spring switches: APU start, GPU, generators);
+    - parse 5.4 s and cockpit build 0.8 s, both in a debug build (on the worker thread).
+  - **Fixes from the analysis:**
+    1. **Duplicate attachment:** `b738_cockpit.obj` is attached twice (obja 0 and 67, flags 4105 / 2057) and doubled every part. The same file at the same place is now used once, with a warning. Dynamic parts went from 1,476 to 738 and their triangles from 12,032 to 6,016.
+    2. **Dynamic hit test:** a bounding-sphere prefilter per part instead of testing every triangle.
+    3. **Knob classification:**
+       - The Zibo builds radio and EFIS knobs as `command_switch_left_right` + `rotate_medium/large`. Non-button manipulators with a `rotate_*` cursor are now knobs (`part_kind(type, cursor)`).
+       - **Concentric grouping:** knobs whose centres are closer than 1.25 × the larger radius overlap, so they form one knob (the Zibo stacks same-size cylinders). Same size **and** same cursor merges only when within 0.5 r, which avoids neighbouring audio-panel volume knobs. Drag levers never pair.
+       - **Outer = larger `rotate_*` cursor** (large > medium > small), then radius.
+       - Result: NAV/ADF standby, COM Mhz/khz, transponder, baro IN-HPA/baro, minimums/DH, bank angle/heading, N1 set, speed reference and IRS display are each one control.
+    4. **Near geometry:** the captain's seat/armrest (0.26–0.42 m) and the HUD overhead unit (0.27 m) blocked the pedestal and the forward overhead from the pilot eye. New setting `occlusion_near_m` (0.35): scene geometry closer to the eye neither blocks nor catches the cross.
+    5. **Scene filter by `_obj_flags`** (observed, undocumented): bit 1 = drawn in the inside view, bit 2 = glass lighting (translucent). Glass objects (incl. `738_cockpit_fuzz`, `display_tint`, `screen_dirt`) and, if the aircraft uses bit 1, exterior-only objects (wings, fuselage shell, pilot figures) are no longer occluders. C172: 109k → 82k scene triangles, same results, resolve 30 → 21 µs.
+    6. **Late inputs:** dynamic datarefs/commands not found at load (xlua creates `laminar/B738/*` late) are looked up again every 2 s (`moving parts: N more inputs found …`).
+  - **New tools:** `obj8dump --selftest` (aim from the pilot eye at every visible control) and `--explain N` (what the ray to control N hits).
+  - **Self-test:**
+
+    | | Before | After the fixes | Remaining misses |
+    | --- | --- | --- | --- |
+    | Zibo | 498 / 596 | **519 / 576 (90 %)** | 11 switches under closed guard covers (correct), doors/exits behind the pilot, FO oxygen, controls under floor panels, a few aft-pedestal controls behind the armrest |
+    | C172 | 120 / 122 | 120 / 122 (unchanged) | |
+
+  - **Zibo dynamic load:** 738 dynamic parts driven by 536 inputs, read every frame; per-frame cost to be measured in the sim.
+  - **Open for the sim:** whether `CommandOnce` is enough for the Zibo's spring switches (`HOLD_MANIP`: push holds the first command; the direction may be "dn" for some, e.g. APU START).
+  - **Test protocol (Zibo `b738.acf`):**
+    1. Copy the new `dist/VRKnob/` (back up profile edits) and load the Zibo, cold and dark is fine. In the log:
+       - `aircraft parsed in … ms`, `vrconfig: 78 manipulator hints (…)`;
+       - `object ../b738_cockpit.obj is attached twice …`;
+       - `cockpit built in … ms: 747 controls`;
+       - `moving parts: 738 dynamic parts … (… not found yet)`, then `… more inputs found`;
+       - `GAZE … resolve avg … moving parts avg …`.
+    2. Look around (overhead, MCP, EFIS, pedestal radios, FMC, throttle quadrant): the highlight follows, with no sim stutter.
+    3. **Concentric knobs:**
+       - MCP heading: `cw` = bank angle (outer), `cw2` = heading (inner);
+       - EFIS baro: `cw` = IN/HPA, `cw2` = baro;
+       - COM: `cw` = MHz, `cw2` = kHz.
+
+       If you'd rather have the inner knob on `cw` there, try `"concentric_primary": "inner"` or `"gazed"`.
+    4. **Switches and covers:** flip a guarded switch's cover with `push`/`cw`, then the switch.
+    5. **Spring switches:** GPU, APU start, generators: try `cw`/`ccw` and holding `push`; note which work.
+    6. Send `Log.txt` and notes.
 
 ---
 
@@ -722,7 +767,7 @@ Split so that **target selection is tested in the sim before anything is actuate
     7. Rerun `sim-tests/c172_smoke.txt` (its clicks are 0.3 s apart, so no acceleration) and send `Log.txt`.
   - **M2c: moving parts:** live re-posing of animated manipulators/highlights (levers, covers, `CMND=`).
   - **M2d: remaining types:** detents, `drag_xy`, vrconfig hints.
-  - **M2e: Zibo mod 737-800 stress test** (+ smoke test).
+  - **M2e: Zibo mod 737-800 stress test** (+ smoke test) ▶ offline analysis and fixes done (see status log), in-sim test pending.
   - **per-aircraft JSON profiles** (user requests 2026-11-14). Controls are identified robustly (object file + manipulator bindings/label, not indices). Global defaults live in `vrknob::Settings`; a profile overrides them per control:
     - **responsive / ignored:** choose which controls react to gaze, to further reduce wrong picks among close controls;
     - **per-input behaviour** for `cw`, `ccw`, `cw2`, `ccw2`, `push` and `push2`. Each input can be:

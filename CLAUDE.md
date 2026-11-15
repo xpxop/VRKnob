@@ -39,6 +39,9 @@ ctest --preset tests
 ./build/linux-debug/tools/obj8dump "xp12_files/Cessna 172 SP/Cessna_172SP.acf" --controls --profile profiles/Cessna_172SP.json
 # generated highlight OBJ of control N (as written into generated/ctl/); --controls marks HIDDEN / dynamic(...):
 ./build/linux-debug/tools/obj8dump "xp12_files/Cessna 172 SP/Cessna_172SP.acf" --highlight 17
+# gaze self-test from the pilot eye (pick rate, resolve time) / what the ray to control N hits:
+./build/linux-debug/tools/obj8dump "xp12_files/B737-800X/b738.acf" --selftest
+./build/linux-debug/tools/obj8dump "xp12_files/B737-800X/b738.acf" --explain 91
 ```
 - **In-sim smoke test** (run by the user on Windows, desktop): `X-Plane.exe --script="Resources/plugins/VRKnob/sim-tests/c172_smoke.txt"`. See `sim-tests/README.md`. `build.sh` copies `sim-tests/` to `dist/VRKnob/`. Scripts can read the `vrknob/status/*` datarefs.
 - **Toolchain:**
@@ -62,5 +65,6 @@ ctest --preset tests
 - Paths coming from X-Plane can mix `\` and `/`; always handle both.
 - Tests use doctest (`tests/`). Tests that need `xp12_files/` must skip when the files are absent. Hand-written fixtures go in `tests/fixtures/`.
 - The parsers must be as lenient as X-Plane: real files contain malformed numbers and optional fields. Warn, don't fail.
+- **ACF `_obj_flags`** (observed in the C172 and Zibo, undocumented): bit value 1 = drawn in the inside view, 2 = glass lighting (translucent). The gaze scene skips glass objects and, when an aircraft uses bit 1, objects without it. The same file attached twice at the same place is used once.
 - **Frames:** OBJ/aircraft coordinates are metres with +x right, +y up, −z forward. ACF lengths (`_pe_xyz`, CG) are in feet.
 - Style: `.clang-format` (LLVM base, 4 spaces, 100 columns), `.clang-tidy`.

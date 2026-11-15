@@ -51,6 +51,9 @@ struct Settings {
     /// A hotspot counts as visible if visible cockpit geometry is at most this much closer.
     /// Invisible hotspots often sit behind the front face of the visible knob.
     double occlusion_tolerance_m = 0.04;
+    /// Visible geometry closer than this to the eye neither blocks the gaze nor catches the cross
+    /// (own seat / armrest / HUD projector; in VR one looks past it). Zibo 737: armrest at 0.26 m.
+    double occlusion_near_m = 0.35;
     /// Visible geometry farther than this from the pilot eye is ignored for gaze hits/occlusion.
     double scene_radius_m = 2.5;
     /// Whether moving geometry (yoke, levers, needles: anything rotated/translated by a dataref)
