@@ -1,0 +1,94 @@
+#pragma once
+// The settings window (M5a), sim-independent: which settings it shows, how a click changes them,
+// and where everything sits. The plugin only draws the items and forwards mouse clicks.
+//
+// Every key of settings.json has a row (a unit test checks this), grouped into pages (tabs).
+// Numbers step with -/+ within a range, booleans toggle, choices cycle, colours cycle presets
+// (their alpha is a separate number row). Each row has a "default" button.
+
+#include "vrknob/settings.h"
+
+#include <functional>
+#include <string>
+#include <vector>
+
+namespace vrknob {
+
+enum class RowKind { Number, Bool, Choice, Color, Command };
+
+struct SettingRow {
+    std::string key;   ///< settings.json key; sub-values "axis_turn.deadzone", "focus_color.a"
+    std::string group; ///< page (tab)
+    std::string label;
+    std::string help;  ///< one line, shown while the mouse/laser is over the row
+    RowKind kind = RowKind::Number;
+    double step = 1, min = 0, max = 1;  ///< Number
+    std::vector<std::string> choices;   ///< Choice: names as in settings.json
+    std::string command;                ///< Command: X-Plane command the button runs
+    bool rebuild = false; ///< the cockpit / overlay objects must be rebuilt to apply a change
+
+    std::function<double(const Settings&)> get;     ///< Number / Bool (0/1) / Choice (index)
+    std::function<void(Settings&, double)> set;
+};
+
+const std::vector<SettingRow>& setting_rows();
+/// Page names in display order.
+const std::vector<std::string>& setting_groups();
+
+/// Value as shown in the window ("1.50", "on", "push_to_lock", "light blue 0.15", ...).
+std::string row_value_text(const Settings& s, const SettingRow& row);
+bool row_is_default(const Settings& s, const SettingRow& row);
+/// -/+ (dir = -1 / +1): numbers step and clamp, booleans toggle, choices and colours cycle.
+/// Choosing an encoder preset sets the encoder values of that preset.
+void adjust_row(Settings& s, const SettingRow& row, int dir);
+void reset_row(Settings& s, const SettingRow& row);
+
+/// Colour presets offered by colour rows (alpha is kept when cycling).
+struct ColorPreset {
+    const char* name;
+    float r, g, b;
+};
+const std::vector<ColorPreset>& color_presets();
+
+// --- Layout: window coordinates with x to the right and y downwards from the top-left corner.
+
+struct UiRect {
+    int l = 0, t = 0, r = 0, b = 0;
+    [[nodiscard]] bool contains(int x, int y) const { return x >= l && x < r && y >= t && y < b; }
+};
+
+struct UiItem {
+    enum class Kind { Tab, Label, Value, Minus, Plus, Reset, Run, Help };
+    Kind kind = Kind::Label;
+    UiRect rect;
+    std::string text;
+    int row = -1;        ///< index into setting_rows() (-1: tabs, help line)
+    int group = -1;      ///< Tab: page index
+    bool active = false; ///< Tab: current page; Value: differs from the default
+    [[nodiscard]] bool clickable() const {
+        return kind == Kind::Tab || kind == Kind::Minus || kind == Kind::Plus || kind == Kind::Reset ||
+               kind == Kind::Run;
+    }
+};
+
+inline constexpr int kSettingsWidth = 640;
+inline constexpr int kSettingsRowHeight = 26;
+
+/// Items of page `group`. `hover_row` selects the help text shown in the bottom line.
+std::vector<UiItem> settings_page(const Settings& s, int group, int hover_row);
+/// Window height that fits the longest page.
+int settings_window_height();
+/// Index of the clickable item at (x, y), -1 if none.
+int hit_item(const std::vector<UiItem>& items, int x, int y);
+
+/// What a click did.
+struct ClickResult {
+    bool changed = false;   ///< a setting changed (save it)
+    bool rebuild = false;   ///< ... and the cockpit/overlays must be rebuilt
+    int group = -1;         ///< a tab was clicked: new page
+    std::string key;        ///< the changed setting
+    std::string command;    ///< a Run button: command to execute
+};
+ClickResult click_item(Settings& s, const UiItem& item);
+
+} // namespace vrknob

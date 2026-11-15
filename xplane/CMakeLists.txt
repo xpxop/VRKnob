@@ -4,7 +4,8 @@ add_library(vrknob_xplane SHARED
     src/log.cpp
     src/aircraft_loader.cpp
     src/headprobe.cpp
-    src/controller.cpp)
+    src/controller.cpp
+    src/settings_window.cpp)
 
 target_link_libraries(vrknob_xplane PRIVATE vrknob::core XPLM::SDK)
 vrknob_set_warnings(vrknob_xplane)

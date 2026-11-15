@@ -71,6 +71,13 @@ Keys starting with `_` are ignored (notes). Problems are reported in `Log.txt` (
 
 ## Global settings (`settings.json`)
 
+**Settings window:** **Plugins > VRKnob > Settings...** (command `vrknob/settings`, bindable to a
+joystick button) shows every setting below on five pages (Targeting, Gaze, Display, Encoder, Axis),
+in VR as a VR window. Click `-`/`+` (or `<`/`>`, `switch`), or turn the mouse wheel over a row;
+`default` resets the row. Values that differ from the default are blue. Changes apply at once and
+are saved to `settings.json` a second later (keys VRKnob doesn't know are kept, comments are lost);
+highlight, cross and gaze-geometry changes rebuild the overlays (under a second).
+
 `settings.json` in the plugin folder holds the global defaults; `settings.defaults.json` (rewritten
 on every start) lists every key with its default value.
 

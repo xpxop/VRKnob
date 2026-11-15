@@ -22,4 +22,8 @@ std::string settings_json(const Settings& s);
 /// (comments are dropped). nullopt if `text` is not a JSON object.
 std::optional<std::string> set_axis_index(std::string_view text, std::string_view key, int index);
 
+/// `text` (settings.json) with every setting replaced by the value in `s`; keys VRKnob doesn't know
+/// ("_comment" ...) are kept (comments are dropped). If `text` is not a JSON object: settings_json(s).
+std::string merge_settings_text(std::string_view text, const Settings& s);
+
 } // namespace vrknob

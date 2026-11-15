@@ -11,12 +11,14 @@
 | 3 | Spike B: OBJ8/ACF parser + `obj8dump`, checked against the C172 | ✅ done; verified in the sim (172 ms, 42/42 objects, 155 manipulators) |
 | 4 | Milestone 1 MVP (C172, desktop then VR) | ✅ done: gaze targeting, highlight/cross, lock, encoder actuation, info window, push-to-lock; smoke test passes in the sim (12/12) |
 | 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ✅ done: M2a–M2e; Zibo 737 stress test passed (buttons, axis input, example profile, `zibo_smoke.txt` 15/15) |
-| 6+ | Milestones 3–5 (eye tracking, MSFS, polish) | ⬜ |
+| 6 | Milestone 5: M5a settings window, M5b control editor, M5d distribution (M5c sound dropped) | ▶ M5a built, sim test pending |
+| 7+ | Milestone 3 (eye tracking: no eye-tracking headset yet), M4 MSFS | ⬜ / ⏸ |
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
-1. **User + Claude:** choose the next milestone: M3 (eye tracking via OpenXR `XR_EXT_eye_gaze_interaction`) or M5 (settings UI / in-VR profile editing). Claude presents a plan first.
-2. **User:** rerun `sim-tests/c172_smoke.txt` and `sim-tests/zibo_smoke.txt` after larger changes (regression check).
+1. **User:** test the settings window (status log 2026-11-15, "M5a settings window built"); `Log.txt` into `xp12_files/`.
+2. **Claude:** then M5b (control editor).
+3. **User:** rerun `sim-tests/c172_smoke.txt` and `sim-tests/zibo_smoke.txt` after larger changes (regression check).
 
 ### Status log
 - **2026-11-14:** Project laid out. MSFS put on hold, X-Plane first. The SDK docs (`XPSDK430/XPlane-Plugin-SDK.md`) and the C172 files were reviewed, and their findings are folded into this plan (§3, §4). Toolchain set up: clang/lld 20, ninja and xwin. clang 18 was rejected because the current MSVC STL needs clang ≥ 19.
@@ -561,6 +563,51 @@
     - `vrknob/toggle` off: `INPUT push ignored`.
   - Lock and unlock timing as designed. All `dref set` start values were accepted.
   - Load: aircraft load started at 0:07 and VRKnob was ready at 0:50, so the 120 s wait has plenty of margin. Gaze resolve avg 28 µs.
+- **2026-11-15:** **M5 plan proposed (waiting for OK).** M3 (eye tracking) is deferred: no eye-tracking headset available. M5 in four steps:
+  - **M5a: UI base + settings page.**
+    - A small immediate-mode UI (`core/ui`, sim-independent and unit-tested: layout, hit-testing, values) drawn in a modern XPLM window, VR-capable like the info window. Text via `XPLMDrawString`, boxes via `XPLMDrawTranslucentDarkBox`; coloured quads only if 2D window GL drawing shows in VR (checked first).
+    - Large click targets for the controller laser; no keyboard needed.
+    - The settings page is generated from the `settings_io.cpp` field table: numbers get −/+ buttons with a per-field step, booleans a toggle, choices cycle, colours a few presets plus RGBA steppers. Fields are grouped (targeting, lock, highlight, encoder, axis), each with a "default" button.
+    - Changes apply live and are saved to `settings.json` (a generic key patch, extending `set_axis_index`).
+    - Opened from the menu, by command `vrknob/settings`, or by a button in the info window.
+  - **M5b: control editor (the profile editor in VR).**
+    - "Edit" in the info window, or `vrknob/edit`, opens the editor for the locked or focused control. The editor stays on that control and keeps it highlighted while open; the encoders still drive it, so a change can be tried at once.
+    - Options: ignore, invert, a new `swap` (exchanges cw/ccw ↔ cw2/ccw2, as used six times in the Zibo profile), step/step2, detent steps, `axis_max_rate_hz`, and encoder overrides.
+    - Per input (8 slots), a binding picker cycles through: default, none, every command/dataref of the control's own parts (both directions), and "swap with cw2". Free-text command entry works with a keyboard (`XPLMTakeKeyboardFocus`), and the command is validated with `XPLMFindCommand`.
+    - Saving writes the entry into `profiles/<acf>.json`, keyed by `match`/`label`; other entries are kept. A `.bak` is written once before the first change, because comments are lost. "Revert" removes the entry. The cockpit is rebuilt like `vrknob/reload`.
+  - **M5c: feedback (optional):** a short sound on lock/unlock (FMOD via `XPLMPlayWaveOnBus`, SDK 4.0) with a volume setting and off by default.
+  - **M5d: distribution:** release zip from `build.sh`, version number in the log/window, `profiles/community/` plus a contribution guide, and GitHub Actions (Linux build + tests, Windows cross build). macOS is deferred (needs an Apple SDK; nobody can test it).
+  - Tests: core UI model and profile/settings writers on the host; each step has a sim protocol, and both smoke tests are rerun.
+  - **Open questions for the user:** (1) is the UI used mainly in VR with the controller laser? (2) is binding by picker enough, with free-text commands only as an extra? (3) are sounds wanted at all? (4) is the repo on GitHub, and should CI and releases go there? (5) order M5a → b → c → d OK?
+- **2026-11-15:** **M5 plan approved** with the user's answers:
+  - (1) the editor must work in VR **and** on the desktop;
+  - (2) picker plus optional free text is fine;
+  - (3) **no sound: M5c dropped**;
+  - (4) GitHub, CI and releases are handled by the user, so M5d shrinks to the release zip, version display and the community profiles folder/guide;
+  - (5) order a → b → d.
+- **2026-11-15:** **M5a settings window built** (87 tests pass, `./build.sh all` clean; not yet tested in the sim).
+  - **Core** (`core/settings_ui.{h,cpp}`):
+    - One row per setting, with group, label, help line, kind (number / on-off / choice / colour preset / command button), step and range, and whether a change needs a rebuild.
+    - Colours cycle through 7 presets, with a separate opacity row. The axis pages have learn buttons that run `vrknob/axis_learn_turn(2)`. Choosing an encoder preset sets its values.
+    - The core also does the page layout (5 tabs: Targeting, Gaze, Display, Encoder, Axis; 640 × 390 px, rows 26 px high) and the click logic.
+    - `merge_settings_text()` saves the settings while keeping keys VRKnob doesn't know.
+    - Tests: every settings.json key has a row; stepping, clamping and snapping; toggles and cycling; presets; layout fits without overlaps; clicks, rebuild flags, tabs and learn buttons; saving.
+  - **Plugin** (`xplane/src/settings_window.{h,cpp}`):
+    - The window draws only text and translucent dark boxes. Hover shows in yellow and values that differ from the default in blue. The bottom line shows the hovered row's help.
+    - Mouse wheel over a row steps its value. Opened by `vrknob/settings` or the menu item **Settings...**; in VR it is a VR window.
+    - Changes apply at once; `settings.json` is written 1 s after the last click (`settings: saved …`). Every change is logged as `settings: <key> = <value> (settings window)`.
+    - Rebuild settings (cockpit geometry, highlight, colours, cross; 11 rows plus 2 opacity rows) trigger the same rebuild as `vrknob/reload` 0.8 s after the last click, without re-reading the file. Switching off targeting or changing the mode releases the lock.
+  - **Test protocol:**
+    1. Copy the new `dist/VRKnob/`.
+    2. **Desktop:** **Plugins > VRKnob > Settings...**
+       - Click through all 5 tabs; hover rows and read the help line.
+       - Change the lock timeout with `+` and with the mouse wheel. Lock a knob and check that the new timeout applies at once.
+       - Highlight style `>` → mesh: the highlight changes within about a second.
+       - Focus colour `>` → pale blue / green.
+       - `default` resets a row. Check `settings.json` (values saved, other keys kept).
+    3. **VR:** bind `vrknob/settings` to a button or use the menu. Point the controller laser at the window: hover (yellow) and clicks work, the text is readable, and the window can be moved.
+    4. Axis page: "learn" button → move the stick → the axis number appears.
+    5. Send `Log.txt`.
 
 ---
 
@@ -875,7 +922,7 @@ Split so that **target selection is tested in the sim before anything is actuate
     - **encoder acceleration**: fast spinning multiplies the step, with a configurable curve. Global default in Settings, per-control override.
 - **M3, eye tracking:** OpenXR API layer + 1€ filter. Virtual Desktop's runtime advertises `XR_EXT_eye_gaze_interaction`.
 - **M4, MSFS bridge:** on hold.
-- **M5, polish:** a settings file + UI for everything in `vrknob::Settings` (enable, mode, timeout, colours, highlight/cross on-off, concentric primary, moving parts occlude, cone, global smoothing/acceleration/repeat defaults, …), a profile editor (perhaps in the VR window: "invert this knob", "ignore this control"), sounds, community profiles, CI, macOS build.
+- **M5, polish** (plan 2026-11-15 in the status log; M5a ▶ built): a settings file + UI for everything in `vrknob::Settings` (enable, mode, timeout, colours, highlight/cross on-off, concentric primary, moving parts occlude, cone, global smoothing/acceleration/repeat defaults, …), a profile editor (perhaps in the VR window: "invert this knob", "ignore this control"), sounds, community profiles, CI, macOS build.
 
 ## 9. Verification
 - **Host:** `./build.sh all` produces both plugins plus the PDB, and the tests pass. `obj8dump` on the C172 matches §4.

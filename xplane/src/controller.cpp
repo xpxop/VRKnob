@@ -2,6 +2,7 @@
 
 #include "dataref.h"
 #include "log.h"
+#include "settings_window.h"
 #include "vrknob/actuator.h"
 #include "vrknob/cockpit.h"
 #include "vrknob/axis.h"
@@ -273,6 +274,10 @@ struct Controller::Impl {
     fs::path plugin_dir; ///< <X-Plane>/Resources/plugins/VRKnob
     std::shared_ptr<const AircraftModel> last_model; ///< for vrknob/reload
     XPLMCommandRef cmd_reload = nullptr;
+    XPLMCommandRef cmd_settings = nullptr; ///< vrknob/settings: settings window
+    std::unique_ptr<SettingsWindow> settings_window;
+    double save_due = -1;    ///< elapsed time at which to write settings.json (-1 = nothing pending)
+    double rebuild_due = -1; ///< elapsed time at which to rebuild cockpit/overlays for new settings
     XPLMCommandRef cmd_trace = nullptr, cmd_mark = nullptr;
     XPLMCommandRef cmd_learn[2] = {nullptr, nullptr}; ///< vrknob/axis_learn_turn, _turn2
     // Joystick axes driving cw/ccw (axis_turn) and cw2/ccw2 (axis_turn2).
@@ -378,6 +383,8 @@ struct Controller::Impl {
     void read_dynamic();
     static int cmd_state_cb(XPLMCommandRef, XPLMCommandPhase phase, void* refcon);
     void load_settings();
+    void on_setting_changed(const ClickResult& r);
+    void tick_settings(double now);
     void check_profile_refs();
     void create_window();
     void place_window(bool vr);
@@ -442,6 +449,8 @@ Controller::Impl::Impl(XPLMMenuID m) : menu(m) {
 
     cmd_reload = XPLMCreateCommand("vrknob/reload", "VRKnob: reload settings.json and the aircraft profile");
     XPLMRegisterCommandHandler(cmd_reload, command_cb, 1, this);
+    cmd_settings = XPLMCreateCommand("vrknob/settings", "VRKnob: open/close the settings window");
+    XPLMRegisterCommandHandler(cmd_settings, command_cb, 1, this);
     cmd_trace = XPLMCreateCommand("vrknob/encoder_trace", "VRKnob: encoder trace on/off (logs raw turn command timing)");
     cmd_mark = XPLMCreateCommand("vrknob/encoder_mark", "VRKnob: write a numbered marker into the encoder trace");
     XPLMRegisterCommandHandler(cmd_trace, command_cb, 1, this);
@@ -479,6 +488,7 @@ Controller::Impl::Impl(XPLMMenuID m) : menu(m) {
     if (menu) {
         item_toggle = XPLMAppendMenuItemWithCommand(menu, "Gaze targeting on", cmd_toggle);
         item_mode = XPLMAppendMenuItemWithCommand(menu, "Push-to-lock mode", cmd_mode);
+        XPLMAppendMenuItemWithCommand(menu, "Settings...", cmd_settings);
         XPLMAppendMenuItemWithCommand(menu, "Reload settings and profile", cmd_reload);
         item_trace = XPLMAppendMenuItemWithCommand(menu, "Encoder trace", cmd_trace);
         XPLMAppendMenuItemWithCommand(menu, "Encoder trace: mark", cmd_mark);
@@ -513,12 +523,13 @@ Controller::Impl::Impl(XPLMMenuID m) : menu(m) {
     XPLMScheduleFlightLoop(pre_loop, -1.0f, 1);
     XPLMScheduleFlightLoop(post_loop, -1.0f, 1);
     create_window();
+    settings_window = std::make_unique<SettingsWindow>(settings, [this](const ClickResult& r) { on_setting_changed(r); });
 }
 
 Controller::Impl::~Impl() {
     if (pending.valid()) pending.wait();
     clear_aircraft();
-    for (auto* c : {cmd_toggle, cmd_hold, cmd_mode, cmd_reload, cmd_trace, cmd_mark, cmd_learn[0], cmd_learn[1]})
+    for (auto* c : {cmd_toggle, cmd_hold, cmd_mode, cmd_reload, cmd_settings, cmd_trace, cmd_mark, cmd_learn[0], cmd_learn[1]})
         XPLMUnregisterCommandHandler(c, command_cb, 1, this);
     for (const auto& ic : input_cmds) XPLMUnregisterCommandHandler(ic.ref, command_cb, 1, this);
     if (pre_loop) XPLMDestroyFlightLoop(pre_loop);
@@ -1222,6 +1233,42 @@ void Controller::Impl::load_settings() {
     settings = fresh; // resolver and lock keep pointing at this object
 }
 
+void Controller::Impl::on_setting_changed(const ClickResult& r) {
+    const double now = XPLMGetElapsedTime();
+    std::string value;
+    for (const auto& row : setting_rows())
+        if (row.key == r.key) value = row_value_text(settings, row);
+    log("settings: {} = {} (settings window){}", r.key, value, r.rebuild ? ", rebuilding overlays" : "");
+    if (r.key == "enabled" && !settings.enabled) {
+        release_pressed();
+        lock.unlock();
+        log_lock_change("targeting off");
+    }
+    if (r.key == "mode") {
+        lock.unlock();
+        log_lock_change("mode change");
+    }
+    save_due = now + 1.0; // after a burst of clicks: one write
+    if (r.rebuild) rebuild_due = now + 0.8;
+    update_menu();
+}
+
+void Controller::Impl::tick_settings(double now) {
+    if (save_due >= 0 && now >= save_due) {
+        save_due = -1;
+        const fs::path path = plugin_dir / "settings.json";
+        const auto text = read_text_file(path);
+        std::ofstream out(path, std::ios::binary);
+        out << merge_settings_text(text ? *text : std::string(), settings);
+        if (out) log("settings: saved {}", path.string());
+        else log("settings: cannot write {}", path.string());
+    }
+    if (rebuild_due >= 0 && now >= rebuild_due) {
+        rebuild_due = -1;
+        if (last_model && !pending_model) pending_model = last_model; // like vrknob/reload, keeps the settings
+    }
+}
+
 void Controller::Impl::check_profile_refs() {
     // Commands and datarefs named in the profile must exist; say so once at load.
     std::vector<std::string> missing;
@@ -1448,6 +1495,10 @@ int Controller::Impl::command_cb(XPLMCommandRef cmd, XPLMCommandPhase phase, voi
         log("ENC {:.1f} f={} MARK {}", self->trace_ms(), XPLMGetCycleNumber(), ++self->trace_mark);
         return 1;
     }
+    if (cmd == self->cmd_settings) {
+        if (self->settings_window) self->settings_window->toggle(self->vr_enabled.geti() != 0);
+        return 1;
+    }
     if (cmd == self->cmd_reload) {
         log("reload: settings and profile");
         self->load_settings();
@@ -1477,6 +1528,7 @@ int Controller::Impl::command_cb(XPLMCommandRef cmd, XPLMCommandPhase phase, voi
 
 float Controller::Impl::pre_cb(float, float, int, void* refcon) {
     auto* self = static_cast<Impl*>(refcon);
+    self->tick_settings(XPLMGetElapsedTime());
     if (self->pending_model) {
         self->apply_model(std::move(*self->pending_model));
         self->pending_model.reset();
@@ -1496,7 +1548,10 @@ float Controller::Impl::post_cb(float, float, int, void* refcon) {
 
 Controller::Controller(XPLMMenuID menu) : impl_(std::make_unique<Impl>(menu)) {}
 Controller::~Controller() = default;
-void Controller::on_vr_changed(bool entering) { impl_->place_window(entering); }
+void Controller::on_vr_changed(bool entering) {
+    impl_->place_window(entering);
+    if (impl_->settings_window) impl_->settings_window->place(entering);
+}
 
 void Controller::set_model(std::shared_ptr<const AircraftModel> model) {
     impl_->pending_model = std::move(model);

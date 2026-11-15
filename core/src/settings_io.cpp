@@ -199,6 +199,13 @@ std::string settings_json(const Settings& s) {
     return j.dump(2) + "\n";
 }
 
+std::string merge_settings_text(std::string_view text, const Settings& s) {
+    ordered_json root = ordered_json::parse(text, nullptr, false, true);
+    if (root.is_discarded() || !root.is_object()) return settings_json(s);
+    for (const auto& [key, f] : fields()) root[key] = f.get(s);
+    return root.dump(2) + "\n";
+}
+
 std::optional<std::string> set_axis_index(std::string_view text, std::string_view key, int index) {
     ordered_json root = ordered_json::parse(text, nullptr, false, true);
     if (root.is_discarded() || !root.is_object()) return std::nullopt;
