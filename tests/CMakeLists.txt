@@ -36,7 +36,7 @@ vrknob_set_warnings(vrknob_tests)
 target_compile_definitions(vrknob_tests PRIVATE
     VRKNOB_XP12_FILES_DIR="${PROJECT_SOURCE_DIR}/xp12_files"
     VRKNOB_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
-    VRKNOB_PROFILES_DIR="${PROJECT_SOURCE_DIR}/profiles")
+    VRKNOB_PROFILES_DIR="${PROJECT_SOURCE_DIR}/profiles/community")
 
 include("${doctest_SOURCE_DIR}/scripts/cmake/doctest.cmake")
 doctest_discover_tests(vrknob_tests)

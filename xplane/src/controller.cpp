@@ -137,7 +137,7 @@ struct Prepared {
 
 Prepared prepare(int generation, std::shared_ptr<const AircraftModel> model,
                  std::map<std::string, double> values, Settings settings, fs::path dir,
-                 std::string dir_rel, fs::path profile_path, fs::path template_path) {
+                 std::string dir_rel, ProfilePaths profile_files, fs::path template_path) {
     // Worker thread: pure core code and file I/O only, no XPLM.
     Prepared p;
     p.generation = generation;
@@ -147,20 +147,24 @@ Prepared prepare(int generation, std::shared_ptr<const AircraftModel> model,
         return it == values.end() ? 0.0 : it->second;
     };
     // Per-aircraft profile (optional).
+    // Own profile (profiles/<acf>.json) first, else the shipped community one.
     std::optional<Profile> profile;
-    if (std::error_code pec; fs::exists(profile_path, pec)) {
-        if (auto text = read_text_file(profile_path)) {
+    if (const auto profile_path = profile_to_load(profile_files)) {
+        const std::string name = (*profile_path == profile_files.community ? "community/" : "") +
+                                 profile_path->filename().string();
+        if (auto text = read_text_file(*profile_path)) {
             profile.emplace();
             std::vector<std::string> warnings;
             if (!parse_profile(*text, *profile, warnings)) profile.reset();
-            p.profile_messages.push_back(std::format("profile {}: {}", profile_path.filename().string(),
-                                                     profile ? "loaded" : "NOT loaded (invalid JSON)"));
+            p.profile_messages.push_back(
+                std::format("profile {}: {}", name, profile ? "loaded" : "NOT loaded (invalid JSON)"));
             for (auto& w : warnings) p.profile_messages.push_back("profile: " + w);
         } else {
-            p.profile_messages.push_back("profile: cannot read " + profile_path.string());
+            p.profile_messages.push_back("profile: cannot read " + profile_path->string());
         }
     } else {
-        p.profile_messages.push_back(std::format("profile: none ({} not found)", profile_path.filename().string()));
+        p.profile_messages.push_back(std::format("profile: none ({} not found, no community profile)",
+                                                 profile_files.own.filename().string()));
     }
     auto cp = std::make_shared<Cockpit>(build_cockpit(*model, value, settings, profile ? &*profile : nullptr));
 
@@ -405,7 +409,8 @@ struct Controller::Impl {
     void apply_entry(const ProfileEntry& entry, bool rebuild, bool quiet = false);
     void on_list_action(const ListClick& r);
     void save_profile_entry();
-    /// Reads, changes and writes profiles/<acf>.json (one-time .bak of the old file).
+    /// Reads, changes and writes profiles/<acf>.json (one-time .bak of the old file; started from
+    /// profiles/community/<acf>.json if there is no own file yet).
     bool write_profile(const std::function<std::string(const std::string&, const std::string&)>& change);
     void check_profile_refs();
     void create_window();
@@ -633,7 +638,7 @@ void Controller::Impl::apply_model(std::shared_ptr<const AircraftModel> new_mode
     const std::string stem = new_model->acf_path.stem().string();
     pending = std::async(std::launch::async, prepare, generation, std::move(new_model), std::move(values),
                          settings, assets_root / sub, assets_root_rel + "/" + sub,
-                         plugin_dir / "profiles" / (stem + ".json"),
+                         profile_paths(plugin_dir, stem),
                          plugin_dir / "profiles" / "templates" / (stem + ".json"));
 }
 
@@ -1435,13 +1440,18 @@ bool Controller::Impl::write_profile(
     const std::function<std::string(const std::string&, const std::string&)>& change) {
     if (!last_model) return false;
     const std::string stem = last_model->acf_path.stem().string();
-    const fs::path path = plugin_dir / "profiles" / (stem + ".json");
+    const ProfilePaths files = profile_paths(plugin_dir, stem);
+    const fs::path& path = files.own; // the community profile is never written
     std::error_code ec;
     fs::create_directories(path.parent_path(), ec);
-    const auto old = read_text_file(path);
+    auto old = read_text_file(path);
     if (old) { // keep the hand-written original once: the writer drops comments and reformats
         const fs::path bak = fs::path(path.string() + ".bak");
         if (!fs::exists(bak, ec)) fs::copy_file(path, bak, ec);
+    } else if ((old = read_text_file(files.community))) {
+        // First edit of an aircraft with a community profile: the own file starts as its copy.
+        log("profile: {} starts as a copy of community/{}", path.filename().string(),
+            files.community.filename().string());
     }
     const std::string about =
         "VRKnob profile for " + last_model->acf_path.filename().string() + ", edited in the sim. See profiles/README.md.";

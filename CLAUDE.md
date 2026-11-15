@@ -18,7 +18,8 @@ Look at a cockpit control in VR, turn a joystick encoder, and the plugin drives 
 - **Test aircraft:** Laminar Cessna 172 SP (a copy is in `xp12_files/Cessna 172 SP/`). Stress test in M2e: the Zibo mod 737-800 (files will arrive in `xp12_files/`).
 - **Runtime files in the plugin folder:**
   - `settings.json`: written with the defaults when missing; `settings.defaults.json`: rewritten on every start with every key and its default;
-  - `profiles/<acf stem>.json`: per-aircraft profile; the examples `profiles/Cessna_172SP.json`, `profiles/b738_4k.json` and `profiles/README.md` are shipped from the repo's `profiles/`;
+  - `profiles/<acf stem>.json`: the user's own per-aircraft profile (the editors write it; never shipped, so updates keep it);
+  - `profiles/community/<acf stem>.json`: shipped profiles from the repo's `profiles/community/` (C172, Zibo, plus a contribution guide `README.md`), used when there is no own file; the first edit in the sim starts the own file as a copy (`profile_paths()` / `profile_to_load()` in `core/paths.h`);
   - `profiles/templates/<acf stem>.json`: written on each aircraft load;
   - `generated/`: overlay objects.
 
@@ -27,6 +28,7 @@ Look at a cockpit control in VR, turn a joystick encoder, and the plugin drives 
 ./build.sh all        # dev (Linux debug + unit tests), linux-release, windows-release
 ./build.sh dev        # Linux debug + ctest only
 ./build.sh windows    # dist/VRKnob/win_x64/VRKnob.xpl + VRKnob.pdb
+./build.sh release    # all, then dist/VRKnob-<version>.zip (users) + dist/VRKnob-<version>-symbols.zip (pdb)
 cmake --workflow --preset dev
 ctest --preset tests
 # dump manipulators (bindings, labels, centroids in the OBJ frame, metres) of an aircraft or OBJ:
@@ -36,7 +38,7 @@ ctest --preset tests
 ./build/linux-debug/tools/obj8dump "xp12_files/Cessna 172 SP/Cessna_172SP.acf" --gaze -0.21 0.39 0.07 359.9 -28.5
 # profile template / check a profile offline:
 ./build/linux-debug/tools/obj8dump "xp12_files/Cessna 172 SP/Cessna_172SP.acf" --profile-template
-./build/linux-debug/tools/obj8dump "xp12_files/Cessna 172 SP/Cessna_172SP.acf" --controls --profile profiles/Cessna_172SP.json
+./build/linux-debug/tools/obj8dump "xp12_files/Cessna 172 SP/Cessna_172SP.acf" --controls --profile profiles/community/Cessna_172SP.json
 # generated highlight OBJ of control N (as written into generated/ctl/); --controls marks HIDDEN / dynamic(...):
 ./build/linux-debug/tools/obj8dump "xp12_files/Cessna 172 SP/Cessna_172SP.acf" --highlight 17
 # gaze self-test from the pilot eye (pick rate, resolve time) / what the ray to control N hits:
@@ -45,11 +47,15 @@ ctest --preset tests
 # control list groups (Area | Side | Name) as computed by core/groups.cpp:
 ./build/linux-debug/tools/obj8dump "xp12_files/B737-800X/b738_4k.acf" --groups
 ```
-- **In-sim smoke test** (run by the user on Windows, desktop): `X-Plane.exe --script="Resources/plugins/VRKnob/sim-tests/c172_smoke.txt"` (C172) or `…/zibo_smoke.txt` (Zibo 737, needs the shipped `profiles/b738_4k.json`). Head poses for scripts: `obj8dump <acf> --explain N` prints an "aim pose". See `sim-tests/README.md`. `build.sh` copies `sim-tests/` to `dist/VRKnob/`. Scripts can read the `vrknob/status/*` datarefs.
+- **In-sim smoke test** (run by the user on Windows, desktop): `X-Plane.exe --script="Resources/plugins/VRKnob/sim-tests/c172_smoke.txt"` (C172) or `…/zibo_smoke.txt` (Zibo 737, needs the swaps of `profiles/community/b738_4k.json`). Head poses for scripts: `obj8dump <acf> --explain N` prints an "aim pose". See `sim-tests/README.md`. `build.sh` copies `sim-tests/` to `dist/VRKnob/`. Scripts can read the `vrknob/status/*` datarefs.
 - **Toolchain:**
   - clang/lld **20** (the MSVC STL from xwin rejects clang < 19), Ninja, CMake 3.28.
   - Windows is cross-built with `clang-cl-20` + `lld-link-20` against `~/.xwin` (xwin 0.10). See `cmake/toolchain-clangcl-xwin.cmake`.
 - **Output:** release builds land directly in `dist/VRKnob/{lin_x64,win_x64}/`. Debug builds stay in `build/`.
+- **Version / release:**
+  - The version is `project(VERSION)` in the top `CMakeLists.txt` (bump it there for a release).
+  - The plugin shows it with the build's git commit (`cmake/git_info.cmake`, refreshed every build; `-dirty` = uncommitted changes) in the log, the PluginAdmin description and the last `Plugins > VRKnob` menu line.
+  - The release zip is staged from an explicit file list in `build.sh`: plugins, `README.md`, `THIRD_PARTY_NOTICES.txt`, `profiles/README.md`, `profiles/community/`, and `LICENSE` if present. It contains no `sim-tests` and no pdb. GitHub uploads are done by the user.
 - **SDK:** `XPSDK430/SDK` (gitignored); override with `-DXPSDK_ROOT=`. The full SDK docs are in `XPSDK430/XPlane-Plugin-SDK.md`; check them before using an XPLM API.
 
 ## Code rules

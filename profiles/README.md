@@ -4,6 +4,17 @@ A profile changes how VRKnob treats individual controls of one aircraft. File na
 aircraft's `.acf` file name without extension, e.g. `Cessna_172SP.json` for `Cessna_172SP.acf`.
 Edit, then use **Plugins > VRKnob > Reload settings and profile** (command `vrknob/reload`).
 
+**Where profiles live:**
+- `profiles/<aircraft>.json`: **your own** profile. The editors write here; VRKnob updates never
+  ship files into this folder, so your edits survive an update.
+- `profiles/community/<aircraft>.json`: profiles **shipped with VRKnob** (replaced by every update).
+  Used only when you have no own profile for that aircraft. Your first edit in the sim starts your own
+  file as a copy of the community profile; from then on yours is used. To go back to the community
+  profile, delete (or rename) your own file and reload.
+- The log says which one was loaded: `profile community/b738_4k.json: loaded` or
+  `profile b738_4k.json: loaded`.
+- Made a good profile for an aircraft? See `community/README.md` for how to share it.
+
 **Templates:** every time an aircraft loads, VRKnob writes `profiles/templates/<aircraft>.json`
 listing all its controls: label, `match` signature, parts and, under `"_defaults"`, what each of the
 8 inputs (`cw`, `ccw`, `cw2`, `ccw2`, `push`, `pull`, `push_left`, `push_right`) does by default.
@@ -12,7 +23,7 @@ real keys and edit them; inputs you don't list keep their default. `"default"` w
 marks behaviour a binding can't express exactly (detent stops, push-and-release values). The
 template itself is a valid profile that changes nothing.
 
-**Shipped examples:**
+**Community profiles shipped with VRKnob** (`profiles/community/`):
 - `Cessna_172SP.json` (Laminar C172): push flips the rocker switches; one ignored hotspot.
 - `b738_4k.json` (Zibo 737-800; copy it to `b738.json` for `b738.acf`): on concentric knobs whose
   outer ring is a selector, `"swap": true` moves the value you turn often to `cw`/`ccw` and the
@@ -73,8 +84,10 @@ nothing is removed). Before the first save VRKnob copies your file to `<aircraft
 the editor rewrites the file (comments are lost, the layout changes). Close with `vrknob/edit`, the
 **close** button or the window's close box.
 
-**Careful:** copying a new `dist/VRKnob/` over your installation replaces the shipped example
-profiles in this folder; keep your own edits under a different name or back them up.
+Updating VRKnob (copying a new `VRKnob/` folder over your installation) keeps your own profiles:
+they are not part of the download. Profiles from VRKnob 0.1.0 test builds that sit directly in
+`profiles/` (`Cessna_172SP.json`, `b738_4k.json`) now count as your own; delete them to use the
+community versions.
 
 ## Format
 

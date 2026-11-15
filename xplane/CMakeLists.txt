@@ -11,6 +11,17 @@ add_library(vrknob_xplane SHARED
     src/ui_draw.cpp)
 
 target_link_libraries(vrknob_xplane PRIVATE vrknob::core XPLM::SDK)
+
+# Git commit of the build (version display: log, PluginAdmin, menu), refreshed at every build.
+set(_git_info "${CMAKE_CURRENT_BINARY_DIR}/generated/vrknob_git.h")
+add_custom_target(vrknob_git_info
+    COMMAND "${CMAKE_COMMAND}" -DSRC=${PROJECT_SOURCE_DIR} -DOUT=${_git_info}
+            -P "${PROJECT_SOURCE_DIR}/cmake/git_info.cmake"
+    BYPRODUCTS "${_git_info}"
+    COMMENT "VRKnob git info"
+    VERBATIM)
+add_dependencies(vrknob_xplane vrknob_git_info)
+target_include_directories(vrknob_xplane PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 vrknob_set_warnings(vrknob_xplane)
 
 # Fat-plugin layout (SDK 3.0+): VRKnob/<platform>_x64/VRKnob.xpl

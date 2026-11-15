@@ -1,0 +1,84 @@
+# VRKnob
+
+**Look at a cockpit control, turn the knob on your joystick.** VRKnob is a plugin for X-Plane 12 that
+lets you work the cockpit in VR without reaching for the VR controllers. You look at a knob, switch or
+button, and the encoders and buttons on your joystick, throttle or button box drive it. Once you turn,
+VRKnob locks onto that control until you stop for a moment, so you can look elsewhere while turning.
+
+- Works with any aircraft that has clickable 3D cockpit controls. It reads the aircraft's own
+  manipulators, so no per-aircraft setup is needed.
+- Optional per-aircraft profiles fix the details: swap inner/outer knobs, invert, step sizes, custom
+  commands, controls to ignore. Edit them in the sim with the VR laser or the mouse.
+- Works in VR and on the desktop (there the view direction takes the place of the head).
+
+## Requirements
+
+- X-Plane 12 (tested with 12.4.3, Vulkan), Windows or Linux x64.
+- Something that sends button presses when turned: encoders on a joystick, throttle or button box
+  (a joystick axis also works).
+
+## Installation
+
+1. Unzip and copy the `VRKnob` folder to `X-Plane 12/Resources/plugins/`.
+2. Start X-Plane. **Plugins > VRKnob** appears; the bottom line of that menu shows the version.
+
+**Updating:** copy the new `VRKnob` folder over the old one. Your settings (`settings.json`) and your
+own profiles (`profiles/<aircraft>.json`) are not part of the download and stay as they are.
+
+## First steps
+
+In **Settings > Joystick**, bind your encoders and buttons to the VRKnob commands:
+
+| Command | What it does |
+| --- | --- |
+| `vrknob/cw`, `vrknob/ccw` | turn the looked-at control (outer knob of a double knob) |
+| `vrknob/cw2`, `vrknob/ccw2` | inner knob of a double knob |
+| `vrknob/push`, `vrknob/pull`, `vrknob/push_left`, `vrknob/push_right` | buttons, held like a mouse click (push a knob, flip a switch, …) |
+| `vrknob/toggle` | gaze targeting on/off |
+| `vrknob/hold` | hold to target (only in push-to-lock mode) |
+| `vrknob/mode_toggle` | switch between "always on" and "push-to-lock" |
+| `vrknob/edit` | edit the looked-at control |
+| `vrknob/edit_all` | list of all controls of this aircraft |
+| `vrknob/settings` | settings window |
+| `vrknob/reload` | re-read settings and profile |
+
+Then look at a knob: a light blue highlight shows what VRKnob would drive, and a small green cross
+shows where you look. Turn your encoder.
+
+Everything else is in the **Plugins > VRKnob** menu and the settings window: highlight colours and
+size, lock timeout, gaze cone, encoder acceleration, joystick axis instead of an encoder.
+
+## Profiles
+
+A profile changes how VRKnob treats single controls of one aircraft. The easiest way to make one is
+in the sim:
+- **Edit looked-at control...**: inputs, invert, swap inner/outer knob, step sizes, ignore, group.
+- **Edit all controls for this aircraft...**: all controls by name or grouped by panel
+  ("Pedestal | Captain | FMC1"), with search and ignore/activate all.
+
+Changes apply at once and are saved to `profiles/<aircraft>.json`. VRKnob ships community profiles
+(`profiles/community/`, used when you have no own profile) for the Laminar Cessna 172 SP and the
+Zibo 737-800. The full format is described in `profiles/README.md`. Made a good profile? Please
+share it; see `profiles/community/README.md`.
+
+## Troubleshooting
+
+VRKnob writes to `X-Plane 12/Log.txt`; every line starts with `VRKnob:`. When reporting a problem,
+include that file and say which aircraft, which control and what you did.
+
+## Building from source
+
+C++20, CMake ≥ 3.28, Ninja, clang 20. Windows is cross-built on Linux with clang-cl and
+[xwin](https://github.com/Jake-Shadle/xwin). The X-Plane SDK (4.0 or later) goes into `XPSDK430/SDK`.
+
+```bash
+./build.sh all       # Linux debug + unit tests, Linux and Windows release into dist/VRKnob/
+./build.sh release   # the above, then dist/VRKnob-<version>.zip
+```
+
+Developer notes are in `CLAUDE.md` and `project_plan.md`.
+
+## Third-party software
+
+VRKnob uses [nlohmann/json](https://github.com/nlohmann/json) (MIT licence); see
+`THIRD_PARTY_NOTICES.txt`.

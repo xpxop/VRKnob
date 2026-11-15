@@ -11,13 +11,13 @@
 | 3 | Spike B: OBJ8/ACF parser + `obj8dump`, checked against the C172 | ✅ done; verified in the sim (172 ms, 42/42 objects, 155 manipulators) |
 | 4 | Milestone 1 MVP (C172, desktop then VR) | ✅ done: gaze targeting, highlight/cross, lock, encoder actuation, info window, push-to-lock; smoke test passes in the sim (12/12) |
 | 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ✅ done: M2a–M2e; Zibo 737 stress test passed (buttons, axis input, example profile, `zibo_smoke.txt` 15/15) |
-| 6 | Milestone 5: M5a settings window, M5b control editor, M5d distribution (M5c sound dropped) | ▶ M5a ✅; M5b control editor ✅; control list ✅; ignore/activate all ✅; control groups ✅; list frame cost fixed, sim check pending |
+| 6 | Milestone 5: M5a settings window, M5b control editor, M5d distribution (M5c sound dropped) | ▶ M5a ✅; M5b ✅ (editor, list, ignore/activate all, groups, list frame cost fixed); M5d distribution built, sim check pending |
 | 7+ | Milestone 3 (eye tracking: no eye-tracking headset yet), M4 MSFS | ⬜ / ⏸ |
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
-1. **User:** check the control list's frame cost (status log 2026-11-15, "Control list frame cost"): PluginAdmin with all 747 Zibo controls listed.
-2. **Claude:** then M5d (release zip, version display, community profiles folder/guide).
+1. **User:** check M5d (status log 2026-11-15, "M5d distribution built"): install from the release zip, version display, community profile fallback. Then decide the release version number and a licence (no `LICENSE` file yet).
+2. **Claude:** then the next milestone, to be chosen with the user (M3 eye tracking needs a headset with eye tracking).
 3. **User:** rerun `sim-tests/c172_smoke.txt` and `sim-tests/zibo_smoke.txt` after larger changes (regression check).
 
 ### Status log
@@ -755,6 +755,32 @@
     | Groups (all open) | 0.63 | 0.011 |
 
   - **Check:** PluginAdmin with the list open on "All" (Zibo) should show a cost close to the list being closed. If a few fps remain, the rest is drawing (about 60 strings + boxes per frame, independent of the list length); the next step would then be to draw fewer boxes.
+- **2026-11-15:** **List frame cost confirmed gone** in the sim (user). M5d started.
+- **2026-11-15:** **M5d distribution built** (98 tests pass, `./build.sh release` clean; not yet tested in the sim).
+  - **Version display:**
+    - `cmake/git_info.cmake` runs at every build and writes `vrknob_git.h` (`git describe --always --dirty`; only rewritten when it changes).
+    - The plugin shows "0.1.0 (26f9b55-dirty)" in the start log line, the PluginAdmin description and a greyed-out last line of **Plugins > VRKnob**.
+    - The version number itself stays `project(VERSION)` = 0.1.0 until the user picks the release number.
+  - **Community profiles:**
+    - The shipped profiles moved to `profiles/community/` (C172, Zibo; both with a `_tested` note). `profiles/<acf>.json` is now only the user's own file and is never shipped, so an update can't overwrite edits any more (before, copying `dist/` replaced the shipped example files).
+    - Lookup: own file, else community (`profile_paths()` / `profile_to_load()` in core). The log says which: `profile community/b738_4k.json: loaded`.
+    - The first edit in the sim starts the own file as a copy of the community one (logged). The community file is never written.
+    - Contribution guide `profiles/community/README.md`: start from the sim, keep it small, file name = acf stem, `_about` + `_tested`, check the log, PR or issue, no aircraft content.
+    - `profiles/README.md` explains both locations and the update behaviour.
+  - **Release:**
+    - `./build.sh release` = `all`, then `dist/VRKnob-<version>.zip` (`VRKnob/` with both `.xpl`, `README.md`, `THIRD_PARTY_NOTICES.txt` (nlohmann/json MIT), `profiles/README.md`, `profiles/community/`, `LICENSE` if present) and `dist/VRKnob-<version>-symbols.zip` (the pdb).
+    - The zip is staged from an explicit list (no sim-tests, pdb, settings or generated files).
+    - It warns when built from uncommitted changes or without a `LICENSE`.
+    - Staging of `dist/VRKnob/profiles/` now matches (old example files there are removed).
+  - New top-level `README.md` for users and the GitHub page: what it does, requirements, install/update, command table, profiles, troubleshooting, building.
+  - Tests: `profile_to_load()` order (own > community > none). Test profiles now come from `profiles/community/`.
+  - **Test protocol:**
+    1. Rename your installed `Resources/plugins/VRKnob` to `VRKnob_old` (it keeps your settings and profiles). Unzip `dist/VRKnob-0.1.0.zip` into `Resources/plugins/`.
+    2. PluginAdmin: the VRKnob description starts with "VRKnob 0.1.0 (…)". **Plugins > VRKnob**: greyed-out last line with the version. Log: `VRKnob: version 0.1.0 (…) starting`.
+    3. Zibo: the log shows `profile community/b738_4k.json: loaded` (5 swaps, 2 ignored); MCP heading is on `cw`.
+    4. Change one control in the editor: the log shows `profile: b738_4k.json starts as a copy of community/b738_4k.json`. `profiles/b738_4k.json` holds the swaps plus your change; after a reload, `profile b738_4k.json: loaded`.
+    5. Copy back your own `profiles/*.json` and `settings.json` from `VRKnob_old` (or keep the old folder and copy only the new `win_x64/VRKnob.xpl`, `profiles/community/` and the READMEs over it). Your old `profiles/b738_4k.json` and `Cessna_172SP.json` then count as your own profiles.
+    6. Send `Log.txt`.
 ---
 
 ## 1. Goal
@@ -873,8 +899,10 @@ Neither sim gives plugins eye gaze. An OpenXR API layer would read `XR_EXT_eye_g
 ## 7. Repository layout
 ```
 fs_vr_controls/
-├── CLAUDE.md, project_plan.md, build.sh, CMakeLists.txt, CMakePresets.json
-├── cmake/        toolchain-clangcl-xwin.cmake, XPlaneSDK.cmake (XPLM::SDK), CompilerWarnings.cmake
+├── README.md (users / GitHub), THIRD_PARTY_NOTICES.txt, CLAUDE.md, project_plan.md
+├── build.sh, CMakeLists.txt (version), CMakePresets.json
+├── cmake/        toolchain-clangcl-xwin.cmake, XPlaneSDK.cmake (XPLM::SDK), CompilerWarnings.cmake, git_info.cmake
+├── profiles/     README.md (format, editors); community/ shipped profiles + contribution guide
 ├── core/         sim-independent library (vrknob::core): NO XPLM includes
 ├── xplane/       the plugin (only place with XPLM includes), exports.map
 ├── tools/        obj8dump: dump an aircraft's manipulators
@@ -883,7 +911,7 @@ fs_vr_controls/
 ├── msfs/         on-hold placeholder
 ├── XPSDK430/     SDK + SDK docs (gitignored)
 ├── xp12_files/   files from X-Plane tests: Log.txt, C172 (gitignored)
-└── dist/VRKnob/  staged fat plugin (gitignored)
+└── dist/         VRKnob/ staged fat plugin; VRKnob-<version>.zip release (gitignored)
 ```
 
 ## 8. Steps in detail

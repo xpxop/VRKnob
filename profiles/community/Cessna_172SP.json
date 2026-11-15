@@ -1,5 +1,6 @@
 {
   "_about": "VRKnob profile for the Laminar Cessna 172 SP (steam gauges). See profiles/README.md.",
+  "_tested": "Laminar C172 SP shipped with X-Plane 12.4.3 (Windows, VR), VRKnob 0.1.0",
   "version": 1,
   "controls": [
     { "_note": "Rocker switches only have on/off commands; push flips them using their state dataref.",

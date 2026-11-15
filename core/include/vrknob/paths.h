@@ -20,4 +20,16 @@ std::optional<std::filesystem::path> resolve_path(const std::filesystem::path& b
 /// Reads a whole file. Returns std::nullopt on failure.
 std::optional<std::string> read_text_file(const std::filesystem::path& path);
 
+/// The per-aircraft profile files of one aircraft:
+///  - own:       <plugin>/profiles/<acf stem>.json, the user's file, written by the editors;
+///  - community: <plugin>/profiles/community/<acf stem>.json, shipped with VRKnob (replaced by
+///    updates, never written).
+struct ProfilePaths {
+    std::filesystem::path own, community;
+};
+ProfilePaths profile_paths(const std::filesystem::path& plugin_dir, std::string_view acf_stem);
+
+/// The profile to load: the own file if it exists, else the community one, else std::nullopt.
+std::optional<std::filesystem::path> profile_to_load(const ProfilePaths& p);
+
 } // namespace vrknob

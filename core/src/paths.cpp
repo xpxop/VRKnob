@@ -67,4 +67,16 @@ std::optional<std::string> read_text_file(const fs::path& path) {
     return std::move(ss).str();
 }
 
+ProfilePaths profile_paths(const fs::path& plugin_dir, std::string_view acf_stem) {
+    const std::string file = std::string(acf_stem) + ".json";
+    return {plugin_dir / "profiles" / file, plugin_dir / "profiles" / "community" / file};
+}
+
+std::optional<fs::path> profile_to_load(const ProfilePaths& p) {
+    std::error_code ec;
+    if (fs::is_regular_file(p.own, ec)) return p.own;
+    if (fs::is_regular_file(p.community, ec)) return p.community;
+    return std::nullopt;
+}
+
 } // namespace vrknob

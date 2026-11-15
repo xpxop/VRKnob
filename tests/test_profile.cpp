@@ -10,6 +10,7 @@
 #include <doctest/doctest.h>
 
 #include <filesystem>
+#include <fstream>
 
 using namespace vrknob;
 
@@ -332,4 +333,20 @@ TEST_CASE("profile: config_is_default agrees with the written entry for every fi
     }
     e.config.from_profile = true; // bookkeeping only, not written
     CHECK(config_is_default(e.config));
+}
+
+TEST_CASE("profile paths: own profile first, then the community one") {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "vrknob_test_profile_paths";
+    fs::remove_all(dir);
+    const ProfilePaths p = profile_paths(dir, "b738_4k");
+    CHECK(p.own == dir / "profiles" / "b738_4k.json");
+    CHECK(p.community == dir / "profiles" / "community" / "b738_4k.json");
+    CHECK_FALSE(profile_to_load(p).has_value());
+    fs::create_directories(p.community.parent_path());
+    std::ofstream(p.community) << "{}";
+    CHECK(profile_to_load(p) == p.community);
+    std::ofstream(p.own) << "{}";
+    CHECK(profile_to_load(p) == p.own);
+    fs::remove_all(dir);
 }

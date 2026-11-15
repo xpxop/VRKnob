@@ -33,8 +33,9 @@ The scripts have no comments because the CLI script format doesn't document any.
 
 ## zibo_smoke.txt (Zibo mod 737-800, `Aircraft/B737-800X/b738_4k.acf`)
 
-Needs the shipped profile `profiles/b738_4k.json` (heading on `cw`, bank angle on `cw2`, baro on
-`cw`). The poses look from the default pilot eye at each control centre; they come from
+Needs the swaps of the community profile `profiles/community/b738_4k.json` (heading on `cw`, bank
+angle on `cw2`, baro on `cw`). An own `profiles/b738_4k.json` is used instead when present; it must
+keep those swaps. The poses look from the default pilot eye at each control centre; they come from
 `obj8dump … --explain N` ("aim pose") and are checked offline in `tests/test_profile.cpp`.
 
 1. plugin ready;
