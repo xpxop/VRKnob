@@ -246,6 +246,13 @@ struct Controller::Impl {
     fs::path plugin_dir; ///< <X-Plane>/Resources/plugins/VRKnob
     std::shared_ptr<const AircraftModel> last_model; ///< for vrknob/reload
     XPLMCommandRef cmd_reload = nullptr;
+    XPLMCommandRef cmd_trace = nullptr, cmd_mark = nullptr;
+    int item_trace = -1;
+    // Encoder trace: raw turn command timing (settings.encoder_trace, vrknob/encoder_trace).
+    std::chrono::steady_clock::time_point trace_t0 = std::chrono::steady_clock::now();
+    std::array<double, 4> trace_press{-1, -1, -1, -1}; ///< press time per turn command (cw, ccw, cw2, ccw2)
+    std::array<int, 4> trace_press_frame{};
+    int trace_mark = 0;
     // Generated overlay files: <plugin>/generated/ctl/g<generation>/
     fs::path assets_root;
     std::string assets_root_rel;
@@ -324,6 +331,10 @@ struct Controller::Impl {
     static float status_float(void* refcon);
     void handle_input(Channel channel, Input in, double scale = 1.0, bool quiet = false);
     void tick_encoders(float now);
+    void trace_turn(std::size_t index, const char* name, XPLMCommandPhase phase);
+    [[nodiscard]] double trace_ms() const {
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - trace_t0).count();
+    }
     [[nodiscard]] EncoderParams target_encoder_params() const;
     void execute(const std::vector<Action>& actions);
     void release_pressed();
@@ -368,6 +379,10 @@ Controller::Impl::Impl(XPLMMenuID m) : menu(m) {
 
     cmd_reload = XPLMCreateCommand("vrknob/reload", "VRKnob: reload settings.json and the aircraft profile");
     XPLMRegisterCommandHandler(cmd_reload, command_cb, 1, this);
+    cmd_trace = XPLMCreateCommand("vrknob/encoder_trace", "VRKnob: encoder trace on/off (logs raw turn command timing)");
+    cmd_mark = XPLMCreateCommand("vrknob/encoder_mark", "VRKnob: write a numbered marker into the encoder trace");
+    XPLMRegisterCommandHandler(cmd_trace, command_cb, 1, this);
+    XPLMRegisterCommandHandler(cmd_mark, command_cb, 1, this);
     cmd_toggle = XPLMCreateCommand("vrknob/toggle", "VRKnob: gaze targeting on/off");
     cmd_hold = XPLMCreateCommand("vrknob/hold", "VRKnob: hold to target (push-to-lock mode)");
     cmd_mode = XPLMCreateCommand("vrknob/mode_toggle",
@@ -394,6 +409,8 @@ Controller::Impl::Impl(XPLMMenuID m) : menu(m) {
         item_toggle = XPLMAppendMenuItemWithCommand(menu, "Gaze targeting on", cmd_toggle);
         item_mode = XPLMAppendMenuItemWithCommand(menu, "Push-to-lock mode", cmd_mode);
         XPLMAppendMenuItemWithCommand(menu, "Reload settings and profile", cmd_reload);
+        item_trace = XPLMAppendMenuItemWithCommand(menu, "Encoder trace", cmd_trace);
+        XPLMAppendMenuItemWithCommand(menu, "Encoder trace: mark", cmd_mark);
         update_menu();
     }
 
@@ -428,7 +445,8 @@ Controller::Impl::Impl(XPLMMenuID m) : menu(m) {
 Controller::Impl::~Impl() {
     if (pending.valid()) pending.wait();
     clear_aircraft();
-    for (auto* c : {cmd_toggle, cmd_hold, cmd_mode, cmd_reload}) XPLMUnregisterCommandHandler(c, command_cb, 1, this);
+    for (auto* c : {cmd_toggle, cmd_hold, cmd_mode, cmd_reload, cmd_trace, cmd_mark})
+        XPLMUnregisterCommandHandler(c, command_cb, 1, this);
     for (const auto& ic : input_cmds) XPLMUnregisterCommandHandler(ic.ref, command_cb, 1, this);
     if (pre_loop) XPLMDestroyFlightLoop(pre_loop);
     if (post_loop) XPLMDestroyFlightLoop(post_loop);
@@ -443,6 +461,8 @@ void Controller::Impl::update_menu() {
     XPLMCheckMenuItem(menu, item_toggle, settings.enabled ? xplm_Menu_Checked : xplm_Menu_Unchecked);
     XPLMCheckMenuItem(menu, item_mode,
                       settings.mode == TargetingMode::PushToLock ? xplm_Menu_Checked : xplm_Menu_Unchecked);
+    if (item_trace >= 0)
+        XPLMCheckMenuItem(menu, item_trace, settings.encoder_trace ? xplm_Menu_Checked : xplm_Menu_Unchecked);
 }
 
 void Controller::Impl::destroy_instances() {
@@ -692,6 +712,24 @@ EncoderParams Controller::Impl::target_encoder_params() const {
     return encoder_params(settings, ControlConfig{});
 }
 
+void Controller::Impl::trace_turn(std::size_t index, const char* name, XPLMCommandPhase phase) {
+    // Raw timing of turn commands, independent of locks and filters. One line per press and
+    // release; "continue" phases (every frame while held) are only counted.
+    if (!settings.encoder_trace || phase == xplm_CommandContinue) return;
+    const double t = trace_ms();
+    const int frame = XPLMGetCycleNumber();
+    if (phase == xplm_CommandBegin) {
+        log("ENC {:.1f} f={} {} press", t, frame, name);
+        trace_press[index] = t;
+        trace_press_frame[index] = frame;
+    } else {
+        const double held = trace_press[index] >= 0 ? t - trace_press[index] : -1;
+        log("ENC {:.1f} f={} {} release held={:.1f}ms frames={}", t, frame, name, held,
+            frame - trace_press_frame[index]);
+        trace_press[index] = -1;
+    }
+}
+
 void Controller::Impl::tick_encoders(float now) {
     // Steps from acceleration driving and auto-repeat: at most one per frame and channel
     // (X-Plane runs a command only once per frame).
@@ -936,6 +974,11 @@ int Controller::Impl::command_cb(XPLMCommandRef cmd, XPLMCommandPhase phase, voi
             if (phase == xplm_CommandEnd) self->handle_input(ic.channel, Input::PushEnd);
             return 0;
         }
+        {
+            static constexpr const char* names[] = {"cw", "ccw", "cw2", "ccw2"};
+            const std::size_t idx = (ic.channel == Channel::Primary ? 0 : 2) + (ic.turn == Input::Cw ? 0 : 1);
+            self->trace_turn(idx, names[idx], phase);
+        }
         // Turns go through the channel's encoder filter (debounce, reverse jitter,
         // acceleration, auto-repeat while held).
         auto& f = self->filters[ic.channel == Channel::Primary ? 0 : 1];
@@ -972,6 +1015,16 @@ int Controller::Impl::command_cb(XPLMCommandRef cmd, XPLMCommandPhase phase, voi
         return 1;
     }
     if (phase != xplm_CommandBegin) return 1;
+    if (cmd == self->cmd_trace) {
+        self->settings.encoder_trace = !self->settings.encoder_trace;
+        log("ENC trace {} (t in ms since plugin start, f = frame number)", self->settings.encoder_trace ? "on" : "off");
+        self->update_menu();
+        return 1;
+    }
+    if (cmd == self->cmd_mark) {
+        log("ENC {:.1f} f={} MARK {}", self->trace_ms(), XPLMGetCycleNumber(), ++self->trace_mark);
+        return 1;
+    }
     if (cmd == self->cmd_reload) {
         log("reload: settings and profile");
         self->load_settings();

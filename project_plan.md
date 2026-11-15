@@ -10,12 +10,13 @@
 | 2 | Spike A: head pose in VR (`headprobe`) | ✅ done: gaze = `pilots_head_*` (HMD pose, CG-relative); 15 aimed marks, mean error 0.5°, max 1.1°, no bias; instance overlays work in VR and desktop |
 | 3 | Spike B: OBJ8/ACF parser + `obj8dump`, checked against the C172 | ✅ done; verified in the sim (172 ms, 42/42 objects, 155 manipulators) |
 | 4 | Milestone 1 MVP (C172, desktop then VR) | ✅ done: gaze targeting, highlight/cross, lock, encoder actuation, info window, push-to-lock; smoke test passes in the sim (12/12) |
-| 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ▶ M2a ✅; M2b: repeat + jitter ✅, acceleration redesigned (stepped, rate-driven), retest pending |
+| 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ▶ M2a ✅, M2b ✅ (stepped acceleration, repeat, jitter filter verified); optional: confirmed-reversal filter for bouncy encoders; then M2c |
 | 6+ | Milestones 3–5 (eye tracking, MSFS, polish) | ⬜ |
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
-1. **User:** retest M2b acceleration (slow, medium, fast spinning on heading bug, baro, throttle). First remove the old `accel_max`/`accel_slow_s`/`accel_fast_s` keys and `debounce_s` from `settings.json` (or start from `settings.defaults.json`). Then put `Log.txt` into `xp12_files/`.
+1. **User:** record the encoder trace with the TCA knob (protocol below in the status log entry "Encoder trace built") and put `Log.txt` into `xp12_files/`.
+2. **Claude:** turn the trace into a replay fixture, tune the filter in unit tests (steps 3–4 of the improvedTCA plan), then M2c.
 2. **User:** rerun `sim-tests/c172_smoke.txt` after larger changes (regression check).
 
 ### Status log
@@ -238,6 +239,41 @@
   - All driven/repeated steps are **at most one per frame and channel**, fired from the flight loop (`tick_encoders`). Log: `ACCEL cw level 2 (clicks 18.3/s -> 40 steps/s)`, `… ended after N steps`, and `REPEAT …` instead of one ACT line per driven step.
   - Settings `accel_max`/`accel_slow_s`/`accel_fast_s` are replaced by `accel_cutoff1_hz`, `accel_cutoff2_hz`, `accel_rate1_hz` and `accel_rate2_hz`; profile overrides use the same names. 60 tests pass; the encoder tests simulate 60 fps frames with clicks at 4, 10 and 25 Hz.
   - **Lesson:** never send several commands in one frame to get speed; spread steps over frames.
+- **2026-11-14:** **M2b verified in the sim** (`xp12_files/Log.txt`). The user reports acceleration working, both with the encoder and with fast clicking on a button bound to `cw`.
+  - 53 level-1 and 4 level-2 bursts; 46 held-button repeats at 40 steps/s.
+  - Measured click rates when spinning: 8–17 clicks/s, mostly 8–12, so level 2 (≥ 15/s) is rarely reached with this encoder.
+  - **The encoder bounces a lot:** of 463 logged clicks, 59 were direction changes, including 27 isolated single reverse clicks (A B A) and 9 isolated pairs (A B B A) inside runs. The user raised `reverse_window_s` to 0.5 s and then 1 s to suppress them, which also blocks deliberate quick reversals for that long.
+  - **Proposal:** a **confirmed-reversal** filter. Within a window, e.g. 0.3 s after a click, a reverse click only counts if the next click confirms it (N = 2 consecutive reverse clicks; the first is dropped). A single bounce is dropped without a long dead time, and a deliberate reversal costs one click.
+- **2026-11-14:** **improvedTCA review** (the user's FlyWithLua script for the same encoder, the Thrustmaster TCA Quadrant Boeing AP knob: github.com/xpxop/improvedTCA, `lua/improvedTCA.lua`). Insights:
+  1. **The TCA knob signals fast turning by holding the button down**: "Fast is detected via the button hold that the knob sends at higher turn speeds". The script switched to fast mode after a 0.1 s hold, firing every 0.05 s. **Our log confirms it:** while the user turned the encoder, `REPEAT` bursts (1–7 steps, after the 0.4 s repeat delay) are interleaved with single clicks. So for this encoder, the held button is the reliable speed signal and the click rate is not.
+  2. Its click logic counted on **release**; a release that ends a hold is not a click. Same-direction bounce was handled with a floating average of 3 release intervals: clicks faster than average − 0.1 s were ignored. That lags when the speed changes, so it drops real clicks or lets bounces through, which explains why it "did not work very well". Our `debounce_s` has the same weakness.
+  3. Direction changes within 0.5 s were ignored, like our `reverse_window_s`, with the same dead-time problem.
+  4. Both designs were tuned by feel without raw timing data.
+  - **Plan (proposed, waiting for the user's OK):**
+    - **(a)** an encoder trace mode that logs every turn command begin/end with a high-resolution timestamp and frame number;
+    - **(b)** the user records a few defined gestures with the TCA knob;
+    - **(c)** the trace becomes a test fixture, and the filter is tuned by **replaying it in unit tests**;
+    - **(d)** likely filter: held button = fast drive after a short hold delay; direction changes need confirmation (2 consecutive events or a pause); click rate levels stay for clean encoders; a named preset for the TCA knob.
+- **2026-11-14:** The user approved the plan and the gestures. **Encoder trace built** (step 1; 60 tests pass, `./build.sh all` clean). No change in behaviour.
+  - Setting `encoder_trace` (default off), toggle command `vrknob/encoder_trace` (menu "Encoder trace", with a checkmark) and `vrknob/encoder_mark` (menu "Encoder trace: mark").
+  - Log lines:
+    - `ENC <ms since plugin start> f=<frame> cw|ccw|cw2|ccw2 press`;
+    - `… release held=<ms> frames=<n>`;
+    - `ENC … MARK <n>`.
+
+    These are logged for every turn command, regardless of lock or filter. Joystick buttons are sampled once per frame, so the frame number is the true resolution.
+  - **Recording protocol (TCA knob on `vrknob/cw`/`ccw`, look at the heading bug):**
+    1. Bind `vrknob/encoder_mark` to a spare button (or use the menu).
+    2. Switch the trace on (menu "Encoder trace").
+    3. Before each gesture press mark (MARK 1, 2, …), then do the gesture:
+       1. slow cw, about 10 detents, about 1 per second;
+       2. slow ccw, about 10 detents;
+       3. medium cw, about 10 detents in 2–3 s;
+       4. fast cw, about 10 detents as fast as you would really turn;
+       5. fast ccw, about 10 detents;
+       6. fast cw, then a deliberate reversal to ccw for a few detents;
+       7. a few single detents cw and ccw with pauses.
+    4. Switch the trace off and send `Log.txt`, with a note of the gesture order if it differs.
 
 ---
 
@@ -525,7 +561,7 @@ Split so that **target selection is tested in the sim before anything is actuate
        - the info window shows `[inverted]` / `[profile: flip …]`.
     4. Edit `profiles/Cessna_172SP.json` (e.g. remove `"invert": true` from OBS1), use **Plugins > VRKnob > Reload settings and profile**, and check that OBS1 turns the other way again.
     5. Look at `profiles/templates/Cessna_172SP.json` (all controls). Optionally change `settings.json`, e.g. `"lock_timeout_s": 3`, and reload.
-  - **M2b: encoder handling** ▶ built, waiting for test: auto-repeat while held, smoothing, acceleration (global defaults + per-control). Test protocol:
+  - **M2b: encoder handling** ✅: auto-repeat while held, smoothing, acceleration (global defaults + per-control). Test protocol:
     1. Copy the new `dist/VRKnob/` (back up your profile edits first). `settings.defaults.json` appears and lists the new keys.
     2. **Heading bug:** turn slowly (one step per click), then spin fast: the bug moves up to 4× per click, and the log shows `ACT cw x… `.
     3. **COM volume or throttle** (value controls): same, the steps grow when spinning fast.

@@ -12,6 +12,8 @@
 //
 //   vrknob/cw, ccw, push     primary knob / push (locks the looked-at control)
 //   vrknob/cw2, ccw2, push2  secondary (inner) knob / second push
+//   vrknob/reload            re-read settings.json and the aircraft profile
+//   vrknob/encoder_trace     log raw turn command timing (ENC lines); vrknob/encoder_mark adds a marker
 //
 // Status datarefs (read-only, for sim test scripts): vrknob/status/ready, focus, locked,
 // lock_remaining.

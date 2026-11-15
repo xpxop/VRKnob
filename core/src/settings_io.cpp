@@ -88,6 +88,7 @@ const std::vector<std::pair<const char*, Field>>& fields() {
         {"accel_rate2_hz", plain(&Settings::accel_rate2_hz)},
         {"repeat_delay_s", plain(&Settings::repeat_delay_s)},
         {"repeat_hz", plain(&Settings::repeat_hz)},
+        {"encoder_trace", plain(&Settings::encoder_trace)},
         {"highlight", plain(&Settings::highlight)},
         {"focus_color", color(&Settings::focus_color)},
         {"locked_color", color(&Settings::locked_color)},

@@ -52,6 +52,7 @@ struct Settings {
     double accel_rate2_hz = 40.0;    ///< steps per second at acceleration level 2
     double repeat_delay_s = 0.4;     ///< held turn button: delay before auto-repeat
     double repeat_hz = 40.0;         ///< held turn button: steps per second (0 = off)
+    bool encoder_trace = false;      ///< log every turn command press/release with timestamps
 
     // Visual feedback
     bool highlight = true;
