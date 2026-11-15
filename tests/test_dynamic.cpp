@@ -201,3 +201,46 @@ TEST_CASE("C172: the throttle hotspot follows the throttle" *
     const auto g = r.resolve({cp.pilot_eye, normalize(full - cp.pilot_eye)});
     CHECK(g.control == throttle);
 }
+
+TEST_CASE("obj writer: numbers in animation lines never use exponent notation") {
+    AnimOp t;
+    t.kind = AnimKind::Translate;
+    t.key_values = {0, 0};
+    t.key_offsets = {Vec3{-0.0008, 0.8777, 2.2757}, Vec3{-0.0008, 0.8777, 2.2757}};
+    CHECK(anim_op_text(t) == "ANIM_trans -0.0008 0.8777 2.2757 -0.0008 0.8777 2.2757 0 0 none\n");
+    AnimOp r;
+    r.kind = AnimKind::Rotate;
+    r.axis = {1e-7, 0.909965, -0.414684};
+    r.key_values = {0, 1, 2};
+    r.key_angles = {0, 45, 1e-5};
+    const std::string text = anim_op_text(r);
+    CHECK(text.find("e-") == std::string::npos);
+    CHECK(text.find("ANIM_rotate_begin 0 0.909965 -0.414684 none\n") == 0); // 1e-7 rounds to 0
+    CHECK(text.find("ANIM_rotate_key 2 0.00001\n") != std::string::npos);
+}
+
+TEST_CASE("Zibo 737: highlight objects of all controls are free of exponent notation (right wiper)" *
+          doctest::skip(!std::filesystem::exists(VRKNOB_XP12_FILES_DIR "/B737-800X/b738_4k.acf"))) {
+    AircraftModel model;
+    REQUIRE_FALSE(load_aircraft(VRKNOB_XP12_FILES_DIR "/B737-800X/b738_4k.acf", model));
+    const Settings s;
+    const Cockpit cp = build_cockpit(model, zero_value, s);
+    int checked = 0;
+    for (std::size_t c = 0; c < cp.controls.size(); ++c) {
+        for (const auto& g : highlight_groups(cp, model, c, 1.1, 0.002)) {
+            for (const auto& op : g.chain) {
+                const std::string line = anim_op_text(op);
+                // Numbers end at the dataref; check the part before it.
+                const std::string ref = op.dataref.empty() ? "none" : op.dataref.to_string();
+                const std::string head = line.substr(0, line.rfind(ref));
+                bool bad = false;
+                for (std::size_t i = 1; i + 1 < head.size(); ++i)
+                    if ((head[i] == 'e' || head[i] == 'E') && std::isdigit(static_cast<unsigned char>(head[i - 1])))
+                        bad = true;
+                CHECK_MESSAGE(!bad, cp.controls[c].label << ": " << line);
+                ++checked;
+            }
+        }
+    }
+    CHECK(checked > 1000);
+}

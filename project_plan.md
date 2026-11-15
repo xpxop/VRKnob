@@ -11,13 +11,13 @@
 | 3 | Spike B: OBJ8/ACF parser + `obj8dump`, checked against the C172 | ✅ done; verified in the sim (172 ms, 42/42 objects, 155 manipulators) |
 | 4 | Milestone 1 MVP (C172, desktop then VR) | ✅ done: gaze targeting, highlight/cross, lock, encoder actuation, info window, push-to-lock; smoke test passes in the sim (12/12) |
 | 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ✅ done: M2a–M2e; Zibo 737 stress test passed (buttons, axis input, example profile, `zibo_smoke.txt` 15/15) |
-| 6 | Milestone 5: M5a settings window, M5b control editor, M5d distribution (M5c sound dropped) | ▶ M5a built, sim test pending |
+| 6 | Milestone 5: M5a settings window, M5b control editor, M5d distribution (M5c sound dropped) | ▶ M5a ✅ verified in the sim; M5b (control editor) next |
 | 7+ | Milestone 3 (eye tracking: no eye-tracking headset yet), M4 MSFS | ⬜ / ⏸ |
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
-1. **User:** test the settings window (status log 2026-11-15, "M5a settings window built"); `Log.txt` into `xp12_files/`.
-2. **Claude:** then M5b (control editor).
+1. **User:** check the mesh/shell highlight on the Zibo right wiper (status log 2026-11-15, "Mesh/shell highlight bug fixed"); then go for M5b.
+2. **Claude:** M5b (control editor), on the user's go.
 3. **User:** rerun `sim-tests/c172_smoke.txt` and `sim-tests/zibo_smoke.txt` after larger changes (regression check).
 
 ### Status log
@@ -608,6 +608,26 @@
     3. **VR:** bind `vrknob/settings` to a button or use the menu. Point the controller laser at the window: hover (yellow) and clicks work, the text is readable, and the window can be moved.
     4. Axis page: "learn" button → move the stick → the axis number appears.
     5. Send `Log.txt`.
+- **2026-11-15:** **M5a settings window verified** (user: "everything regarding the settings look very good and work"; `xp12_files/Log.txt`).
+- **2026-11-15:** **Zibo right wiper report** (user: the R wiper knob doesn't react and doesn't get highlighted). Analysis, no code change yet:
+  - **The model:**
+    - `b738_cockpit.obj` has both wiper hotspots: right (`right_wiper_up/dn`, control #68) at x = −0.001 above the Engine 1 Starter, left (#69) at x = −0.075 above the APU switch. Both are `command_knob`, so they're turned with cw/ccw; the buttons do nothing on them.
+    - The visible right knob (`738_cockpit_switch.obj`, TRIS 97416) is at the same place, and both objects are attached with offset 0. Hotspot and knob coincide, and the parser reads the triangles correctly.
+  - **The log:**
+    - Both wipers got focus, but only through the cone fallback, and focus flipped between them.
+    - At both wiper locks the head direction was 3.0° from the right knob and 3.3° from the left one, i.e. exactly midway. The gaze ray hit the `738_cockpit_ovhd1.obj` panel there.
+    - Over all 107 locks in the session there is no systematic aim bias (mean −0.2° yaw / +0.05° pitch; on the overhead 1–2° typical), so the wipers are the outlier.
+    - From the user's head position, aiming at the right knob's centre gives a direct hit offline.
+    - The axis turns in the log went to #69, the left wiper (`left_wiper` commands).
+  - **Open:** where the user sees the right wiper knob. If it is not directly above the Engine 1 Starter knob, the Zibo draws it somewhere other than its hotspot, and a fix (e.g. a profile `offset` per control) would be needed. Otherwise it is an aiming / near-neighbour issue.
+  - `obj8dump --gaze` now also prints the scene object the ray hits.
+- **2026-11-15:** **Right wiper resolved by the user's check:** targeting and turning work. The real bug: the **mesh and shell highlights were missing** on that knob (the ring was fine).
+- **2026-11-15:** **Mesh/shell highlight bug fixed** (89 tests pass, `./build.sh all` clean; sim check pending).
+  - **Cause:** `anim_op_text()` wrote the copied ANIM numbers with `std::format("{}")`, which picks the shortest form. The right wiper's pivot x of −0.0008 became `-8e-04`, which X-Plane's OBJ parser doesn't read, so the highlight object was broken.
+  - The ring has no copied animation, so it was unaffected. Roughly 140 of the Zibo's 951 hotspots have such tiny animation values (doors, TO/GA, clock buttons, …).
+  - **Fix:** `num()` in `obj_writer.cpp` writes fixed-point with up to 6 decimals and trims trailing zeros.
+  - **Tests:** unit test of the number format; Zibo test that the animation lines of every control's highlight are free of exponent notation.
+  - Rule added to CLAUDE.md.
 
 ---
 

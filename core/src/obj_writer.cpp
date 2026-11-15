@@ -47,6 +47,16 @@ std::string make_obj8_variants(const std::vector<ObjVariant>& variants, const st
     return s;
 }
 
+/// Number for OBJ text: fixed-point, never exponent notation (X-Plane's parser doesn't read
+/// "8e-04"; seen on the Zibo 737 right wiper, whose pivot x is -0.0008). Trailing zeros trimmed.
+static std::string num(double v) {
+    std::string s = std::format("{:.6f}", v);
+    while (s.ends_with('0')) s.pop_back();
+    if (s.ends_with('.')) s.pop_back();
+    if (s == "-0") s = "0";
+    return s;
+}
+
 std::string anim_op_text(const AnimOp& op) {
     const std::string ref = op.dataref.empty() ? "none" : op.dataref.to_string();
     std::string s;
@@ -55,33 +65,34 @@ std::string anim_op_text(const AnimOp& op) {
     case AnimKind::Translate:
         if (!table && op.key_offsets.size() == 2) {
             const Vec3 &a = op.key_offsets[0], &b = op.key_offsets[1];
-            s = std::format("ANIM_trans {} {} {} {} {} {} {} {} {}\n", a.x, a.y, a.z, b.x, b.y, b.z,
-                            op.key_values[0], op.key_values[1], ref);
+            s = std::format("ANIM_trans {} {} {} {} {} {} {} {} {}\n", num(a.x), num(a.y), num(a.z), num(b.x), num(b.y),
+                            num(b.z), num(op.key_values[0]), num(op.key_values[1]), ref);
         } else {
             s = std::format("ANIM_trans_begin {}\n", ref);
             for (std::size_t i = 0; i < op.key_values.size() && i < op.key_offsets.size(); ++i)
-                s += std::format("ANIM_trans_key {} {} {} {}\n", op.key_values[i], op.key_offsets[i].x,
-                                 op.key_offsets[i].y, op.key_offsets[i].z);
-            if (op.loop) s += std::format("ANIM_keyframe_loop {}\n", *op.loop);
+                s += std::format("ANIM_trans_key {} {} {} {}\n", num(op.key_values[i]), num(op.key_offsets[i].x),
+                                 num(op.key_offsets[i].y), num(op.key_offsets[i].z));
+            if (op.loop) s += std::format("ANIM_keyframe_loop {}\n", num(*op.loop));
             s += "ANIM_trans_end\n";
         }
         break;
     case AnimKind::Rotate:
         if (!table && op.key_angles.size() == 2) {
-            s = std::format("ANIM_rotate {} {} {} {} {} {} {} {}\n", op.axis.x, op.axis.y, op.axis.z,
-                            op.key_angles[0], op.key_angles[1], op.key_values[0], op.key_values[1], ref);
+            s = std::format("ANIM_rotate {} {} {} {} {} {} {} {}\n", num(op.axis.x), num(op.axis.y), num(op.axis.z),
+                            num(op.key_angles[0]), num(op.key_angles[1]), num(op.key_values[0]),
+                            num(op.key_values[1]), ref);
         } else {
-            s = std::format("ANIM_rotate_begin {} {} {} {}\n", op.axis.x, op.axis.y, op.axis.z, ref);
+            s = std::format("ANIM_rotate_begin {} {} {} {}\n", num(op.axis.x), num(op.axis.y), num(op.axis.z), ref);
             for (std::size_t i = 0; i < op.key_values.size() && i < op.key_angles.size(); ++i)
-                s += std::format("ANIM_rotate_key {} {}\n", op.key_values[i], op.key_angles[i]);
-            if (op.loop) s += std::format("ANIM_keyframe_loop {}\n", *op.loop);
+                s += std::format("ANIM_rotate_key {} {}\n", num(op.key_values[i]), num(op.key_angles[i]));
+            if (op.loop) s += std::format("ANIM_keyframe_loop {}\n", num(*op.loop));
             s += "ANIM_rotate_end\n";
         }
         break;
     case AnimKind::Hide:
     case AnimKind::Show:
-        s = std::format("{} {} {} {}\n", op.kind == AnimKind::Hide ? "ANIM_hide" : "ANIM_show", op.range_lo,
-                        op.range_hi, ref);
+        s = std::format("{} {} {} {}\n", op.kind == AnimKind::Hide ? "ANIM_hide" : "ANIM_show", num(op.range_lo),
+                        num(op.range_hi), ref);
         break;
     }
     return s;

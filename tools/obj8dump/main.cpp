@@ -182,6 +182,9 @@ int dump_controls(const AircraftModel& model, const double* gaze, const Profile*
         if (r.hit)
             print(std::format("gaze hit at ({:.4f}, {:.4f}, {:.4f}), {:.3f} m\n", r.hit->x, r.hit->y,
                               r.hit->z, r.hit_distance));
+        if (auto h = cp.scene.raycast(ray))
+            print(std::format("scene hit at {:.3f} m: object #{} {}\n", h->t, h->id,
+                              model.objects[h->id].attachment.file));
         return 0;
     }
     for (std::size_t i = 0; i < cp.controls.size(); ++i) {
