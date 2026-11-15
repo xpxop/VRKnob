@@ -275,40 +275,6 @@ bool entry_selects(const ProfileEntry& e, const Control& c) {
     return false;
 }
 
-std::string profile_template(const Cockpit& cp, const std::string& aircraft) {
-    // Hand-formatted (one control per block) so the file is easy to read and copy from.
-    auto q = [](const std::string& s) {
-        std::string o = "\"";
-        for (char ch : s) {
-            if (ch == '"' || ch == '\\') o += '\\';
-            if (static_cast<unsigned char>(ch) < 0x20) continue;
-            o += ch;
-        }
-        return o + "\"";
-    };
-    auto role = [](const Control& c, std::size_t i) {
-        const int k = static_cast<int>(i);
-        if (k == c.primary) return "turn";
-        if (k == c.secondary) return "turn2";
-        if (k == c.push) return "push";
-        return "other";
-    };
-    std::string s = "{\n  \"_about\": " + q("VRKnob profile template for " + aircraft +
-                                         ". Copy entries into profiles/<aircraft>.json and add fields "
-                                         "(ignore, invert, step, step2, cw, ccw, cw2, ccw2, push, push2).") +
-                    ",\n  \"version\": 1,\n  \"controls\": [\n";
-    for (std::size_t i = 0; i < cp.controls.size(); ++i) {
-        const Control& c = cp.controls[i];
-        const auto& main = c.parts[static_cast<std::size_t>(c.primary >= 0 ? c.primary : 0)];
-        s += "    {\n      \"label\": " + q(c.label) + ",\n      \"match\": " + q(main.signature) +
-             ",\n      \"_object\": " + q(main.object_file) + ",\n      \"_parts\": [";
-        for (std::size_t p = 0; p < c.parts.size(); ++p)
-            s += (p ? ", " : "") + q(std::string(role(c, p)) + ": " + c.parts[p].signature);
-        s += "]\n    }";
-        s += i + 1 < cp.controls.size() ? ",\n" : "\n";
-    }
-    return s + "  ]\n}\n";
-}
 
 Cockpit build_cockpit(const AircraftModel& model, const ValueFn& values, const Settings& settings,
                       const Profile* profile) {

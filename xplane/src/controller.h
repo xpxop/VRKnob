@@ -15,6 +15,7 @@
 //   vrknob/push, pull, push_left, push_right   buttons 1-4 (push/up, pull/down, left, right),
 //                            held like a mouse click; vrknob/push2 = older name of vrknob/pull
 //   vrknob/reload            re-read settings.json and the aircraft profile
+//   vrknob/axis_learn_turn, axis_learn_turn2   learn the joystick axis for cw/ccw, cw2/ccw2
 //   vrknob/encoder_trace     log raw turn command timing (ENC lines); vrknob/encoder_mark adds a marker
 //
 // Status datarefs (read-only, for sim test scripts): vrknob/status/ready, focus, locked,

@@ -12,6 +12,7 @@
 //
 // Coordinates are in the OBJ frame (metres, rest pose with all datarefs = 0).
 
+#include "vrknob/actuator.h"
 #include "vrknob/aircraft.h"
 #include "vrknob/cockpit.h"
 #include "vrknob/raycast.h"
@@ -145,7 +146,7 @@ int dump_controls(const AircraftModel& model, const double* gaze, const Profile*
         return 0;
     }
     if (tmpl) {
-        print(profile_template(cp, model.acf_path.filename().string()));
+        print(profile_template(cp, model, model.acf_path.filename().string()));
         return 0;
     }
     const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();

@@ -4,6 +4,7 @@
 #include "log.h"
 #include "vrknob/actuator.h"
 #include "vrknob/cockpit.h"
+#include "vrknob/axis.h"
 #include "vrknob/encoder.h"
 #include "vrknob/frames.h"
 #include "vrknob/lock.h"
@@ -163,7 +164,7 @@ Prepared prepare(int generation, std::shared_ptr<const AircraftModel> model,
     {
         std::error_code tec;
         fs::create_directories(template_path.parent_path(), tec);
-        std::ofstream(template_path, std::ios::binary) << profile_template(*cp, model->acf_path.filename().string());
+        std::ofstream(template_path, std::ios::binary) << profile_template(*cp, *model, model->acf_path.filename().string());
     }
 
     std::error_code ec;
@@ -273,6 +274,14 @@ struct Controller::Impl {
     std::shared_ptr<const AircraftModel> last_model; ///< for vrknob/reload
     XPLMCommandRef cmd_reload = nullptr;
     XPLMCommandRef cmd_trace = nullptr, cmd_mark = nullptr;
+    XPLMCommandRef cmd_learn[2] = {nullptr, nullptr}; ///< vrknob/axis_learn_turn, _turn2
+    // Joystick axes driving cw/ccw (axis_turn) and cw2/ccw2 (axis_turn2).
+    XPLMDataRef axis_values = nullptr; ///< sim/joystick/joystick_axis_values
+    std::array<AxisStepper, 2> axis_steppers{};
+    std::array<int, 2> axis_steps{};
+    int learning = -1;                 ///< axis being learned (0/1), -1 = none
+    std::vector<float> learn_base;
+    float learn_until = 0;
     int item_trace = -1;
     // Encoder trace: raw turn command timing (settings.encoder_trace, vrknob/encoder_trace).
     std::chrono::steady_clock::time_point trace_t0 = std::chrono::steady_clock::now();
@@ -380,6 +389,9 @@ struct Controller::Impl {
     void handle_input(Channel channel, Input in, double scale = 1.0, bool quiet = false);
     void tick_encoders(float now);
     void handle_button(int button, bool press);
+    void tick_axes(float now);
+    [[nodiscard]] double read_axis(int index) const;
+    void finish_learning(int index);
     bool held_turn(Channel channel, Input turn, XPLMCommandPhase phase);
     void release_held_turns();
     void trace_turn(std::size_t index, const char* name, XPLMCommandPhase phase);
@@ -434,6 +446,10 @@ Controller::Impl::Impl(XPLMMenuID m) : menu(m) {
     cmd_mark = XPLMCreateCommand("vrknob/encoder_mark", "VRKnob: write a numbered marker into the encoder trace");
     XPLMRegisterCommandHandler(cmd_trace, command_cb, 1, this);
     XPLMRegisterCommandHandler(cmd_mark, command_cb, 1, this);
+    cmd_learn[0] = XPLMCreateCommand("vrknob/axis_learn_turn", "VRKnob: learn the joystick axis for cw/ccw (move it now)");
+    cmd_learn[1] = XPLMCreateCommand("vrknob/axis_learn_turn2", "VRKnob: learn the joystick axis for cw2/ccw2 (move it now)");
+    for (auto* c : cmd_learn) XPLMRegisterCommandHandler(c, command_cb, 1, this);
+    axis_values = XPLMFindDataRef("sim/joystick/joystick_axis_values");
     cmd_toggle = XPLMCreateCommand("vrknob/toggle", "VRKnob: gaze targeting on/off");
     cmd_hold = XPLMCreateCommand("vrknob/hold", "VRKnob: hold to target (push-to-lock mode)");
     cmd_mode = XPLMCreateCommand("vrknob/mode_toggle",
@@ -466,6 +482,8 @@ Controller::Impl::Impl(XPLMMenuID m) : menu(m) {
         XPLMAppendMenuItemWithCommand(menu, "Reload settings and profile", cmd_reload);
         item_trace = XPLMAppendMenuItemWithCommand(menu, "Encoder trace", cmd_trace);
         XPLMAppendMenuItemWithCommand(menu, "Encoder trace: mark", cmd_mark);
+        XPLMAppendMenuItemWithCommand(menu, "Learn axis for cw/ccw", cmd_learn[0]);
+        XPLMAppendMenuItemWithCommand(menu, "Learn axis for cw2/ccw2", cmd_learn[1]);
         update_menu();
     }
 
@@ -500,7 +518,7 @@ Controller::Impl::Impl(XPLMMenuID m) : menu(m) {
 Controller::Impl::~Impl() {
     if (pending.valid()) pending.wait();
     clear_aircraft();
-    for (auto* c : {cmd_toggle, cmd_hold, cmd_mode, cmd_reload, cmd_trace, cmd_mark})
+    for (auto* c : {cmd_toggle, cmd_hold, cmd_mode, cmd_reload, cmd_trace, cmd_mark, cmd_learn[0], cmd_learn[1]})
         XPLMUnregisterCommandHandler(c, command_cb, 1, this);
     for (const auto& ic : input_cmds) XPLMUnregisterCommandHandler(ic.ref, command_cb, 1, this);
     if (pre_loop) XPLMDestroyFlightLoop(pre_loop);
@@ -914,7 +932,80 @@ void Controller::Impl::release_held_turns() {
         }
 }
 
+double Controller::Impl::read_axis(int index) const {
+    float v = 0.5f; // missing axis = centred
+    if (!axis_values || index < 0 || XPLMGetDatavf(axis_values, &v, index, 1) != 1) return 0.5;
+    return v;
+}
+
+void Controller::Impl::tick_axes(float now) {
+    // Learning: the axis that moved most from its value at the learn command.
+    if (learning >= 0 && axis_values) {
+        const int n = XPLMGetDatavf(axis_values, nullptr, 0, 0);
+        std::vector<float> cur(static_cast<std::size_t>(std::max(n, 0)));
+        if (n > 0) XPLMGetDatavf(axis_values, cur.data(), 0, n);
+        int best = -1;
+        float best_d = 0.25f;
+        for (std::size_t i = 0; i < cur.size() && i < learn_base.size(); ++i)
+            if (std::abs(cur[i] - learn_base[i]) > best_d) {
+                best_d = std::abs(cur[i] - learn_base[i]);
+                best = static_cast<int>(i);
+            }
+        if (best >= 0) finish_learning(best);
+        else if (now > learn_until) {
+            log("AXIS learn {}: no axis moved within 10 s", learning == 0 ? "axis_turn" : "axis_turn2");
+            learning = -1;
+        }
+    }
+    // Driving: deflection -> click rate -> paced steps on the locked / focused control.
+    for (std::size_t k = 0; k < 2; ++k) {
+        const AxisSettings& a = k == 0 ? settings.axis_turn : settings.axis_turn2;
+        if (a.index < 0 || learning == static_cast<int>(k)) continue;
+        const int target = lock.locked() ? lock.control() : gaze.control;
+        double max_rate = a.max_rate_hz;
+        if (cockpit && target >= 0 && static_cast<std::size_t>(target) < cockpit->controls.size())
+            max_rate = cockpit->controls[static_cast<std::size_t>(target)].config.axis_max_rate_hz.value_or(max_rate);
+        const double rate = settings.enabled && target >= 0 ? axis_rate(read_axis(a.index), a, max_rate) : 0.0;
+        const bool was = axis_steppers[k].active();
+        const int step = axis_steppers[k].tick(now, rate);
+        const char* name = k == 0 ? "turn" : "turn2";
+        if (!was && axis_steppers[k].active()) {
+            axis_steps[k] = 0;
+            log("AXIS {} {} started ({:.0f} steps/s)", name, rate > 0 ? "cw" : "ccw", std::abs(rate));
+        } else if (was && !axis_steppers[k].active()) {
+            log("AXIS {} ended after {} steps", name, axis_steps[k]);
+        }
+        if (step != 0) {
+            ++axis_steps[k];
+            handle_input(k == 0 ? Channel::Primary : Channel::Secondary, step > 0 ? Input::Cw : Input::Ccw, 1.0,
+                         /*quiet=*/true);
+        }
+    }
+}
+
+void Controller::Impl::finish_learning(int index) {
+    const int k = learning;
+    learning = -1;
+    const char* key = k == 0 ? "axis_turn" : "axis_turn2";
+    AxisSettings& a = k == 0 ? settings.axis_turn : settings.axis_turn2;
+    a.index = index;
+    const double rest = static_cast<std::size_t>(index) < learn_base.size() ? learn_base[static_cast<std::size_t>(index)] : 0.5;
+    log("AXIS learn {}: axis {} (it rested at {:.2f}){}", key, index, rest,
+        std::abs(rest - 0.5) > 0.15 ? " - WARNING: not centred; use a self-centring stick axis" : "");
+    // Keep it: update settings.json (only this key changes).
+    const fs::path path = plugin_dir / "settings.json";
+    if (auto text = read_text_file(path)) {
+        if (auto updated = set_axis_index(*text, key, index)) {
+            std::ofstream(path, std::ios::binary) << *updated;
+            log("AXIS learn: saved \"{}\": {{\"index\": {}}} in {}", key, index, path.string());
+            return;
+        }
+    }
+    log("AXIS learn: could not update {} (set \"{}\": {{\"index\": {}}} by hand)", path.string(), key, index);
+}
+
 void Controller::Impl::tick_encoders(float now) {
+    tick_axes(now);
     // Steps from acceleration driving and auto-repeat: at most one per frame and channel
     // (X-Plane runs a command only once per frame).
     const EncoderParams p = target_encoder_params();
@@ -1337,6 +1428,22 @@ int Controller::Impl::command_cb(XPLMCommandRef cmd, XPLMCommandPhase phase, voi
         self->update_menu();
         return 1;
     }
+    for (int k = 0; k < 2; ++k)
+        if (cmd == self->cmd_learn[k]) {
+            if (!self->axis_values) {
+                log("AXIS learn: sim/joystick/joystick_axis_values not available");
+                return 1;
+            }
+            const int n = XPLMGetDatavf(self->axis_values, nullptr, 0, 0);
+            self->learn_base.assign(static_cast<std::size_t>(std::max(n, 0)), 0.5f);
+            if (n > 0) XPLMGetDatavf(self->axis_values, self->learn_base.data(), 0, n);
+            self->learning = k;
+            self->learn_until = XPLMGetElapsedTime() + 10.0f;
+            self->axis_steppers[static_cast<std::size_t>(k)].reset();
+            log("AXIS learn {}: move the stick for {} now (fully to one side)", k == 0 ? "axis_turn" : "axis_turn2",
+                k == 0 ? "cw/ccw" : "cw2/ccw2");
+            return 1;
+        }
     if (cmd == self->cmd_mark) {
         log("ENC {:.1f} f={} MARK {}", self->trace_ms(), XPLMGetCycleNumber(), ++self->trace_mark);
         return 1;

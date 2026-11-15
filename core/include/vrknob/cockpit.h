@@ -136,8 +136,6 @@ std::vector<AnimatedGroup> highlight_groups(const Cockpit& cockpit, const Aircra
 /// True if profile entry `e` selects control `c`.
 bool entry_selects(const ProfileEntry& e, const Control& c);
 
-/// A profile listing every control with its label, match signature and notes ("_" keys); valid
-/// as a profile as-is (it changes nothing). Users copy entries into their own profile.
-std::string profile_template(const Cockpit& cockpit, const std::string& aircraft);
+/// (profile_template() lives in actuator.h: it needs the default input mapping.)
 
 } // namespace vrknob

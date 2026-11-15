@@ -10,12 +10,12 @@
 | 2 | Spike A: head pose in VR (`headprobe`) | ✅ done: gaze = `pilots_head_*` (HMD pose, CG-relative); 15 aimed marks, mean error 0.5°, max 1.1°, no bias; instance overlays work in VR and desktop |
 | 3 | Spike B: OBJ8/ACF parser + `obj8dump`, checked against the C172 | ✅ done; verified in the sim (172 ms, 42/42 objects, 155 manipulators) |
 | 4 | Milestone 1 MVP (C172, desktop then VR) | ✅ done: gaze targeting, highlight/cross, lock, encoder actuation, info window, push-to-lock; smoke test passes in the sim (12/12) |
-| 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ▶ M2a–M2d ✅; M2e (Zibo 737): MCP heading + held switches verified; four push buttons (push/pull/left/right) built, test pending |
+| 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ▶ M2a–M2d ✅; M2e (Zibo 737): four buttons verified; template defaults + joystick axis input built, test pending |
 | 6+ | Milestones 3–5 (eye tracking, MSFS, polish) | ⬜ |
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
-1. **User:** bind `vrknob/pull`, `vrknob/push_left`, `vrknob/push_right` (and `vrknob/push`) to buttons; test the Zibo switches with them (status log 2026-11-15, "Four buttons"); `Log.txt` into `xp12_files/`.
+1. **User:** test the template defaults and the axis input (status log 2026-11-15, "Template defaults + axis input built"); `Log.txt` into `xp12_files/`.
 2. **Claude:** analyse it (load and per-frame times, late inputs, spring switches), then a Zibo example profile and a Zibo smoke test.
 2. **Claude:** then M2d (remaining manipulator types, detents, vrconfig hints).
 2. **User:** rerun `sim-tests/c172_smoke.txt` after larger changes (regression check).
@@ -502,6 +502,36 @@
   - Profile slots `push`, `pull`, `push_left`, `push_right` override each button (`"push2"` read as `"pull"`). The info window lists the four button actions.
   - `cw`/`ccw` on switches are single clicks again; holding through a turn is now the option `turn_holds_switches` (default false).
   - Tests: synthetic mapping (up/down, left/right by name, unclear in order, Airbus-style push/pull knob, toggle, overrides, profile keys); C172 (battery on/off, baro 29.92, magneto key HOLD_MANIP, heading bug none); Zibo (GPU up/down, extinguisher test left/right although HOLD_MANIP, APU START = pull).
+- **2026-11-15:** **Four buttons verified** (Zibo, `xp12_files/Log.txt`): push 27×, pull 25×, push_left 11×, push_right 11×, all with matching releases, no errors. The user: everything works fine.
+- **2026-11-15:** **User requests + proposal (waiting for OK): per-control customisation + axis input.**
+  1. **Every input of every control assignable** (cw, ccw, cw2, ccw2, push, pull, push_left, push_right), with the found defaults as starting values; unassigned inputs are ignored.
+     - Today the profile already accepts a binding for all 8 slots (command / dataref add-set-toggle / flip / none / default).
+     - **Missing:** seeing the defaults. Proposal: the template `profiles/templates/<acf>.json` lists, per control, the **effective default of all 8 inputs** as ready-to-edit entries (`"_defaults": {"cw": {"command": …}, "pull": {"command": …}, …}`) plus the step. The user copies an entry, renames `_defaults` keys to real keys and edits them. Inputs without a default show `"none"`.
+     - Optional later (M5): edit this in VR from the info window.
+  2. **Axis input as an alternative to the encoders** (gamepad / joystick stick, self-centring): one axis drives cw/ccw, another cw2/ccw2.
+     - Deflection beyond a deadzone → click rate linear from 0 to `max_rate_hz` (default 50) at 100 %; positive = cw, negative = ccw; per-axis `invert`.
+     - The steps go through the same per-frame tick as acceleration and auto-repeat, so at most one step per frame: in VR at ~45 fps, 45 Hz is the practical maximum. Each step counts as an input for the lock and its timeout.
+     - Reading: X-Plane exposes the calibrated axes as `sim/joystick/joystick_axis_values` (0..1, centre 0.5). The user sets the axis to "none" in X-Plane's joystick settings so it does nothing else.
+     - **Learn command** `vrknob/axis_learn_turn` / `…_turn2`: the next axis moved far captures its index, so nobody needs to know axis numbers.
+     - Settings `axis_turn` / `axis_turn2`: `index`, `invert`, `deadzone` (default 0.1), `max_rate_hz` (50), optional `expo` for finer control near the centre. Per-control overrides of `max_rate_hz`.
+- **2026-11-15:** **Template defaults + axis input built** (user OK: linear with an expo option, both together; 82 tests pass, `./build.sh all` clean; not yet tested in the sim).
+  - **Template:** `profile_template(cockpit, model, …)` (moved to `actuator`) writes, per control, `"_defaults"` with the default binding of all 8 inputs (`default_binding_json()`):
+    - commands → `{"command": …}`;
+    - value knobs/levers → `{"dataref", "add": ±step, "min", "max"[, "wrap"]}`;
+    - toggles → `set` / `toggle`;
+    - detent levers and push-release datarefs → `"default"` + `"_<input>_note"`;
+    - unused inputs → `"none"`.
+
+    Tests: every default is itself a valid binding; the template still changes nothing. Zibo template: 747 controls.
+  - **Axis input** (`core/axis`): `axis_rate(raw, settings, max_rate)` = deadzone, then linear/expo up to `max_rate_hz`, sign = direction, `invert`; `AxisStepper` paces steps (first step at once, one per frame, no backlog).
+    - Settings `axis_turn` / `axis_turn2` `{index, invert, deadzone 0.1, max_rate_hz 50, expo 0}`; per-control `axis_max_rate_hz`.
+    - Plugin: reads `sim/joystick/joystick_axis_values[index]` each frame (a missing axis counts as centred). Steps go to the locked / focused control as quiet inputs (lock + timeout like clicks). Log: `AXIS turn cw started (N steps/s)` / `ended after N steps`.
+    - **Learn:** `vrknob/axis_learn_turn` / `…_turn2` (menu items) capture the axis that moves > 0.25 within 10 s and save its index into `settings.json` (`set_axis_index`, other keys kept; comments are lost). A warning is logged if the axis doesn't rest near the centre.
+  - **Test protocol:**
+    1. Copy the new `dist/VRKnob/` (back up profile edits). Look at `profiles/templates/b738_4k.json`: each control has `_defaults`; copy one entry into `profiles/b738_4k.json`, change e.g. `"pull"` to another command, reload, and check the info window and the effect.
+    2. In X-Plane set a gamepad thumbstick axis to "none". **Plugins > VRKnob > Learn axis for cw/ccw**, move the stick: the log shows `AXIS learn axis_turn: axis N … saved`.
+    3. Look at the heading bug / MCP heading and deflect the stick: slow near the centre, up to about 45 steps/s at full deflection; letting go stops it. Optionally a second axis for cw2/ccw2, `expo` 0.5, `invert`.
+    4. Send `Log.txt`.
 
 ---
 

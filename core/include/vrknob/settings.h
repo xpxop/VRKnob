@@ -28,6 +28,15 @@ enum class HighlightBlend {
     Plain, ///< ordinary object (X-Plane 12 draws it solid; alpha only darkens it)
 };
 
+/// A joystick axis driving cw/ccw (see core/include/vrknob/axis.h).
+struct AxisSettings {
+    int index = -1;            ///< index into sim/joystick/joystick_axis_values, -1 = off
+    bool invert = false;
+    double deadzone = 0.1;     ///< fraction of half the travel around the centre
+    double max_rate_hz = 50.0; ///< click rate at full deflection
+    double expo = 0.0;         ///< 0 = linear, 1 = cubic (finer near the centre)
+};
+
 enum class TargetingMode {
     Always,     ///< gaze targeting runs whenever the feature is enabled
     PushToLock, ///< targeting only while vrknob/hold is held; release locks the focused control
@@ -70,6 +79,8 @@ struct Settings {
     /// Switches on cw/ccw: hold the command while the turn input is pressed (spring-loaded switches
     /// react to encoder pulses then). Off: single clicks; use the push/pull/left/right buttons.
     bool turn_holds_switches = false;
+    AxisSettings axis_turn;  ///< drives cw / ccw
+    AxisSettings axis_turn2; ///< drives cw2 / ccw2
 
     // Encoder handling for turn inputs (see core/include/vrknob/encoder.h)
     EncoderPreset encoder_preset = EncoderPreset::Default;

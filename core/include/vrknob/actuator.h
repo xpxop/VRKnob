@@ -110,6 +110,23 @@ std::array<ButtonAction, 4> button_map(const Control& c, const AircraftModel& mo
 std::vector<Action> plan_button(const Control& c, const AircraftModel& model, Button b, bool press,
                                 const ValueFn& current, int* part_out = nullptr);
 
+/// The model's default for one input slot of a control, as profile binding JSON text (e.g.
+/// `{"command": "sim/x"}`, `{"dataref": "d", "add": 0.1, "min": 0, "max": 1}` or `"none"`).
+/// Behaviour that a binding can't express exactly (detent stops, push-and-release values) is
+/// `"default"`, explained in `note`. Ignores the control's profile config.
+struct DefaultBinding {
+    std::string json;
+    std::string note;
+    DefaultBinding(std::string j, std::string n = {}) : json(std::move(j)), note(std::move(n)) {} // NOLINT
+    DefaultBinding(const char* j) : json(j) {}                                                   // NOLINT
+};
+DefaultBinding default_binding_json(const Control& c, const AircraftModel& model, InputSlot slot);
+
+/// A profile listing every control with its label, match signature, parts and, under
+/// "_defaults", the default binding of all 8 inputs. Valid as a profile as-is (it changes
+/// nothing): users copy an entry and turn the "_defaults" lines they want into real keys.
+std::string profile_template(const Cockpit& cockpit, const AircraftModel& model, const std::string& aircraft);
+
 /// `detents` = Settings::detent_steps (the control's profile may override it).
 std::vector<Action> plan_input(const Control& c, const AircraftModel& model, Channel channel, Input in,
                                ConcentricPrimary concentric, int gazed_part, const ValueFn& current,

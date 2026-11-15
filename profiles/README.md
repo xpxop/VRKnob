@@ -5,8 +5,12 @@ aircraft's `.acf` file name without extension, e.g. `Cessna_172SP.json` for `Ces
 Edit, then use **Plugins > VRKnob > Reload settings and profile** (command `vrknob/reload`).
 
 **Templates:** every time an aircraft loads, VRKnob writes `profiles/templates/<aircraft>.json`
-listing all its controls (label, `match` signature, parts). Copy the entries you need into
-`profiles/<aircraft>.json` and add fields. The template itself is a valid (no-op) profile.
+listing all its controls: label, `match` signature, parts and, under `"_defaults"`, what each of the
+8 inputs (`cw`, `ccw`, `cw2`, `ccw2`, `push`, `pull`, `push_left`, `push_right`) does by default.
+Copy an entry into `profiles/<aircraft>.json`, take over the `_defaults` lines you want to change as
+real keys and edit them; inputs you don't list keep their default. `"default"` with a `_<input>_note`
+marks behaviour a binding can't express exactly (detent stops, push-and-release values). The
+template itself is a valid profile that changes nothing.
 
 **Careful:** copying a new `dist/VRKnob/` over your installation replaces the shipped example
 profiles in this folder; keep your own edits under a different name or back them up.
@@ -37,6 +41,7 @@ Per-control fields:
 | --- | --- |
 | `ignore` | `true`: the control is not a gaze target |
 | `detent_steps` | `false`: a lever with detents (e.g. flaps) moves in fixed steps instead of detent to detent |
+| `axis_max_rate_hz` | click rate at full stick deflection for this control (joystick axis input) |
 | `invert` | `true`: swap cw/ccw (and cw2/ccw2) |
 | `step`, `step2` | per click: value delta for value knobs/levers, or how many times a command runs for command knobs (primary / secondary channel) |
 | `cw` `ccw` `cw2` `ccw2` `push` `pull` `push_left` `push_right` | input binding (below); `push2` is an older name of `pull` |
@@ -90,6 +95,30 @@ window lists what each button does; a profile can change any of them (`"pull": {
 the turn input is pressed (spring switches then react to encoder clicks).
 
 Profiles are per `.acf` file: the Zibo's `b738.acf` and `b738_4k.acf` use `b738.json` and `b738_4k.json`.
+
+### Joystick axis instead of an encoder
+
+A self-centring stick axis (e.g. a gamepad thumbstick) can drive `cw`/`ccw` (`axis_turn`) and
+another one `cw2`/`ccw2` (`axis_turn2`). Deflection beyond the deadzone becomes a click rate, linear
+up to `max_rate_hz` at full deflection (optionally with `expo` for finer control near the centre);
+positive = cw, negative = ccw. Like encoder clicks, the steps lock the looked-at control.
+
+1. In X-Plane's joystick settings set that axis to "none" (so it does nothing else).
+2. **Plugins > VRKnob > Learn axis for cw/ccw** (command `vrknob/axis_learn_turn`), then move the
+   stick fully to one side within 10 s: the axis index is stored in `settings.json`.
+   Same for `cw2`/`ccw2` with `vrknob/axis_learn_turn2`.
+
+```json
+"axis_turn": { "index": 7, "invert": false, "deadzone": 0.1, "max_rate_hz": 50, "expo": 0 }
+```
+
+| key | default | meaning |
+| --- | --- | --- |
+| `index` | -1 (off) | axis number (`sim/joystick/joystick_axis_values`); set by the learn command |
+| `invert` | false | swap cw and ccw |
+| `deadzone` | 0.1 | ignored deflection around the centre (fraction of half the travel) |
+| `max_rate_hz` | 50 | clicks per second at full deflection (one per frame at most, so ~45 in VR) |
+| `expo` | 0 | 0 = linear, 1 = cubic (finer near the centre) |
 
 ### Highlight
 

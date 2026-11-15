@@ -64,6 +64,32 @@ template <class E> Field choice(E Settings::* m, std::vector<std::pair<E, const 
             }};
 }
 
+Field axis(AxisSettings Settings::* m) {
+    return {[m](const Settings& s) {
+                const AxisSettings& a = s.*m;
+                ordered_json j;
+                j["index"] = a.index;
+                j["invert"] = a.invert;
+                j["deadzone"] = a.deadzone;
+                j["max_rate_hz"] = a.max_rate_hz;
+                j["expo"] = a.expo;
+                return j;
+            },
+            [m](const ordered_json& j, Settings& s) -> std::string {
+                if (!j.is_object()) return "must be an object {index, invert, deadzone, max_rate_hz, expo}";
+                AxisSettings& a = s.*m;
+                for (const auto& [k, v] : j.items()) {
+                    if (k == "index" && v.is_number_integer()) a.index = v.get<int>();
+                    else if (k == "invert" && v.is_boolean()) a.invert = v.get<bool>();
+                    else if (k == "deadzone" && v.is_number()) a.deadzone = v.get<double>();
+                    else if (k == "max_rate_hz" && v.is_number()) a.max_rate_hz = v.get<double>();
+                    else if (k == "expo" && v.is_number()) a.expo = v.get<double>();
+                    else if (!k.starts_with("_")) return "unknown or wrong-typed key \"" + k + "\"";
+                }
+                return {};
+            }};
+}
+
 const std::vector<std::pair<const char*, Field>>& fields() {
     static const std::vector<std::pair<const char*, Field>> f{
         {"enabled", plain(&Settings::enabled)},
@@ -95,6 +121,8 @@ const std::vector<std::pair<const char*, Field>>& fields() {
         {"hold_fast_s", plain(&Settings::hold_fast_s)},
         {"hold_rate_hz", plain(&Settings::hold_rate_hz)},
         {"encoder_trace", plain(&Settings::encoder_trace)},
+        {"axis_turn", axis(&Settings::axis_turn)},
+        {"axis_turn2", axis(&Settings::axis_turn2)},
         {"highlight", plain(&Settings::highlight)},
         {"highlight_style", choice(&Settings::highlight_style, {{HighlightStyle::Ring, "ring"},
                                                                 {HighlightStyle::Mesh, "mesh"},
@@ -169,6 +197,15 @@ std::string settings_json(const Settings& s) {
     ordered_json j;
     for (const auto& [key, f] : fields()) j[key] = f.get(s);
     return j.dump(2) + "\n";
+}
+
+std::optional<std::string> set_axis_index(std::string_view text, std::string_view key, int index) {
+    ordered_json root = ordered_json::parse(text, nullptr, false, true);
+    if (root.is_discarded() || !root.is_object()) return std::nullopt;
+    auto& a = root[std::string(key)];
+    if (!a.is_object()) a = ordered_json::object();
+    a["index"] = index;
+    return root.dump(2) + "\n";
 }
 
 } // namespace vrknob

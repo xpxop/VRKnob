@@ -240,7 +240,7 @@ TEST_CASE("C172: the shipped profile and the generated template" *
                   "sim/radios/obs1_down");
 
     // The template is a valid profile that selects every control and changes nothing.
-    const std::string tmpl = profile_template(build_cockpit(model, zero_value, s), "Cessna_172SP.acf");
+    const std::string tmpl = profile_template(build_cockpit(model, zero_value, s), model, "Cessna_172SP.acf");
     Profile tp;
     w.clear();
     REQUIRE(parse_profile(tmpl, tp, w));

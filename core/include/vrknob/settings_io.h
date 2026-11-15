@@ -4,6 +4,7 @@
 
 #include "vrknob/settings.h"
 
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -16,5 +17,9 @@ bool parse_settings(std::string_view text, Settings& s, std::vector<std::string>
 
 /// Pretty-printed JSON with every setting.
 std::string settings_json(const Settings& s);
+
+/// `text` (settings.json) with `key`.index ("axis_turn" / "axis_turn2") set; other content kept
+/// (comments are dropped). nullopt if `text` is not a JSON object.
+std::optional<std::string> set_axis_index(std::string_view text, std::string_view key, int index);
 
 } // namespace vrknob
