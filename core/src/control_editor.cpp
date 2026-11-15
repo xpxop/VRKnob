@@ -1,0 +1,369 @@
+#include "vrknob/control_editor.h"
+
+#include <algorithm>
+#include <cmath>
+#include <format>
+
+namespace vrknob {
+
+namespace {
+
+constexpr int kOptionBase = 100, kEncoderBase = 200;
+
+// Layout (window coordinates, y down).
+constexpr int kTabTop = 6, kTabBottom = 34, kHeaderTop = 38, kRowsTop = 64, kRowH = 26, kMaxRows = 9;
+constexpr int kMargin = 10, kLessL = 476, kLessR = 508, kMoreL = 512, kMoreR = 544, kResetL = 550,
+              kResetR = kEditorWidth - kMargin;
+constexpr int kInputLabelR = 90, kOptionLabelR = 250;
+constexpr int kActionsTop = kRowsTop + kMaxRows * kRowH + 6, kHelpTop = kActionsTop + 30;
+
+/// Nice step values for "step" / "step2" (dataref delta, or repeats for command knobs).
+constexpr double kStepLadder[] = {0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 3, 4, 5, 10, 20, 50, 100};
+
+struct OptionalField {
+    const char* key;   ///< profile key = settings key
+    const char* label;
+    std::optional<double> ControlConfig::* field;
+};
+constexpr OptionalField kEncoderFields[] = {
+    {"bounce_max_s", "Bounce max (s)", &ControlConfig::bounce_max_s},
+    {"bounce_ratio", "Bounce ratio", &ControlConfig::bounce_ratio},
+    {"reverse_window_s", "Reverse window (s)", &ControlConfig::reverse_window_s},
+    {"accel_cutoff1_hz", "Accel cutoff 1 (Hz)", &ControlConfig::accel_cutoff1_hz},
+    {"accel_cutoff2_hz", "Accel cutoff 2 (Hz)", &ControlConfig::accel_cutoff2_hz},
+    {"accel_rate1_hz", "Accel rate 1 (steps/s)", &ControlConfig::accel_rate1_hz},
+    {"accel_rate2_hz", "Accel rate 2 (steps/s)", &ControlConfig::accel_rate2_hz},
+    {"hold_fast_s", "Hold delay (s)", &ControlConfig::hold_fast_s},
+    {"hold_rate_hz", "Hold rate (steps/s)", &ControlConfig::hold_rate_hz},
+};
+
+const SettingRow* setting_row(std::string_view key) {
+    for (const auto& r : setting_rows())
+        if (r.key == key) return &r;
+    return nullptr;
+}
+
+std::string num(double v) { return std::format("{:g}", v); }
+
+/// Keeps the end of long texts (command names differ at the end).
+std::string fit(const std::string& s, std::size_t max) {
+    return s.size() <= max ? s : "..." + s.substr(s.size() - (max - 3));
+}
+
+void add_choice(std::vector<InputBinding>& list, const InputBinding& b) {
+    for (const auto& x : list)
+        if (same_binding(x, b)) return;
+    list.push_back(b);
+}
+
+int choice_index(const std::vector<InputBinding>& list, const InputBinding& b) {
+    for (std::size_t i = 0; i < list.size(); ++i)
+        if (same_binding(list[i], b)) return static_cast<int>(i);
+    return -1;
+}
+
+double ladder_step(double v, int dir) {
+    if (v <= 0) return dir > 0 ? 1.0 : 0.0; // unset: + starts at 1, - stays unset
+    const auto n = std::size(kStepLadder);
+    if (dir > 0) {
+        for (double x : kStepLadder)
+            if (x > v * (1 + 1e-9)) return x;
+        return kStepLadder[n - 1];
+    }
+    for (std::size_t i = n; i-- > 0;)
+        if (kStepLadder[i] < v * (1 - 1e-9)) return kStepLadder[i];
+    return 0.0; // below the smallest: back to the model's step
+}
+
+struct OptionRow {
+    int id;
+    const char* label;
+    const char* help;
+};
+constexpr OptionRow kOptions[] = {
+    {kOptionBase + 0, "Ignore", "Not a gaze target (e.g. a large hotspot that steals the gaze)."},
+    {kOptionBase + 1, "Invert", "Swap the turn directions (cw <-> ccw, cw2 <-> ccw2)."},
+    {kOptionBase + 2, "Swap channels", "cw/ccw act as cw2/ccw2 and vice versa (e.g. heading on cw)."},
+    {kOptionBase + 3, "Step (cw/ccw)", "Per click: dataref amount for value knobs, repeats for command knobs."},
+    {kOptionBase + 4, "Step (cw2/ccw2)", "Like Step, for the secondary channel."},
+    {kOptionBase + 5, "Detent steps", "Levers with detents move stop to stop (global setting otherwise)."},
+    {kOptionBase + 6, "Axis max steps/s", "Joystick axis speed at full deflection for this control."},
+};
+
+std::string option_value(const ControlEditor& e, const Settings& g, int id) {
+    const ControlConfig& c = e.config;
+    switch (id - kOptionBase) {
+    case 0: return c.ignore ? "on" : "off";
+    case 1: return c.invert ? "on" : "off";
+    case 2: return c.swap ? "on" : "off";
+    case 3: return c.step > 0 ? num(c.step) : "model";
+    case 4: return c.step2 > 0 ? num(c.step2) : "model";
+    case 5: return c.detent_steps ? (*c.detent_steps ? "on" : "off")
+                                  : std::string("global (") + (g.detent_steps ? "on" : "off") + ")";
+    case 6: return c.axis_max_rate_hz ? num(*c.axis_max_rate_hz)
+                                      : "global (" + num(g.axis_turn.max_rate_hz) + ")";
+    default: return {};
+    }
+}
+
+bool option_is_bool(int id) { return id <= kOptionBase + 2; }
+
+} // namespace
+
+std::string binding_short(const InputBinding& b) {
+    switch (b.kind) {
+    case InputBinding::Kind::Default: return "default";
+    case InputBinding::Kind::None: return "nothing";
+    case InputBinding::Kind::Command: return b.command;
+    case InputBinding::Kind::Flip: return "flip by " + b.dataref.to_string();
+    case InputBinding::Kind::Set: return b.dataref.to_string() + " = " + num(b.value);
+    case InputBinding::Kind::Toggle: return b.dataref.to_string() + " " + num(b.v1) + " <-> " + num(b.v2);
+    case InputBinding::Kind::Add: {
+        std::string s = b.dataref.to_string() + (b.value >= 0 ? " +" : " ") + num(b.value);
+        if (b.min && b.max) s += " [" + num(*b.min) + ".." + num(*b.max) + "]";
+        if (b.wrap) s += " wrap";
+        return s;
+    }
+    }
+    return {};
+}
+
+ControlEditor open_editor(const Cockpit& cockpit, const AircraftModel& model, int control) {
+    ControlEditor e;
+    if (control < 0 || static_cast<std::size_t>(control) >= cockpit.controls.size()) return e;
+    const Control& c = cockpit.controls[static_cast<std::size_t>(control)];
+    e.control = control;
+    e.title = c.label;
+    const auto& main = c.parts[static_cast<std::size_t>(c.primary >= 0 ? c.primary : 0)];
+    e.label = c.label;
+    e.match = main.signature; // same key as the template
+    e.config = c.config;
+    e.config.from_profile = false;
+    e.original = e.config;
+
+    // Everything the model offers for this control.
+    std::vector<InputBinding> offered;
+    std::array<InputBinding, 8> defaults{};
+    for (std::size_t k = 0; k < 8; ++k) {
+        const auto d = default_binding_json(c, model, static_cast<InputSlot>(k));
+        InputBinding b;
+        std::string err;
+        if (parse_binding_text(d.json, b, err)) defaults[k] = b;
+        if (b.kind == InputBinding::Kind::Default) e.model_text[k] = d.note.empty() ? "model behaviour" : d.note;
+        else e.model_text[k] = binding_short(b);
+        if (b.kind != InputBinding::Kind::Default && b.kind != InputBinding::Kind::None) add_choice(offered, b);
+    }
+    for (const auto& p : c.parts) {
+        const Manipulator& m =
+            model.objects[static_cast<std::size_t>(p.object)].obj.manips[static_cast<std::size_t>(p.manip)];
+        for (const auto& cmd : m.commands) {
+            if (cmd.empty()) continue;
+            InputBinding b;
+            b.kind = InputBinding::Kind::Command;
+            b.command = cmd;
+            add_choice(offered, b);
+        }
+    }
+    for (std::size_t k = 0; k < 8; ++k) {
+        auto& list = e.choices[k];
+        list.push_back(InputBinding{}); // default
+        InputBinding none;
+        none.kind = InputBinding::Kind::None;
+        list.push_back(none);
+        // This input's own default action first, then the rest.
+        if (defaults[k].kind != InputBinding::Kind::Default && defaults[k].kind != InputBinding::Kind::None)
+            add_choice(list, defaults[k]);
+        for (const auto& b : offered) add_choice(list, b);
+        add_choice(list, e.config.inputs[k]); // e.g. a typed command from the profile
+    }
+    return e;
+}
+
+ProfileEntry editor_entry(const ControlEditor& e) {
+    ProfileEntry p;
+    p.label = e.label;
+    p.match = e.match;
+    p.object = e.object;
+    p.config = e.config;
+    return p;
+}
+
+void set_slot_command(ControlEditor& e, int slot, const std::string& command) {
+    if (slot < 0 || slot >= 8 || command.empty()) return;
+    InputBinding b;
+    b.kind = InputBinding::Kind::Command;
+    b.command = command;
+    add_choice(e.choices[static_cast<std::size_t>(slot)], b);
+    e.config.inputs[static_cast<std::size_t>(slot)] = b;
+}
+
+const std::vector<std::string>& editor_pages() {
+    static const std::vector<std::string> p{"Inputs", "Options", "Encoder"};
+    return p;
+}
+
+int editor_window_height() { return kHelpTop + 28; }
+
+std::vector<UiItem> editor_page(const ControlEditor& e, const Settings& g, int hover_row) {
+    std::vector<UiItem> items;
+    const auto& pages = editor_pages();
+    const int page = std::clamp(e.page, 0, static_cast<int>(pages.size()) - 1);
+    const int tab_w = (kEditorWidth - 2 * kMargin) / static_cast<int>(pages.size());
+    for (std::size_t i = 0; i < pages.size(); ++i) {
+        UiItem t;
+        t.kind = UiItem::Kind::Tab;
+        const int l = kMargin + static_cast<int>(i) * tab_w;
+        t.rect = {l + 2, kTabTop, l + tab_w - 2, kTabBottom};
+        t.text = pages[i];
+        t.group = static_cast<int>(i);
+        t.active = static_cast<int>(i) == page;
+        items.push_back(std::move(t));
+    }
+    const bool in_file = !config_is_default(e.config);
+    items.push_back({UiItem::Kind::Label,
+                     {kMargin, kHeaderTop, kEditorWidth - kMargin, kHeaderTop + 22},
+                     fit(e.title, 48) + (in_file ? "   (profile entry, saved automatically)" : "   (model defaults)")});
+    std::string help = "Look at a control and press vrknob/edit (or use the menu) to edit another one.";
+    int y = kRowsTop;
+    auto row = [&](int id, const std::string& label, int label_r, const std::string& value, bool changed,
+                   bool cycle, const char* row_help) {
+        const int b = y + kRowH - 3;
+        if (id == hover_row) help = row_help;
+        items.push_back({UiItem::Kind::Label, {kMargin, y, label_r - 4, b}, label, id});
+        UiItem v{UiItem::Kind::Value, {label_r, y, kLessL - 6, b}, value, id};
+        v.active = changed;
+        items.push_back(std::move(v));
+        items.push_back({UiItem::Kind::Minus, {kLessL, y, kLessR, b}, cycle ? "<" : "-", id});
+        items.push_back({UiItem::Kind::Plus, {kMoreL, y, kMoreR, b}, cycle ? ">" : "+", id});
+        items.push_back({UiItem::Kind::Reset, {kResetL, y, kResetR, b}, "default", id});
+        y += kRowH;
+    };
+    if (page == 0) {
+        static const char* helps[8] = {
+            "cw: turn right (encoder / axis). < > picks an action; type command sets this input.",
+            "ccw: turn left.", "cw2: secondary (inner) knob right.", "ccw2: secondary (inner) knob left.",
+            "push (button 1): held like a mouse click.", "pull (button 2).", "push_left (button 3).",
+            "push_right (button 4)."};
+        for (int k = 0; k < 8; ++k) {
+            const auto& b = e.config.inputs[static_cast<std::size_t>(k)];
+            const std::string value = b.kind == InputBinding::Kind::Default
+                                          ? "default: " + e.model_text[static_cast<std::size_t>(k)]
+                                          : binding_short(b);
+            row(k, std::string(k == e.slot ? "> " : "  ") + std::string(kInputSlotNames[static_cast<std::size_t>(k)]),
+                kInputLabelR, fit(value, 54), b.kind != InputBinding::Kind::Default, true, helps[k]);
+        }
+    } else if (page == 1) {
+        for (const auto& o : kOptions) {
+            const std::string v = option_value(e, g, o.id);
+            const bool changed = v != option_value(ControlEditor{}, g, o.id);
+            row(o.id, o.label, kOptionLabelR, v, changed, o.id == kOptionBase + 5 || option_is_bool(o.id), o.help);
+        }
+    } else {
+        for (std::size_t i = 0; i < std::size(kEncoderFields); ++i) {
+            const auto& f = kEncoderFields[i];
+            const auto& v = e.config.*(f.field);
+            const SettingRow* sr = setting_row(f.key);
+            const std::string text = v ? num(*v) : "global (" + (sr ? row_value_text(g, *sr) : std::string("?")) + ")";
+            row(kEncoderBase + static_cast<int>(i), f.label, kOptionLabelR, text, v.has_value(), false,
+                sr ? sr->help.c_str() : "");
+        }
+    }
+    // Action buttons.
+    const int ab = kActionsTop + 24, w = (kEditorWidth - 2 * kMargin) / 4;
+    auto action = [&](int slot, EditorAction a, const char* text) {
+        UiItem it{UiItem::Kind::Run, {kMargin + slot * w + 2, kActionsTop, kMargin + (slot + 1) * w - 2, ab}, text};
+        it.group = static_cast<int>(a);
+        items.push_back(std::move(it));
+    };
+    if (page == 0) action(0, EditorAction::Type, "type command");
+    action(1, EditorAction::Undo, "undo changes");
+    action(2, EditorAction::Remove, "remove entry");
+    action(3, EditorAction::Close, "close");
+    items.push_back({UiItem::Kind::Help, {kMargin, kHelpTop, kEditorWidth - kMargin, kHelpTop + 22}, help});
+    return items;
+}
+
+EditorClick click_editor(ControlEditor& e, const Settings& g, const UiItem& item) {
+    EditorClick res;
+    const bool ignore_before = e.config.ignore;
+    if (item.kind == UiItem::Kind::Tab) {
+        e.page = item.group;
+        return res;
+    }
+    if (item.kind == UiItem::Kind::Run) {
+        switch (static_cast<EditorAction>(item.group)) {
+        case EditorAction::Type: res.action = EditorAction::Type; return res;
+        case EditorAction::Close: res.action = EditorAction::Close; return res;
+        case EditorAction::Undo: e.config = e.original; break;
+        case EditorAction::Remove: e.config = ControlConfig{}; break;
+        default: return res;
+        }
+        res.changed = true;
+        res.rebuild = e.config.ignore != ignore_before;
+        return res;
+    }
+    const int dir = item.kind == UiItem::Kind::Plus ? 1 : item.kind == UiItem::Kind::Minus ? -1 : 0;
+    const bool reset = item.kind == UiItem::Kind::Reset;
+    if (!dir && !reset) return res;
+    const ControlConfig before = e.config;
+    ControlConfig& c = e.config;
+    const int id = item.row;
+    if (id >= 0 && id < 8) {
+        e.slot = id;
+        auto& list = e.choices[static_cast<std::size_t>(id)];
+        auto& b = c.inputs[static_cast<std::size_t>(id)];
+        if (reset) {
+            b = InputBinding{};
+        } else {
+            const int n = static_cast<int>(list.size());
+            const int cur = std::max(0, choice_index(list, b));
+            b = list[static_cast<std::size_t>(((cur + dir) % n + n) % n)];
+        }
+    } else if (id >= kOptionBase && id < kEncoderBase) {
+        switch (id - kOptionBase) {
+        case 0: c.ignore = reset ? false : !c.ignore; break;
+        case 1: c.invert = reset ? false : !c.invert; break;
+        case 2: c.swap = reset ? false : !c.swap; break;
+        case 3: c.step = reset ? 0 : ladder_step(c.step, dir); break;
+        case 4: c.step2 = reset ? 0 : ladder_step(c.step2, dir); break;
+        case 5: // global -> on -> off -> global
+            if (reset) c.detent_steps.reset();
+            else {
+                const int s = !c.detent_steps ? 0 : *c.detent_steps ? 1 : 2;
+                const int n = ((s + dir) % 3 + 3) % 3;
+                if (n == 0) c.detent_steps.reset();
+                else c.detent_steps = n == 1;
+            }
+            break;
+        case 6: {
+            if (reset) c.axis_max_rate_hz.reset();
+            else {
+                const SettingRow* r = setting_row("axis_turn.max_rate_hz");
+                const double v = c.axis_max_rate_hz.value_or(g.axis_turn.max_rate_hz) + dir * (r ? r->step : 5);
+                c.axis_max_rate_hz = std::clamp(v, r ? r->min : 1.0, r ? r->max : 100.0);
+            }
+            break;
+        }
+        default: break;
+        }
+    } else if (id >= kEncoderBase && id < kEncoderBase + static_cast<int>(std::size(kEncoderFields))) {
+        const auto& f = kEncoderFields[id - kEncoderBase];
+        auto& v = c.*(f.field);
+        if (reset) v.reset();
+        else if (const SettingRow* r = setting_row(f.key)) {
+            const double base = v.value_or(r->get(g));
+            const double next = std::round((base + dir * r->step) / r->step) * r->step;
+            v = std::clamp(next, r->min, r->max);
+        }
+    } else {
+        return res;
+    }
+    ProfileEntry a, b;
+    a.config = before;
+    b.config = e.config;
+    res.changed = profile_entry_text(a) != profile_entry_text(b);
+    res.rebuild = res.changed && e.config.ignore != ignore_before;
+    return res;
+}
+
+} // namespace vrknob

@@ -11,13 +11,13 @@
 | 3 | Spike B: OBJ8/ACF parser + `obj8dump`, checked against the C172 | ✅ done; verified in the sim (172 ms, 42/42 objects, 155 manipulators) |
 | 4 | Milestone 1 MVP (C172, desktop then VR) | ✅ done: gaze targeting, highlight/cross, lock, encoder actuation, info window, push-to-lock; smoke test passes in the sim (12/12) |
 | 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ✅ done: M2a–M2e; Zibo 737 stress test passed (buttons, axis input, example profile, `zibo_smoke.txt` 15/15) |
-| 6 | Milestone 5: M5a settings window, M5b control editor, M5d distribution (M5c sound dropped) | ▶ M5a ✅ verified in the sim; M5b (control editor) next |
+| 6 | Milestone 5: M5a settings window, M5b control editor, M5d distribution (M5c sound dropped) | ▶ M5a ✅; M5b (control editor) built, sim test pending |
 | 7+ | Milestone 3 (eye tracking: no eye-tracking headset yet), M4 MSFS | ⬜ / ⏸ |
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
-1. **User:** check the mesh/shell highlight on the Zibo right wiper (status log 2026-11-15, "Mesh/shell highlight bug fixed"); then go for M5b.
-2. **Claude:** M5b (control editor), on the user's go.
+1. **User:** test the control editor (status log 2026-11-15, "M5b control editor built"); `Log.txt` + the written `profiles/b738_4k.json` into `xp12_files/`.
+2. **Claude:** then M5d (release zip, version display, community profiles folder/guide).
 3. **User:** rerun `sim-tests/c172_smoke.txt` and `sim-tests/zibo_smoke.txt` after larger changes (regression check).
 
 ### Status log
@@ -628,6 +628,36 @@
   - **Fix:** `num()` in `obj_writer.cpp` writes fixed-point with up to 6 decimals and trims trailing zeros.
   - **Tests:** unit test of the number format; Zibo test that the animation lines of every control's highlight are free of exponent notation.
   - Rule added to CLAUDE.md.
+- **2026-11-15:** Highlights verified by the user (mesh/shell on the right wiper work). Go for M5b.
+- **2026-11-15:** **M5b control editor built** (91 tests pass, `./build.sh all` clean; not yet tested in the sim).
+  - **New profile key `swap`** (cw/ccw ↔ cw2/ccw2, applied before invert and bindings) in `plan_input` and `held_turn_command`; the info window shows `[swapped]`. The shipped Zibo profile now uses `swap` instead of six explicit command pairs (same behaviour; the profile test and `zibo_smoke.txt` still apply).
+  - **Core** (`core/control_editor.{h,cpp}`, profile writers in `profile.cpp`):
+    - `open_editor()` keys the entry like the template (control label + primary part's `match`). Per input it builds the choices: default (with what the model does), none, all 8 default bindings of the control, every command of every part, and anything typed in.
+    - Three pages:
+      - Inputs: 8 rows, `<` / `>` / default;
+      - Options: ignore, invert, swap, step and step2 (ladder 0.001 … 100), detent steps (global / on / off), axis max steps/s;
+      - Encoder: 9 overrides that start from the global value.
+    - Actions: type command, undo changes, remove entry, close.
+    - Profile writers: `parse_binding_text` / `binding_text` / `same_binding`, `profile_entry_text`, `config_is_default`, `upsert_profile_entry` (ordered JSON, replaces the entry with the same label + match + object, keeps its `_` notes, removes an entry that changes nothing, starts a new file if needed) and `remove_profile_entry`.
+    - Tests: binding round trips; upsert into new and existing files (key order, notes, removal); the Zibo MCP knob editor (choices, layout of all pages, every option, encoder override, input cycling, typed command); the saved entry selects the control again and swap puts heading on `cw`; undo / remove.
+  - **Plugin** (`xplane/src/editor_window.{h,cpp}`; drawing shared with the settings window in `ui_draw.cpp`):
+    - `vrknob/edit` / **Plugins > VRKnob > Edit looked-at control...** opens the editor on the locked control, else the focused one, else the last focused one. Pressing it again closes it.
+    - While open, the edited control is pinned as the focus (highlight, info window line `EDITING`, inputs go to it); the cross keeps showing the real gaze.
+    - Every change applies to the live control(s) at once (log `EDIT "<label>": {entry json}`). It is saved 1 s after the last click (`profile: saved entry …`), with a one-time `.json.bak` of the old file. Changing `ignore` rebuilds the cockpit after saving.
+    - Typed commands go through keyboard focus (Enter / numpad Enter = set, Esc = cancel, Backspace), are checked with `XPLMFindCommand`, and an unknown command is shown in the help line.
+    - On an aircraft change a pending save is written to the old aircraft's profile first, and the editor closes.
+  - **Test protocol (Zibo):**
+    1. Copy the new `dist/VRKnob/`. It replaces `profiles/b738_4k.json` with the swap version; back up your own edits first.
+    2. Look at the MCP heading knob, press `vrknob/edit` (bind it to a button), or use the menu.
+       - The editor shows "Bank Angle (profile entry)", with swap on under Options.
+       - Turn with the encoders while the editor is open: heading on `cw`.
+       - Options → swap off: `cw` now moves the bank angle.
+       - Swap on again.
+    3. Inputs page: on `push`, click `>` through the choices (none, bank angle / heading commands). Then select `push` and use **type command** (keyboard) with `laminar/B738/autopilot/heading_sync` + Enter. Push the button: the heading bug syncs to the current heading.
+    4. Encoder page: hold delay `+`. Options: step 2 on a command knob → 2 steps per click.
+    5. Another control, e.g. a switch nobody uses: Options → ignore on → after about 1 s it can no longer be targeted (cockpit rebuilt).
+    6. Close the editor. Check `profiles/b738_4k.json` (entries, notes kept) and `b738_4k.json.bak`. **Plugins > VRKnob > Reload**: the behaviour stays.
+    7. VR: open the editor with the laser; check hover, clicks and that it stays readable. Send `Log.txt` + `profiles/b738_4k.json`.
 
 ---
 
@@ -942,7 +972,7 @@ Split so that **target selection is tested in the sim before anything is actuate
     - **encoder acceleration**: fast spinning multiplies the step, with a configurable curve. Global default in Settings, per-control override.
 - **M3, eye tracking:** OpenXR API layer + 1€ filter. Virtual Desktop's runtime advertises `XR_EXT_eye_gaze_interaction`.
 - **M4, MSFS bridge:** on hold.
-- **M5, polish** (plan 2026-11-15 in the status log; M5a ▶ built): a settings file + UI for everything in `vrknob::Settings` (enable, mode, timeout, colours, highlight/cross on-off, concentric primary, moving parts occlude, cone, global smoothing/acceleration/repeat defaults, …), a profile editor (perhaps in the VR window: "invert this knob", "ignore this control"), sounds, community profiles, CI, macOS build.
+- **M5, polish** (plan 2026-11-15 in the status log; M5a ✅, M5b ▶ built): a settings file + UI for everything in `vrknob::Settings` (enable, mode, timeout, colours, highlight/cross on-off, concentric primary, moving parts occlude, cone, global smoothing/acceleration/repeat defaults, …), a profile editor (perhaps in the VR window: "invert this knob", "ignore this control"), sounds, community profiles, CI, macOS build.
 
 ## 9. Verification
 - **Host:** `./build.sh all` produces both plugins plus the PDB, and the tests pass. `obj8dump` on the C172 matches §4.

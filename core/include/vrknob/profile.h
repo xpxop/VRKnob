@@ -20,6 +20,8 @@
 // Per-control fields:
 //   "ignore": true            the control is not a gaze target
 //   "invert": true            swap cw/ccw (and cw2/ccw2)
+//   "swap": true              exchange the turn channels: cw/ccw act as cw2/ccw2 and vice versa
+//                             (e.g. heading on cw when the model puts it on the inner knob)
 //   "detent_steps": bool      levers with detents move detent to detent (default: settings)
 //   "axis_max_rate_hz": n     click rate at full stick deflection for this control (default: settings)
 //   "step": n, "step2": n     per click: dataref delta for value knobs/levers, or how many times a
@@ -67,6 +69,7 @@ struct InputBinding {
 struct ControlConfig {
     bool ignore = false;
     bool invert = false;
+    bool swap = false;          ///< cw/ccw <-> cw2/ccw2 (applied before invert and bindings)
     double step = 0, step2 = 0; ///< 0 = manipulator default
     std::array<InputBinding, 8> inputs{};
     /// Encoder overrides (unset = global setting).
@@ -92,6 +95,25 @@ struct Profile {
 /// Parses a profile. Problems are appended to `warnings`; bad entries are skipped, not fatal.
 /// Returns false only if the text is not valid JSON or not an object.
 bool parse_profile(std::string_view text, Profile& out, std::vector<std::string>& warnings);
+
+/// Binding <-> JSON text (the profile format of one input, e.g. `{"command": "sim/x"}`, `"none"`).
+bool parse_binding_text(std::string_view text, InputBinding& out, std::string& error);
+std::string binding_text(const InputBinding& b);
+bool same_binding(const InputBinding& a, const InputBinding& b);
+
+/// The JSON object of a profile entry: label, match, object and every field of `e.config` that
+/// differs from the default (bindings other than "default").
+std::string profile_entry_text(const ProfileEntry& e);
+/// True if the config changes nothing (no field differs from the default).
+bool config_is_default(const ControlConfig& c);
+
+/// Profile file text with the entry for (e.label, e.match, e.object) replaced by `e` (keys
+/// starting with "_" in the old entry are kept), or appended. If `e` changes nothing, the entry is
+/// removed instead. `text` may be empty or invalid (a new profile is started). Comments are lost.
+std::string upsert_profile_entry(std::string_view text, const ProfileEntry& e, const std::string& about);
+/// Profile file text without the entry for (label, match, object). nullopt if `text` is invalid.
+std::optional<std::string> remove_profile_entry(std::string_view text, const std::string& label,
+                                                const std::string& match, const std::string& object);
 
 /// "<type> <commands...> <datarefs...>", e.g. "command_knob sim/autopilot/heading_up sim/autopilot/heading_down".
 std::string manip_signature(const Manipulator& m);

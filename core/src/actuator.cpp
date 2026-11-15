@@ -198,6 +198,7 @@ std::string held_turn_command(const Control& c, const AircraftModel& model, Chan
                               ConcentricPrimary concentric, int gazed_part, int* part_out) {
     if (part_out) *part_out = -1;
     if (in != Input::Cw && in != Input::Ccw) return {};
+    if (c.config.swap) channel = channel == Channel::Primary ? Channel::Secondary : Channel::Primary;
     if (c.config.invert) in = in == Input::Cw ? Input::Ccw : Input::Cw;
     if (c.config.inputs[static_cast<std::size_t>(input_slot(channel, in))].kind != InputBinding::Kind::Default)
         return {}; // the profile decides
@@ -231,6 +232,7 @@ std::vector<Action> plan_input(const Control& c, const AircraftModel& model, Cha
     if (part_out) *part_out = -1;
     const ControlConfig& cfg = c.config;
     const bool turn = in == Input::Cw || in == Input::Ccw;
+    if (cfg.swap && turn) channel = channel == Channel::Primary ? Channel::Secondary : Channel::Primary;
     if (cfg.invert && turn) in = in == Input::Cw ? Input::Ccw : Input::Cw;
     const InputBinding& b = cfg.inputs[static_cast<std::size_t>(input_slot(channel, in))];
     const double step = channel == Channel::Primary ? cfg.step : cfg.step2;

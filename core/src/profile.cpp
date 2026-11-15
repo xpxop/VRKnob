@@ -7,6 +7,7 @@
 namespace vrknob {
 
 using nlohmann::json;
+using ojson = nlohmann::ordered_json; // writing: keep key order
 
 std::string manip_signature(const Manipulator& m) {
     std::string s = m.type_name;
@@ -80,7 +81,140 @@ bool parse_binding(const json& j, InputBinding& b, std::string& err) {
     return false;
 }
 
+ojson binding_json(const InputBinding& b) {
+    switch (b.kind) {
+    case InputBinding::Kind::Default: return "default";
+    case InputBinding::Kind::None: return "none";
+    case InputBinding::Kind::Command: return ojson{{"command", b.command}};
+    case InputBinding::Kind::Flip: return ojson{{"flip", b.dataref.to_string()}};
+    case InputBinding::Kind::Set: return ojson{{"dataref", b.dataref.to_string()}, {"set", b.value}};
+    case InputBinding::Kind::Toggle:
+        return ojson{{"dataref", b.dataref.to_string()}, {"toggle", ojson::array({b.v1, b.v2})}};
+    case InputBinding::Kind::Add: {
+        ojson j{{"dataref", b.dataref.to_string()}, {"add", b.value}};
+        if (b.min) j["min"] = *b.min;
+        if (b.max) j["max"] = *b.max;
+        if (b.wrap) j["wrap"] = true;
+        return j;
+    }
+    }
+    return "default";
+}
+
+/// Keys of an entry, in a stable order (bindings in slot order).
+ojson entry_json(const ProfileEntry& e) {
+    ojson j = ojson::object();
+    if (!e.label.empty()) j["label"] = e.label;
+    if (!e.match.empty()) j["match"] = e.match;
+    if (!e.object.empty()) j["object"] = e.object;
+    const ControlConfig& c = e.config;
+    if (c.ignore) j["ignore"] = true;
+    if (c.invert) j["invert"] = true;
+    if (c.swap) j["swap"] = true;
+    if (c.step > 0) j["step"] = c.step;
+    if (c.step2 > 0) j["step2"] = c.step2;
+    if (c.detent_steps) j["detent_steps"] = *c.detent_steps;
+    const std::pair<const char*, const std::optional<double>*> opts[] = {
+        {"axis_max_rate_hz", &c.axis_max_rate_hz}, {"bounce_max_s", &c.bounce_max_s},
+        {"bounce_ratio", &c.bounce_ratio},         {"reverse_window_s", &c.reverse_window_s},
+        {"accel_cutoff1_hz", &c.accel_cutoff1_hz}, {"accel_cutoff2_hz", &c.accel_cutoff2_hz},
+        {"accel_rate1_hz", &c.accel_rate1_hz},     {"accel_rate2_hz", &c.accel_rate2_hz},
+        {"hold_fast_s", &c.hold_fast_s},           {"hold_rate_hz", &c.hold_rate_hz}};
+    for (const auto& [k, v] : opts)
+        if (*v) j[k] = **v;
+    for (std::size_t i = 0; i < c.inputs.size(); ++i)
+        if (c.inputs[i].kind != InputBinding::Kind::Default) j[std::string(kInputSlotNames[i])] = binding_json(c.inputs[i]);
+    return j;
+}
+
+bool same_key(const ojson& j, const std::string& label, const std::string& match, const std::string& object) {
+    auto str = [&](const char* k) { return j.contains(k) && j[k].is_string() ? j[k].get<std::string>() : std::string(); };
+    return j.is_object() && str("label") == label && str("match") == match && str("object") == object;
+}
+
 } // namespace
+
+bool parse_binding_text(std::string_view text, InputBinding& out, std::string& error) {
+    const json j = json::parse(text, nullptr, false, true);
+    if (j.is_discarded()) {
+        error = "not valid JSON";
+        return false;
+    }
+    InputBinding b;
+    if (!parse_binding(j, b, error)) return false;
+    out = b;
+    return true;
+}
+
+std::string binding_text(const InputBinding& b) {
+    const ojson j = binding_json(b);
+    return j.dump();
+}
+
+bool same_binding(const InputBinding& a, const InputBinding& b) {
+    if (a.kind != b.kind) return false;
+    switch (a.kind) {
+    case InputBinding::Kind::Default:
+    case InputBinding::Kind::None: return true;
+    case InputBinding::Kind::Command: return a.command == b.command;
+    case InputBinding::Kind::Flip: return a.dataref == b.dataref;
+    case InputBinding::Kind::Set: return a.dataref == b.dataref && a.value == b.value;
+    case InputBinding::Kind::Toggle: return a.dataref == b.dataref && a.v1 == b.v1 && a.v2 == b.v2;
+    case InputBinding::Kind::Add:
+        return a.dataref == b.dataref && a.value == b.value && a.min == b.min && a.max == b.max && a.wrap == b.wrap;
+    }
+    return false;
+}
+
+bool config_is_default(const ControlConfig& c) {
+    ProfileEntry e;
+    e.config = c;
+    return entry_json(e).empty();
+}
+
+std::string profile_entry_text(const ProfileEntry& e) { return entry_json(e).dump(); }
+
+std::string upsert_profile_entry(std::string_view text, const ProfileEntry& e, const std::string& about) {
+    ojson root = ojson::parse(text, nullptr, false, true);
+    if (root.is_discarded() || !root.is_object()) {
+        root = ojson::object();
+        root["_about"] = about;
+        root["version"] = 1;
+    }
+    if (!root.contains("controls") || !root["controls"].is_array()) root["controls"] = ojson::array();
+    ojson& list = root["controls"];
+    const ojson fresh = entry_json(e);
+    const bool keep = !config_is_default(e.config);
+    bool done = false;
+    for (std::size_t i = 0; i < list.size(); ++i) {
+        if (!same_key(list[i], e.label, e.match, e.object)) continue;
+        if (!keep) {
+            list.erase(i);
+        } else {
+            ojson merged = ojson::object();
+            for (const auto& [k, v] : list[i].items())
+                if (k.starts_with("_")) merged[k] = v; // notes stay
+            for (const auto& [k, v] : fresh.items()) merged[k] = v;
+            list[i] = merged;
+        }
+        done = true;
+        break;
+    }
+    if (!done && keep) list.push_back(fresh);
+    return root.dump(2) + "\n";
+}
+
+std::optional<std::string> remove_profile_entry(std::string_view text, const std::string& label,
+                                                const std::string& match, const std::string& object) {
+    ojson root = ojson::parse(text, nullptr, false, true);
+    if (root.is_discarded() || !root.is_object()) return std::nullopt;
+    if (root.contains("controls") && root["controls"].is_array()) {
+        ojson& list = root["controls"];
+        for (std::size_t i = list.size(); i-- > 0;)
+            if (same_key(list[i], label, match, object)) list.erase(i);
+    }
+    return root.dump(2) + "\n";
+}
 
 static std::optional<double>* encoder_field(ControlConfig& c, std::string_view key) {
     if (key == "accel_cutoff1_hz") return &c.accel_cutoff1_hz;
@@ -129,9 +263,9 @@ bool parse_profile(std::string_view text, Profile& out, std::vector<std::string>
             } else if (key == "detent_steps") {
                 if (!v.is_boolean()) err = "must be true or false";
                 else e.config.detent_steps = v.get<bool>();
-            } else if (key == "ignore" || key == "invert") {
+            } else if (key == "ignore" || key == "invert" || key == "swap") {
                 if (!v.is_boolean()) err = "must be true or false";
-                else (key == "ignore" ? e.config.ignore : e.config.invert) = v.get<bool>();
+                else (key == "ignore" ? e.config.ignore : key == "invert" ? e.config.invert : e.config.swap) = v.get<bool>();
             } else if (auto* field = encoder_field(e.config, key)) {
                 if (!v.is_number() || v.get<double>() < 0) err = "must be a number >= 0";
                 else *field = v.get<double>();

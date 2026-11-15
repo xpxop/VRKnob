@@ -1,6 +1,7 @@
 #include "settings_window.h"
 
 #include "log.h"
+#include "ui_draw.h"
 
 #include <XPLMGraphics.h>
 #include <XPLMUtilities.h>
@@ -70,42 +71,10 @@ void SettingsWindow::local(int x, int y, int& lx, int& ly) const {
 
 void SettingsWindow::draw_cb(XPLMWindowID id, void* refcon) {
     auto* self = static_cast<SettingsWindow*>(refcon);
-    XPLMSetGraphicsState(0, 0, 0, 0, 1, 1, 0);
     int l = 0, t = 0, r = 0, b = 0;
     XPLMGetWindowGeometry(id, &l, &t, &r, &b);
     self->items_ = settings_page(self->settings_, self->group_, self->hover_row_);
-    int font_h = 10;
-    XPLMGetFontDimensions(xplmFont_Proportional, nullptr, &font_h, nullptr);
-    static constexpr std::array<float, 3> white{1, 1, 1}, grey{0.75f, 0.75f, 0.75f}, blue{0.55f, 0.8f, 1.0f},
-        yellow{1.0f, 0.9f, 0.3f}, dim{0.6f, 0.6f, 0.6f};
-    for (std::size_t i = 0; i < self->items_.size(); ++i) {
-        const UiItem& it = self->items_[i];
-        const int x0 = l + it.rect.l, x1 = l + it.rect.r, y0 = t - it.rect.t, y1 = t - it.rect.b;
-        const bool hover = static_cast<int>(i) == self->hover_item_ && it.clickable();
-        if (it.clickable()) {
-            XPLMDrawTranslucentDarkBox(x0, y0, x1, y1);
-            if (hover || (it.kind == UiItem::Kind::Tab && it.active)) XPLMDrawTranslucentDarkBox(x0, y0, x1, y1);
-        }
-        const std::array<float, 3>* color = &white;
-        switch (it.kind) {
-        case UiItem::Kind::Tab: color = it.active ? &blue : &grey; break;
-        case UiItem::Kind::Label: color = &white; break;
-        case UiItem::Kind::Value: color = it.active ? &blue : &grey; break;
-        case UiItem::Kind::Help: color = &dim; break;
-        default: color = &white; break;
-        }
-        if (hover) color = &yellow;
-        std::string text = it.text;
-        const bool centre = it.kind != UiItem::Kind::Label && it.kind != UiItem::Kind::Help;
-        int x = x0 + 4;
-        if (centre) {
-            const int w = static_cast<int>(
-                XPLMMeasureString(xplmFont_Proportional, text.c_str(), static_cast<int>(text.size())));
-            x = (x0 + x1 - w) / 2;
-        }
-        const int y = (y0 + y1 - font_h) / 2 + 2;
-        XPLMDrawString(const_cast<float*>(color->data()), x, y, text.data(), nullptr, xplmFont_Proportional);
-    }
+    draw_ui_items(self->items_, l, t, self->hover_item_);
 }
 
 void SettingsWindow::apply(const ClickResult& r) {

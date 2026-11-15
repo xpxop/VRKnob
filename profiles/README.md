@@ -15,9 +15,28 @@ template itself is a valid profile that changes nothing.
 **Shipped examples:**
 - `Cessna_172SP.json` (Laminar C172): push flips the rocker switches; one ignored hotspot.
 - `b738_4k.json` (Zibo 737-800; copy it to `b738.json` for `b738.acf`): on concentric knobs whose
-  outer ring is a selector, the value you turn often moves to `cw`/`ccw` and the selector to
-  `cw2`/`ccw2`. That applies to MCP heading (bank angle on `cw2`), Capt/FO baro (IN/HPA on `cw2`)
-  and Capt/FO minimums (RADIO/BARO on `cw2`). It also ignores the two grab handles.
+  outer ring is a selector, `"swap": true` moves the value you turn often to `cw`/`ccw` and the
+  selector to `cw2`/`ccw2`. That applies to MCP heading (bank angle on `cw2`), Capt/FO baro (IN/HPA
+  on `cw2`) and Capt/FO minimums (RADIO/BARO on `cw2`). It also ignores the two grab handles.
+
+**Control editor (in the sim):** look at a control and press a button bound to `vrknob/edit`
+(or **Plugins > VRKnob > Edit looked-at control...**, which takes the control you looked at last).
+The editor window works with the VR controller laser and the mouse; the edited control stays in
+focus and highlighted while it is open, so you can try every change with your encoders at once.
+- **Inputs:** the 8 inputs. `<` `>` step through: default (shown with what the model does), none,
+  every action the model offers for this control (its commands in both directions, dataref steps,
+  toggles), and commands you typed. `default` resets the input. **type command** + keyboard sets
+  the selected input (`>` marker) to any X-Plane command (checked before it is accepted).
+- **Options:** ignore, invert, swap, step, step2, detent steps, axis max steps/s.
+- **Encoder:** per-control encoder overrides ("global (…)" = not overridden).
+- **undo changes** returns to the state when the editor opened, **remove entry** to the model's
+  defaults.
+
+Changes are saved into `profiles/<aircraft>.json` one second after the last click (entry keyed by
+`label` + `match`, as in the template; notes `_…` in that entry are kept; an entry that changes
+nothing is removed). Before the first save VRKnob copies your file to `<aircraft>.json.bak`, because
+the editor rewrites the file (comments are lost, the layout changes). Close with `vrknob/edit`, the
+**close** button or the window's close box.
 
 **Careful:** copying a new `dist/VRKnob/` over your installation replaces the shipped example
 profiles in this folder; keep your own edits under a different name or back them up.
@@ -50,6 +69,7 @@ Per-control fields:
 | `detent_steps` | `false`: a lever with detents (e.g. flaps) moves in fixed steps instead of detent to detent |
 | `axis_max_rate_hz` | click rate at full stick deflection for this control (joystick axis input) |
 | `invert` | `true`: swap cw/ccw (and cw2/ccw2) |
+| `swap` | `true`: exchange the turn channels: `cw`/`ccw` act as `cw2`/`ccw2` and vice versa (applied first; bindings of `cw2` then apply to the physical `cw`) |
 | `step`, `step2` | per click: value delta for value knobs/levers, or how many times a command runs for command knobs (primary / secondary channel) |
 | `cw` `ccw` `cw2` `ccw2` `push` `pull` `push_left` `push_right` | input binding (below); `push2` is an older name of `pull` |
 | `accel_cutoff1_hz`, `accel_cutoff2_hz`, `accel_rate1_hz`, `accel_rate2_hz` | encoder acceleration for this control (see below; `accel_cutoff1_hz: 0` = off) |

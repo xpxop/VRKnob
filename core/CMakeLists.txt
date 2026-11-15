@@ -27,6 +27,7 @@ add_library(vrknob_core STATIC
     src/profile.cpp
     src/settings_io.cpp
     src/settings_ui.cpp
+    src/control_editor.cpp
     src/encoder.cpp
     src/vrconfig.cpp
     src/axis.cpp)
