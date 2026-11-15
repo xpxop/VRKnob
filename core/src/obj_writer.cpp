@@ -88,12 +88,12 @@ std::string anim_op_text(const AnimOp& op) {
 }
 
 std::string make_obj8_animated(const std::vector<AnimatedGroup>& groups, const std::vector<UV>& uvs,
-                               const std::string& texture, const std::string& variant_dataref) {
+                               const std::string& texture, const std::string& variant_dataref,
+                               const std::string& header) {
     std::size_t per_variant = 0;
     for (const auto& g : groups) per_variant += g.tris.size() * 3;
     const std::size_t n = per_variant * uvs.size();
-    std::string s =
-        std::format("I\n800\nOBJ\n\nTEXTURE {}\nPOINT_COUNTS {} 0 0 {}\n\n", texture, n, n);
+    std::string s = std::format("I\n800\nOBJ\n\nTEXTURE {}\n{}POINT_COUNTS {} 0 0 {}\n\n", texture, header, n, n);
     for (const UV& uv : uvs)
         for (const auto& g : groups)
             for (const auto& t : g.tris) {

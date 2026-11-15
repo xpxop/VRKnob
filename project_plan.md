@@ -15,7 +15,7 @@
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
-1. **User:** M2c in-sim test (status log 2026-11-15, "M2c built", protocol) and `Log.txt` into `xp12_files/`.
+1. **User:** install the current `dist/VRKnob/` (it contains M2c and the glass fix) and repeat the M2c protocol plus a transparency check. The log must show `moving parts: 19 dynamic parts …`; send `Log.txt`.
 2. **Claude:** then M2d (remaining manipulator types, detents, vrconfig hints).
 2. **User:** rerun `sim-tests/c172_smoke.txt` after larger changes (regression check).
 
@@ -371,6 +371,10 @@
     4. **Elevator trim wheel, fuel selector, parking brake, doors:** the highlight follows.
     5. Look at one of the timer buttons (elapsed reset / start-stop): they exist only in the matching timer mode.
     6. Send `Log.txt` and any visual oddities: a highlight that doesn't follow, or one that sits in the wrong place.
+- **2026-11-15:** User feedback on M2c: "moving works well, everything as expected", but the **highlight is not transparent**: it looks darker, you can't see through it, and in sunlight it is nearly white.
+  - **Cause:** X-Plane 12 draws an object as an opaque lit surface unless it is marked as glass. Laminar's translucent C172 objects (`glass_inn/out.obj`) use the header directive `BLEND_GLASS`. Our highlights had none, so alpha only darkened them, and sunlight lit them up.
+  - **Fix:** highlight objects now get `BLEND_GLASS` + `GLOBAL_specular 0` (`kGlassHeader`). New setting `highlight_blend` = `"glass"` (default) | `"plain"`, so both can be compared without a rebuild. Whether `BLEND_GLASS` works for plugin instances (not aircraft objects) is to be verified in the sim. 66 tests pass.
+  - **Note:** the `Log.txt` that came with this feedback is **not from an M2c build**: no `moving parts:` line, `GAZE` without the moving-parts timing, 124 controls / 1,710 hotspot triangles as before M2c, and only the heading bug was operated. The log file is from 13:06; the M2c `dist/` was rebuilt at 13:22. The M2c behaviour therefore still needs a log from the current build.
 
 ---
 

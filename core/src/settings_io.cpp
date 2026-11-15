@@ -93,6 +93,8 @@ const std::vector<std::pair<const char*, Field>>& fields() {
         {"hold_rate_hz", plain(&Settings::hold_rate_hz)},
         {"encoder_trace", plain(&Settings::encoder_trace)},
         {"highlight", plain(&Settings::highlight)},
+        {"highlight_blend", choice(&Settings::highlight_blend, {{HighlightBlend::Glass, "glass"},
+                                                                {HighlightBlend::Plain, "plain"}})},
         {"focus_color", color(&Settings::focus_color)},
         {"locked_color", color(&Settings::locked_color)},
         {"cross", plain(&Settings::cross)},

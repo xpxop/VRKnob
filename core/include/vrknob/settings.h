@@ -14,6 +14,12 @@ enum class EncoderPreset {
     TcaBoeing, ///< Thrustmaster TCA Quadrant Boeing AP knob (bounces; fast turns = long press)
 };
 
+/// How highlight objects are drawn.
+enum class HighlightBlend {
+    Glass, ///< see-through (BLEND_GLASS, no specular), like the aircraft's own glass
+    Plain, ///< ordinary object (X-Plane 12 draws it solid; alpha only darkens it)
+};
+
 enum class TargetingMode {
     Always,     ///< gaze targeting runs whenever the feature is enabled
     PushToLock, ///< targeting only while vrknob/hold is held; release locks the focused control
@@ -64,6 +70,7 @@ struct Settings {
 
     // Visual feedback
     bool highlight = true;
+    HighlightBlend highlight_blend = HighlightBlend::Glass;
     // Faint "blue glass" (user request 2026-11-15): the knob and its animation must stay easy to
     // see. The shell is double-sided, so the eye looks through two layers: alpha a appears as
     // about 1 - (1 - a)^2 (0.15 -> ~28 %, 0.22 -> ~39 %).

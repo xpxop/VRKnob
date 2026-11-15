@@ -42,8 +42,14 @@ struct AnimatedGroup {
     std::vector<AnimOp> chain;
     std::vector<Triangle> tris;
 };
+/// `header` = extra header lines after TEXTURE (e.g. kGlassHeader).
 std::string make_obj8_animated(const std::vector<AnimatedGroup>& groups, const std::vector<UV>& uvs,
-                               const std::string& texture, const std::string& variant_dataref);
+                               const std::string& texture, const std::string& variant_dataref,
+                               const std::string& header = {});
+
+/// Header for see-through overlays. X-Plane 12 draws objects as solid surfaces unless they are
+/// marked like Laminar's cockpit glass (BLEND_GLASS); no specular so sunlight doesn't turn them white.
+inline constexpr const char* kGlassHeader = "BLEND_GLASS\nGLOBAL_specular 0\n";
 
 /// The OBJ8 lines for one animation op (ANIM_trans/rotate[_begin/_key/_end], ANIM_hide/show).
 std::string anim_op_text(const AnimOp& op);

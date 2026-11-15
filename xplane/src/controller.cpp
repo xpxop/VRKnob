@@ -187,8 +187,9 @@ Prepared prepare(int generation, std::shared_ptr<const AircraftModel> model,
     for (std::size_t i = 0; i < cp->controls.size() && ok; ++i) {
         const auto groups = highlight_groups(*cp, *model, i, 1.1, 0.002);
         if (groups.empty()) continue;
-        const std::string text = make_obj8_animated(groups, {palette_uv(kFocusCell), palette_uv(kLockedCell)},
-                                                    "palette.png", kVariantRef);
+        const std::string text = make_obj8_animated(
+            groups, {palette_uv(kFocusCell), palette_uv(kLockedCell)}, "palette.png", kVariantRef,
+            settings.highlight_blend == HighlightBlend::Glass ? kGlassHeader : "");
         const std::string name = std::format("c{}.obj", i);
         ok = write(name, text.data(), text.size());
         p.highlight_files[i] = name;
