@@ -11,13 +11,13 @@
 | 3 | Spike B: OBJ8/ACF parser + `obj8dump`, checked against the C172 | ✅ done; verified in the sim (172 ms, 42/42 objects, 155 manipulators) |
 | 4 | Milestone 1 MVP (C172, desktop then VR) | ✅ done: gaze targeting, highlight/cross, lock, encoder actuation, info window, push-to-lock; smoke test passes in the sim (12/12) |
 | 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ✅ done: M2a–M2e; Zibo 737 stress test passed (buttons, axis input, example profile, `zibo_smoke.txt` 15/15) |
-| 6 | Milestone 5: M5a settings window, M5b control editor, M5d distribution (M5c sound dropped) | ▶ M5a ✅; M5b control editor ✅; control list ✅; ignore/activate all built, test pending; control grouping proposed |
+| 6 | Milestone 5: M5a settings window, M5b control editor, M5d distribution (M5c sound dropped) | ▶ M5a ✅; M5b control editor ✅; control list ✅; ignore/activate all + control groups built, sim test pending |
 | 7+ | Milestone 3 (eye tracking: no eye-tracking headset yet), M4 MSFS | ⬜ / ⏸ |
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
-1. **User:** test ignore all / activate all; decide on the grouping proposal (status log 2026-11-15, "Control grouping research").
-2. **Claude:** grouping (if wanted), then M5d (release zip, version display, community profiles folder/guide).
+1. **User:** test ignore/activate all and the groups (status log 2026-11-15, "Control groups built"); `Log.txt` + `profiles/b738_4k.json` into `xp12_files/`.
+2. **Claude:** then M5d (release zip, version display, community profiles folder/guide).
 3. **User:** rerun `sim-tests/c172_smoke.txt` and `sim-tests/zibo_smoke.txt` after larger changes (regression check).
 
 ### Status log
@@ -702,6 +702,39 @@
     - Groups computed at load (core, unit-tested, works for any aircraft).
     - Renaming and moving controls between groups in the profile (`"groups"` section) via the editor.
 
+- **2026-11-15:** **Grouping approved** (user: go ahead as proposed; three-part header "Area | Side | Name").
+- **2026-11-15:** **Control groups built** (96 tests pass, `./build.sh all` clean; not yet tested in the sim).
+  - **Core** (`core/groups.{h,cpp}`; computed at the end of `build_cockpit`, on the worker thread, ~17 ms in a debug build for the Zibo):
+    - `compute_groups()`:
+      - per control, a ray from the eye through the control finds the visible object behind it and that surface's normal (`RayHit` now carries the triangle index);
+      - single-linkage clusters (≤ 6 cm, same object behind); groups of 1–2 join a group within 12 cm, else "Other" of their area/side;
+      - area from the averaged surface normal turned to the eye: n.y < −0.35 Overhead; |n.x| > 0.6 Side; n.y > 0.55 Pedestal; else Glareshield (elevation > −14°) or Main panel; without a surface, from the elevation;
+      - side from x vs max(0.08 m, 25 % of the eye's x offset);
+      - name: label words (≥ max(2, n/3), at most 2, stop words removed), else the command token (fmc1), else the command folder (autopilot), else the object name;
+      - sorted by area, side, name ("Other" last); duplicate titles get " 2".
+    - `apply_groups()` applies renames (`Profile::group_names`, by automatic title) and per-control `group` overrides (a title or a new name, created in the control's own area/side). It drops empty groups and sorts members by label.
+    - Profile: root `group_names`; per-control key `group` (parse and write); `set_group_name()` writer.
+    - Zibo result: 62 groups, e.g. FMC1 (73) / FMC2 (70), Autopilot = MCP (47, incl. the old-MCP duplicates), CAPT EFIS / FO EFIS, IRS Keypad, Fuel Pump, Generator, Window Heat, Bleed, GPWS, Captain Chrono, MFD. Weak names: hidden MMR keypad and lights → object name.
+    - C172 result: 18 groups (G430N1, G430N2, Transponder Code, Autopilot Follow, Audible = audio panel, ADF Frequency, …).
+  - **List** (`control_editor`): 5th tab **Groups** (`ListFilter::Groups`, `list_rows()`).
+    - Header row: `[open|close]` "Area | Side | Name (n, k ign.)" `[rename] [ignore all] [activate all]` (more than 20: second click; per-group arming).
+    - Members are indented under open groups; a search opens all groups with matches.
+    - `ListClick` carries group and text.
+  - **Editor:** Options row **Group** cycles automatic → all groups → automatic and is stored as `group`.
+  - **Plugin:**
+    - Rename by keyboard in the list window (pre-filled; Enter = save, Esc = cancel; empty = automatic name). It applies at once (`apply_groups`) and writes `group_names` via the new `write_profile()` (shared with the entry saves, one-time `.bak`). Groups created by a control's `group` can't be renamed (log).
+    - Group ignore/activate use the batch path.
+    - `apply_entry()` regroups after edits.
+  - `obj8dump --groups` now prints the computed groups.
+  - Tests: C172 and Zibo partition (each control in exactly one group, unique titles) and the expected groups; rename; move by title and by new name; profile round trip with `group_names` + `group`; list view (headers, open, layout, search, group arming, rename); editor Group row.
+  - **Test protocol (Zibo):**
+    1. Copy `dist/VRKnob/`. **Edit all controls…** → **Groups** tab: about 62 headers ("Overhead | Captain | …" first).
+    2. Open "Pedestal | Captain | FMC1": its keys are indented below.
+    3. **rename** → type "CDU left" → Enter: the header changes and `profiles/b738_4k.json` gets `group_names`.
+    4. **ignore all** on FMC2 → "sure? 70" → click again: the FMC2 keys can't be targeted any more. Then **activate all**.
+    5. Search "efis" on the Groups tab: only the EFIS groups, opened.
+    6. Editor of any control → Options → Group `>`: the control moves to that group in the list. `default` puts it back.
+    7. Also test the top **ignore all / activate all** from the previous step (search "wiper"). VR: laser and readability. Send `Log.txt` + `profiles/b738_4k.json`.
 ---
 
 ## 1. Goal

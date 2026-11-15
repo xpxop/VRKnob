@@ -444,6 +444,8 @@ Cockpit build_cockpit(const AircraftModel& model, const ValueFn& values, const S
     for (std::size_t i = 0; i < cp.dynamic_refs.size(); ++i) cp.dynamic_values[i] = values(cp.dynamic_refs[i]);
     rebuild_dynamic_tris(cp);
     cp.scene = TriangleBvh(std::move(scene_tris), std::move(scene_ids));
+    compute_groups(cp, model);
+    apply_groups(cp, profile ? profile->group_names : std::map<std::string, std::string>{});
     return cp;
 }
 

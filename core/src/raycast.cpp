@@ -144,7 +144,7 @@ std::optional<RayHit> TriangleBvh::raycast(const Ray& ray, double max_t) const {
                 const auto t = intersect(ray, tris_[i]);
                 if (t && *t < best_t) {
                     best_t = *t;
-                    best = RayHit{*t, ids_[i]};
+                    best = RayHit{*t, ids_[i], static_cast<std::uint32_t>(i)};
                 }
             }
         } else if (sp + 2 <= stack.size()) {

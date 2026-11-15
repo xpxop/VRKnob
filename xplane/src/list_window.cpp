@@ -76,6 +76,7 @@ void ListWindow::local(int x, int y, int& lx, int& ly) const {
 
 void ListWindow::stop_typing() {
     typing_ = false;
+    rename_group_ = -1;
     XPLMTakeKeyboardFocus(nullptr);
 }
 
@@ -91,8 +92,10 @@ void ListWindow::draw_cb(XPLMWindowID id, void* refcon) {
                        xplmFont_Proportional);
         return;
     }
-    const std::string search = self->typing_ ? self->list_.search + "_   (Enter = done, Esc = clear)"
-                                             : self->list_.search;
+    std::string search;
+    if (self->typing_ && self->rename_group_ >= 0) search = "rename: " + self->rename_buffer_ + "_  (Enter/Esc)";
+    else if (self->typing_) search = "search: " + self->list_.search + "_  (Enter/Esc)";
+    else if (!self->list_.search.empty()) search = "search: " + self->list_.search;
     self->items_ = control_list_page(*cp, self->list_, search);
     draw_ui_items(self->items_, l, t, self->hover_item_);
 }
@@ -104,12 +107,18 @@ int ListWindow::click_cb(XPLMWindowID, int x, int y, XPLMMouseStatus status, voi
     if (!cp) return 1;
     int lx = 0, ly = 0;
     self->local(x, y, lx, ly);
-    const auto items = control_list_page(*cp, self->list_, self->list_.search);
+    if (self->typing_) self->stop_typing(); // a click ends typing (rename: cancelled)
+    const auto items = control_list_page(*cp, self->list_, {});
     const int i = hit_item(items, lx, ly);
     if (i < 0) return 1;
     const ListClick r = click_list(self->list_, *cp, items[static_cast<std::size_t>(i)]);
     if (r.action == ListAction::Search) {
         self->typing_ = true;
+        XPLMTakeKeyboardFocus(self->window_);
+    } else if (r.action == ListAction::GroupRename) {
+        self->typing_ = true;
+        self->rename_group_ = r.group;
+        self->rename_buffer_ = r.text;
         XPLMTakeKeyboardFocus(self->window_);
     } else if (r.action == ListAction::Close) {
         self->close();
@@ -142,6 +151,24 @@ void ListWindow::key_cb(XPLMWindowID, char key, XPLMKeyFlags flags, char vkey, v
     }
     if (!self->typing_ || !(flags & xplm_DownFlag)) return;
     const auto vk = static_cast<unsigned char>(vkey);
+    if (self->rename_group_ >= 0) { // group name
+        auto& b = self->rename_buffer_;
+        if (vk == XPLM_VK_RETURN || vk == XPLM_VK_ENTER || vk == XPLM_VK_NUMPAD_ENT) {
+            ListClick r;
+            r.action = ListAction::GroupRename;
+            r.group = self->rename_group_;
+            r.text = b;
+            self->stop_typing();
+            self->on_action_(r);
+        } else if (vk == XPLM_VK_ESCAPE) {
+            self->stop_typing();
+        } else if (vk == XPLM_VK_BACK) {
+            if (!b.empty()) b.pop_back();
+        } else if (key >= 32 && key < 127 && key != '|' && b.size() < 40) {
+            b += key;
+        }
+        return;
+    }
     auto& s = self->list_.search;
     if (vk == XPLM_VK_RETURN || vk == XPLM_VK_ENTER || vk == XPLM_VK_NUMPAD_ENT) {
         self->stop_typing();

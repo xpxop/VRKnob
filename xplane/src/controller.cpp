@@ -405,6 +405,8 @@ struct Controller::Impl {
     void apply_entry(const ProfileEntry& entry, bool rebuild, bool quiet = false);
     void on_list_action(const ListClick& r);
     void save_profile_entry();
+    /// Reads, changes and writes profiles/<acf>.json (one-time .bak of the old file).
+    bool write_profile(const std::function<std::string(const std::string&, const std::string&)>& change);
     void check_profile_refs();
     void create_window();
     void place_window(bool vr);
@@ -1347,7 +1349,10 @@ void Controller::Impl::apply_entry(const ProfileEntry& entry, bool rebuild, bool
                 c.config.from_profile = !config_is_default(entry.config);
                 ++n;
             }
-    if (!quiet) log("EDIT \"{}\": {} ({} control{})", entry.label, profile_entry_text(entry), n, n == 1 ? "" : "s");
+    if (!quiet) {
+        log("EDIT \"{}\": {} ({} control{})", entry.label, profile_entry_text(entry), n, n == 1 ? "" : "s");
+        if (cockpit) apply_groups(*cockpit, cockpit->group_names); // "group" may have changed
+    }
     auto same = [&](const ProfileEntry& e) {
         return e.label == entry.label && e.match == entry.match && e.object == entry.object;
     };
@@ -1359,8 +1364,27 @@ void Controller::Impl::apply_entry(const ProfileEntry& entry, bool rebuild, bool
 
 void Controller::Impl::on_list_action(const ListClick& r) {
     if (!cockpit || !model) return;
-    if (r.action == ListAction::IgnoreAll || r.action == ListAction::ActivateAll) {
-        const bool ignore = r.action == ListAction::IgnoreAll;
+    if (r.action == ListAction::GroupRename) {
+        if (r.group < 0 || static_cast<std::size_t>(r.group) >= cockpit->groups.size()) return;
+        const ControlGroup& g = cockpit->groups[static_cast<std::size_t>(r.group)];
+        if (g.auto_title.empty()) {
+            log("EDIT group \"{}\": created by a control's \"group\" setting; rename it there", g.title());
+            return;
+        }
+        const std::string auto_title = g.auto_title, name = r.text;
+        auto names = cockpit->group_names;
+        if (name.empty() || name == auto_title) names.erase(auto_title);
+        else names[auto_title] = name;
+        apply_groups(*cockpit, names);
+        write_profile([&](const std::string& text, const std::string& about) {
+            return set_group_name(text, auto_title, name, about);
+        });
+        log("EDIT group \"{}\" renamed to \"{}\"", auto_title, name);
+        return;
+    }
+    if (r.action == ListAction::IgnoreAll || r.action == ListAction::ActivateAll ||
+        r.action == ListAction::GroupIgnoreAll || r.action == ListAction::GroupActivateAll) {
+        const bool ignore = r.action == ListAction::IgnoreAll || r.action == ListAction::GroupIgnoreAll;
         for (int c : r.controls) {
             ProfileEntry e = control_entry(*cockpit, c);
             e.config.ignore = ignore;
@@ -1396,6 +1420,20 @@ void Controller::Impl::on_list_action(const ListClick& r) {
 
 void Controller::Impl::save_profile_entry() {
     if (pending_entries.empty() || !last_model) return;
+    if (write_profile([&](const std::string& text, const std::string& about) {
+            return upsert_profile_entries(text, pending_entries, about);
+        }))
+        log("profile: saved {} entr{}", pending_entries.size(), pending_entries.size() == 1 ? "y" : "ies");
+    pending_entries.clear();
+    if (profile_rebuild) {
+        profile_rebuild = false;
+        if (!pending_model) pending_model = last_model; // "ignore" changes the gaze targets
+    }
+}
+
+bool Controller::Impl::write_profile(
+    const std::function<std::string(const std::string&, const std::string&)>& change) {
+    if (!last_model) return false;
     const std::string stem = last_model->acf_path.stem().string();
     const fs::path path = plugin_dir / "profiles" / (stem + ".json");
     std::error_code ec;
@@ -1405,19 +1443,17 @@ void Controller::Impl::save_profile_entry() {
         const fs::path bak = fs::path(path.string() + ".bak");
         if (!fs::exists(bak, ec)) fs::copy_file(path, bak, ec);
     }
-    std::string text = old ? *old : std::string();
     const std::string about =
         "VRKnob profile for " + last_model->acf_path.filename().string() + ", edited in the sim. See profiles/README.md.";
-    text = upsert_profile_entries(text, pending_entries, about);
+    const std::string text = change(old ? *old : std::string(), about);
     std::ofstream out(path, std::ios::binary);
     out << text;
-    if (out) log("profile: saved {} entr{} in {}", pending_entries.size(), pending_entries.size() == 1 ? "y" : "ies", path.string());
-    else log("profile: cannot write {}", path.string());
-    pending_entries.clear();
-    if (profile_rebuild) {
-        profile_rebuild = false;
-        if (!pending_model) pending_model = last_model; // "ignore" changes the gaze targets
+    if (!out) {
+        log("profile: cannot write {}", path.string());
+        return false;
     }
+    log("profile: wrote {}", path.string());
+    return true;
 }
 
 void Controller::Impl::check_profile_refs() {

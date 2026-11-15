@@ -43,6 +43,26 @@ now), **Customized** (has a profile entry) or **Ignored**; **search** filters by
 - **active / ignored**: toggles `ignore`;
 - the name (blue = customized, "(hidden)" = currently hidden by the aircraft).
 
+**Groups** tab: the controls grouped by panel, with headers "Area | Side | Name" (e.g.
+"Pedestal | Captain | FMC1 (73)"), computed automatically for every aircraft:
+- panel = controls close together with the same visible object behind them (most aircraft authors
+  model panels and instruments as separate objects);
+- area = Overhead / Glareshield / Main panel / Pedestal / Side, from the direction the panel surface
+  faces; side = Captain / Centre / F/O; name = common words of the labels, else a shared command
+  name (FMC1, Autopilot), else the object's file name.
+
+Per header: **open/close**, **rename** (keyboard; Enter = save, Esc = cancel; an empty name restores
+the automatic one), **ignore all** / **activate all** for that group (more than 20 controls: second
+click confirms). A search opens every group with a match. The automatic names are not always good
+("738_cockpit_pdstl"): rename them. Renames are stored at the profile's root, by automatic title:
+
+```json
+"group_names": { "Pedestal | Captain | FMC1": "CDU left" }
+```
+
+To move a single control into another group, use the control editor (Options > Group, cycles through
+the groups; "default" = automatic); it is stored as `"group"` in the control's entry.
+
 **ignore all** / **activate all** (top line) act on exactly the controls the list shows right now
 (tab + search), e.g. search "fmc", then "ignore all" ignores only those. With more than 20 controls
 the button asks for a second click ("sure? N controls").
@@ -84,6 +104,7 @@ Per-control fields:
 | `detent_steps` | `false`: a lever with detents (e.g. flaps) moves in fixed steps instead of detent to detent |
 | `axis_max_rate_hz` | click rate at full stick deflection for this control (joystick axis input) |
 | `invert` | `true`: swap cw/ccw (and cw2/ccw2) |
+| `group` | control list group: an automatic group title ("Area \| Side \| Name") or a new name (created in the control's own area/side) |
 | `swap` | `true`: exchange the turn channels: `cw`/`ccw` act as `cw2`/`ccw2` and vice versa (applied first; bindings of `cw2` then apply to the physical `cw`) |
 | `step`, `step2` | per click: value delta for value knobs/levers, or how many times a command runs for command knobs (primary / secondary channel) |
 | `cw` `ccw` `cw2` `ccw2` `push` `pull` `push_left` `push_right` | input binding (below); `push2` is an older name of `pull` |

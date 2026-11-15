@@ -20,6 +20,8 @@
 // Per-control fields:
 //   "ignore": true            the control is not a gaze target
 //   "invert": true            swap cw/ccw (and cw2/ccw2)
+//   "group": "name"           put the control into this group of the control list (a group title
+//                             "Area | Side | Name" or just a name; a new group is created if needed)
 //   "swap": true              exchange the turn channels: cw/ccw act as cw2/ccw2 and vice versa
 //                             (e.g. heading on cw when the model puts it on the inner knob)
 //   "detent_steps": bool      levers with detents move detent to detent (default: settings)
@@ -39,10 +41,14 @@
 //       { "flip": "x" }                               run the control's own cw action if x is 0,
 //                                                     else its ccw action (e.g. push on a rocker)
 // Keys starting with "_" are ignored (templates use them for notes).
+//
+// Root key "group_names": { "<automatic group title>": "<new name>", ... } renames groups of the
+// control list ("Pedestal | Captain | FMC1" -> "CDU left"); area and side stay.
 
 #include "vrknob/obj8.h"
 
 #include <array>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -77,6 +83,7 @@ struct ControlConfig {
     std::optional<double> bounce_max_s, bounce_ratio, reverse_window_s, hold_fast_s, hold_rate_hz;
     std::optional<bool> detent_steps; ///< override of Settings::detent_steps
     std::optional<double> axis_max_rate_hz; ///< override of the axes' max_rate_hz for this control
+    std::optional<std::string> group;       ///< control list group (title or name), unset = automatic
     bool from_profile = false;  ///< set when a profile entry selected this control
 };
 
@@ -90,6 +97,7 @@ struct ProfileEntry {
 
 struct Profile {
     std::vector<ProfileEntry> entries;
+    std::map<std::string, std::string> group_names; ///< automatic group title -> user name
 };
 
 /// Parses a profile. Problems are appended to `warnings`; bad entries are skipped, not fatal.
@@ -117,6 +125,10 @@ std::string upsert_profile_entries(std::string_view text, const std::vector<Prof
 /// Profile file text without the entry for (label, match, object). nullopt if `text` is invalid.
 std::optional<std::string> remove_profile_entry(std::string_view text, const std::string& label,
                                                 const std::string& match, const std::string& object);
+
+/// Profile file text with group_names[auto_title] = name (an empty name removes the rename).
+std::string set_group_name(std::string_view text, const std::string& auto_title, const std::string& name,
+                           const std::string& about);
 
 /// "<type> <commands...> <datarefs...>", e.g. "command_knob sim/autopilot/heading_up sim/autopilot/heading_down".
 std::string manip_signature(const Manipulator& m);

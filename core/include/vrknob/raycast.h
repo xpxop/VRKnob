@@ -18,6 +18,7 @@ std::optional<double> intersect(const Ray& ray, const Triangle& tri);
 struct RayHit {
     double t = 0;           ///< distance along the ray
     std::uint32_t id = 0;   ///< payload of the triangle that was hit
+    std::uint32_t tri = 0;  ///< index into triangles() of the triangle that was hit
 };
 
 /// Static BVH over triangles, each carrying a caller-defined 32-bit payload.

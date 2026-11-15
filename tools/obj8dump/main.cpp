@@ -8,8 +8,7 @@
 //   obj8dump <aircraft.acf> --selftest                      aim from the pilot eye at every visible control
 //   obj8dump <aircraft.acf> --explain N                     what the ray from the pilot eye to control N hits
 //   obj8dump <aircraft.acf> --highlight N                   print the generated highlight OBJ of control N
-//   obj8dump <aircraft.acf> --groups                        per control: direction from the pilot eye and the
-//            visible object behind it (grouping research, tab-separated)
+//   obj8dump <aircraft.acf> --groups                        control list groups (Area | Side | Name) and members
 //   add --profile <file.json> to --controls / --gaze to apply a profile
 //
 // Coordinates are in the OBJ frame (metres, rest pose with all datarefs = 0).
@@ -129,20 +128,14 @@ int dump_controls(const AircraftModel& model, const double* gaze, const Profile*
         return 0;
     }
     if (g_groups) {
-        // For each control: azimuth/elevation from the pilot eye, and the visible object right behind
-        // its centre (ray from the eye through the centre, first scene hit beyond the centre).
-        print("index\tlabel\tx\ty\tz\taz\tel\tvisible\tbehind\n");
-        for (std::size_t i = 0; i < cp.controls.size(); ++i) {
-            const Control& c = cp.controls[i];
-            const Vec3 to = c.bounds.center - cp.pilot_eye;
-            const Vec3 dir = normalize(to);
-            std::string behind = "-";
-            if (auto h = cp.scene.raycast({c.bounds.center - dir * (c.bounds.radius * 0.5), dir}); h && h->t < 0.3)
-                behind = model.objects[h->id].attachment.file;
-            const double az = rad_to_deg(std::atan2(to.x, -to.z)), el = rad_to_deg(std::asin(dir.y));
-            print(std::format("{}\t{}\t{:.3f}\t{:.3f}\t{:.3f}\t{:.1f}\t{:.1f}\t{}\t{}\n", i, c.label, c.bounds.center.x,
-                              c.bounds.center.y, c.bounds.center.z, az, el, c.visible ? 1 : 0, behind));
+        // Control list groups (core/groups.h): title, size, members.
+        for (const auto& g : cp.groups) {
+            std::string names;
+            for (std::size_t k = 0; k < g.controls.size() && k < 6; ++k)
+                names += (k ? ", " : "") + cp.controls[static_cast<std::size_t>(g.controls[k])].label;
+            print(std::format("{:<52} {:>3}  {}{}\n", g.title(), g.controls.size(), names, g.controls.size() > 6 ? ", ..." : ""));
         }
+        print(std::format("{} groups for {} controls\n", cp.groups.size(), cp.controls.size()));
         return 0;
     }
     if (selftest) {

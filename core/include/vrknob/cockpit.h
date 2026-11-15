@@ -5,6 +5,7 @@
 //   - scene:    visible, non-moving cockpit geometry near the pilot (for gaze hits/occlusion).
 
 #include "vrknob/aircraft.h"
+#include "vrknob/groups.h"
 #include "vrknob/obj_writer.h"
 #include "vrknob/profile.h"
 #include "vrknob/raycast.h"
@@ -104,6 +105,12 @@ struct Cockpit {
     std::vector<std::string> warnings;
     /// Profile summary: entries read, controls selected, controls ignored.
     int profile_entries = 0, profile_matched = 0, profile_ignored = 0;
+    /// Control list groups (groups.h): automatic ones, and the shown ones after renames / overrides.
+    std::vector<ControlGroup> auto_groups;
+    std::vector<int> auto_group;                    ///< per control: index into auto_groups
+    std::vector<ControlGroup> groups;
+    std::vector<int> control_group;                 ///< per control: index into groups
+    std::map<std::string, std::string> group_names; ///< renames in effect (from the profile)
 };
 
 /// Hotspot triangles of each control (index = control index), e.g. for highlight shells.

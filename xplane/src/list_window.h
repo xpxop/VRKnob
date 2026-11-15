@@ -41,7 +41,9 @@ private:
     ControlList list_;
     int hover_item_ = -1;
     std::vector<UiItem> items_;
-    bool typing_ = false;
+    bool typing_ = false;       ///< keyboard focus: search, or rename when rename_group_ >= 0
+    int rename_group_ = -1;
+    std::string rename_buffer_;
 };
 
 } // namespace vrknob::xp

@@ -114,6 +114,7 @@ ojson entry_json(const ProfileEntry& e) {
     if (c.step > 0) j["step"] = c.step;
     if (c.step2 > 0) j["step2"] = c.step2;
     if (c.detent_steps) j["detent_steps"] = *c.detent_steps;
+    if (c.group) j["group"] = *c.group;
     const std::pair<const char*, const std::optional<double>*> opts[] = {
         {"axis_max_rate_hz", &c.axis_max_rate_hz}, {"bounce_max_s", &c.bounce_max_s},
         {"bounce_ratio", &c.bounce_ratio},         {"reverse_window_s", &c.reverse_window_s},
@@ -211,6 +212,21 @@ std::string upsert_profile_entry(std::string_view text, const ProfileEntry& e, c
     return upsert_profile_entries(text, {e}, about);
 }
 
+std::string set_group_name(std::string_view text, const std::string& auto_title, const std::string& name,
+                           const std::string& about) {
+    ojson root = ojson::parse(text, nullptr, false, true);
+    if (root.is_discarded() || !root.is_object()) {
+        root = ojson::object();
+        root["_about"] = about;
+        root["version"] = 1;
+    }
+    if (!root.contains("group_names") || !root["group_names"].is_object()) root["group_names"] = ojson::object();
+    if (name.empty() || name == auto_title) root["group_names"].erase(auto_title);
+    else root["group_names"][auto_title] = name;
+    if (root["group_names"].empty()) root.erase("group_names");
+    return root.dump(2) + "\n";
+}
+
 std::optional<std::string> remove_profile_entry(std::string_view text, const std::string& label,
                                                 const std::string& match, const std::string& object) {
     ojson root = ojson::parse(text, nullptr, false, true);
@@ -245,6 +261,14 @@ bool parse_profile(std::string_view text, Profile& out, std::vector<std::string>
     }
     if (root.contains("version") && root["version"] != 1)
         warnings.emplace_back("unknown profile version; reading it as version 1");
+    if (root.contains("group_names")) {
+        if (!root["group_names"].is_object()) warnings.emplace_back("\"group_names\" must be an object");
+        else
+            for (const auto& [k, v] : root["group_names"].items()) {
+                if (v.is_string()) out.group_names[k] = v.get<std::string>();
+                else warnings.push_back("group_names \"" + k + "\": must be a string");
+            }
+    }
     if (!root.contains("controls")) return true;
     if (!root["controls"].is_array()) {
         warnings.emplace_back("\"controls\" must be an array");
@@ -267,6 +291,9 @@ bool parse_profile(std::string_view text, Profile& out, std::vector<std::string>
             if (key == "match" || key == "label" || key == "object") {
                 if (!v.is_string()) err = "must be a string";
                 else (key == "match" ? e.match : key == "label" ? e.label : e.object) = v.get<std::string>();
+            } else if (key == "group") {
+                if (!v.is_string()) err = "must be a string";
+                else e.config.group = v.get<std::string>();
             } else if (key == "detent_steps") {
                 if (!v.is_boolean()) err = "must be true or false";
                 else e.config.detent_steps = v.get<bool>();
