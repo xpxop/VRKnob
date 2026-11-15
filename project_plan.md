@@ -10,13 +10,13 @@
 | 2 | Spike A: head pose in VR (`headprobe`) | ✅ done: gaze = `pilots_head_*` (HMD pose, CG-relative); 15 aimed marks, mean error 0.5°, max 1.1°, no bias; instance overlays work in VR and desktop |
 | 3 | Spike B: OBJ8/ACF parser + `obj8dump`, checked against the C172 | ✅ done; verified in the sim (172 ms, 42/42 objects, 155 manipulators) |
 | 4 | Milestone 1 MVP (C172, desktop then VR) | ✅ done: gaze targeting, highlight/cross, lock, encoder actuation, info window, push-to-lock; smoke test passes in the sim (12/12) |
-| 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ▶ M2a ✅, M2b ✅; M2c (moving parts) built, waiting for the in-sim test |
+| 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ▶ M2a ✅, M2b ✅, M2c ✅ (moving parts; highlight styles ring/mesh/shell, ring default); M2d next |
 | 6+ | Milestones 3–5 (eye tracking, MSFS, polish) | ⬜ |
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
-1. **User:** compare `"highlight_style": "ring"` (default) and `"mesh"` (and `"shell"`) in VR; reload after each change; send `Log.txt` and the preferred style.
-2. **Claude:** make the preferred style the default, then M2d.
+1. **User:** OK for the M2d plan (status log 2026-11-15, "M2d plan").
+2. **Claude:** M2d, then M2e (Zibo 737 stress test).
 2. **Claude:** then M2d (remaining manipulator types, detents, vrconfig hints).
 2. **User:** rerun `sim-tests/c172_smoke.txt` after larger changes (regression check).
 
@@ -398,6 +398,18 @@
     - two objects per control (`c<i>.obj` / `c<i>L.obj` with `mesh_focus.png` / `mesh_locked.png`); the instance is swapped when the lock state changes.
   - **Shell:** unchanged (variants by instance dataref).
   - The overlay load is now a generic list; the log reports `overlay objects loaded: N of M (highlight style …)`.
+- **2026-11-15:** **M2c closed.** Highlight styles compared in the sim (`xp12_files/Log.txt`: ring 2/2 objects, mesh 257/257 objects twice, no OBJ errors). User decision: **keep all three styles, `ring` stays the default** (already the default, no code change).
+- **2026-11-15:** **M2d plan (proposed).** C172 findings:
+  - the flap handle is a `drag_axis` with `ATTR_axis_detent_range` 0–0.333 / 0.333–0.666 / 0.666–1 (0/10/20/30°) and a lateral gate (`ATTR_axis_detented … laminar/c172/flap_side_shift`); today an encoder click moves it 5 %;
+  - `Cessna_172SP_vrconfig.txt` has `BEGIN_MANIP` overrides: the magneto key with `HOLD_MANIP` (START is spring-loaded) and `DEG_PER_ACTION`, the fuel selector with `DEG_PER_ACTION 60`, the yoke with `YOKE_MANIP_TRANSLATE`, and 4 teleport hotspots.
+
+  Planned:
+  - **(1) Detents:** for manipulators with detent ranges, cw/ccw jump to the next / previous detent stop (range boundaries), e.g. flaps 0 → 10° → 20° → 30° per click. Setting `detent_steps` (default true), per-control override.
+  - **(2) vrconfig hints:** parser for `*_vrconfig.txt` `BEGIN_MANIP … END_MANIP`. `HOLD_MANIP` on a two-command knob → `push` holds the first command (begin while held, end on release), e.g. hold push on the magneto key to crank in START while cw/ccw still step the key. `DEG_PER_ACTION`, `YOKE_MANIP_TRANSLATE` and the teleport hotspots are parsed but not used.
+  - **(3) Remaining types:**
+    - `drag_xy`: cw/ccw = x dataref, cw2/ccw2 = y dataref, 5 % steps or the wheel delta;
+    - check every one of the 22 manipulator types for a defined mapping, with one unit test each (`command_axis`, `axis_switch_*`, `delta`, `radio`, `push` with continue, `noop`, …).
+  - **Tests:** C172 flaps detent stepping; vrconfig parsing with the real file; HOLD_MANIP push on the magneto key.
 
 ---
 
