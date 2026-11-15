@@ -10,12 +10,12 @@
 | 2 | Spike A: head pose in VR (`headprobe`) | ✅ done: gaze = `pilots_head_*` (HMD pose, CG-relative); 15 aimed marks, mean error 0.5°, max 1.1°, no bias; instance overlays work in VR and desktop |
 | 3 | Spike B: OBJ8/ACF parser + `obj8dump`, checked against the C172 | ✅ done; verified in the sim (172 ms, 42/42 objects, 155 manipulators) |
 | 4 | Milestone 1 MVP (C172, desktop then VR) | ✅ done: gaze targeting, highlight/cross, lock, encoder actuation, info window, push-to-lock; smoke test passes in the sim (12/12) |
-| 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ▶ M2a–M2d ✅; M2e (Zibo 737 stress test): offline analysis + fixes done, first in-sim test pending |
+| 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ▶ M2a–M2d ✅; M2e (Zibo 737): first sim test done (no stutter, COM/baro OK); fixes for MCP heading and spring switches built, retest pending |
 | 6+ | Milestones 3–5 (eye tracking, MSFS, polish) | ⬜ |
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
-1. **User:** first Zibo in-sim test (status log 2026-11-15, "M2e offline", protocol); `Log.txt` into `xp12_files/`.
+1. **User:** Zibo retest: MCP heading (`cw2`), GPU / generators / APU start / extinguisher and fire tests with `cw`/`ccw` (status log 2026-11-15, "M2e first sim test"); `Log.txt` into `xp12_files/`.
 2. **Claude:** analyse it (load and per-frame times, late inputs, spring switches), then a Zibo example profile and a Zibo smoke test.
 2. **Claude:** then M2d (remaining manipulator types, detents, vrconfig hints).
 2. **User:** rerun `sim-tests/c172_smoke.txt` after larger changes (regression check).
@@ -470,6 +470,24 @@
     4. **Switches and covers:** flip a guarded switch's cover with `push`/`cw`, then the switch.
     5. **Spring switches:** GPU, APU start, generators: try `cw`/`ccw` and holding `push`; note which work.
     6. Send `Log.txt` and notes.
+- **2026-11-15:** **M2e first sim test** (Zibo `b738_4k.acf`, `xp12_files/Log.txt`).
+  - **No stutter.** Parse 1.9 s (worker), cockpit build 165 ms, **moving parts ≈ 20 µs per frame** for 536 inputs, resolve ≈ 30 µs. vrconfig in the sim: 76 hints (21 HOLD_MANIP), 10 teleport hotspots. 5 inputs were never found (probably absent in this Zibo version); their names are now logged.
+  - **COM and EFIS baro concentric knobs work as expected.**
+  - **MCP heading:** `cw` and `cw2` both moved the bank angle, whatever `concentric_primary` was, and the info window always showed "Bank Angle".
+    - Cause: the control has 4 parts (old/new MCP variants: heading + bank angle twice). The second bank-angle part became "inner" because it has the same `rotate_large` cursor.
+    - Fix: inner = the first knob with a **different function** (different signature); `gazed` compares by function too. Now primary = Bank Angle, secondary = AP Heading (Zibo test).
+  - **Spring-loaded switches:**
+    - GPU and generators only reacted to `push` (switch OFF), not to `cw`/`ccw`;
+    - APU start only went OFF ↔ ON with `cw`/`ccw` (no START), and `push` = OFF;
+    - Extinguisher circuit test only position 2 with `push`.
+
+    The log shows that `cw`/`ccw` sent `CommandOnce` (begin + end in one frame), and the **Zibo's spring switches move only while the command is held**, which is why `push` (held `begin` … `end`) worked.
+    - Fix, **held turns** (`held_turn_command()`): on `command_switch_up_down/left_right` without a rotate cursor (kind Switch) and on vrconfig `HOLD_MANIP` parts, a `cw`/`ccw` press holds its command until the input is released, like holding a mouse click; it bypasses the encoder filter and doesn't time out while held.
+    - Encoder pulses (~50 ms) give a short hold; a normal button bound to `cw`/`ccw` holds as long as pressed.
+    - Knobs (rotate cursor) keep single clicks and acceleration. The C172 rockers and magneto key use the same path (`cw` on the key at BOTH = START while held).
+  - Log: `ACT … (held switch) -> begin …` / `ACT release … -> end …`. `cw2` on single controls now logs `no part for this input` instead of `profile binding`.
+  - **Note:** the profile file name follows the `.acf`: `b738.json` and `b738_4k.json` are separate.
+  - 76 tests pass, including new held-turn tests and Zibo checks (MCP roles, GPU/extinguisher held commands, COM knob not held).
 
 ---
 

@@ -75,6 +75,14 @@ InputSlot input_slot(Channel channel, Input in);
 /// configured step; command knobs repeat their command `step` times).
 /// `part_out` receives the part used by the default path (-1 for bindings).
 /// `scale` (>= 1, from encoder acceleration) multiplies value steps and command repeats of turns.
+/// Held turns: on a two-command switch (command_switch_* without a rotate cursor) or a vrconfig
+/// HOLD_MANIP part, a turn press holds its command (begin) until the input is released (end), like
+/// holding a mouse click. Spring-loaded switches (Zibo 737 GPU, generators, APU start, fire tests)
+/// only move while their command is held. Returns that command, or "" when the turn is handled
+/// normally (knobs, profile bindings for the slot, other types). Applies invert.
+std::string held_turn_command(const Control& c, const AircraftModel& model, Channel channel, Input in,
+                              ConcentricPrimary concentric, int gazed_part, int* part_out = nullptr);
+
 /// `detents` = Settings::detent_steps (the control's profile may override it).
 std::vector<Action> plan_input(const Control& c, const AircraftModel& model, Channel channel, Input in,
                                ConcentricPrimary concentric, int gazed_part, const ValueFn& current,

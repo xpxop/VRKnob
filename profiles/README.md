@@ -70,8 +70,13 @@ on every start) lists every key with its default value.
 | `occlusion_near_m` | 0.35 | cockpit geometry closer than this to your eye (own seat, armrest, HUD unit) doesn't block the gaze |
 | `concentric_primary` | `"outer"` | which knob of a concentric pair `cw`/`ccw` turn: `"outer"`, `"inner"` or `"gazed"` |
 
-Spring-loaded controls marked `HOLD_MANIP` in the aircraft's `*_vrconfig.txt` (e.g. the C172
-magneto key in START) are held with **push**: hold `vrknob/push` to keep the first command active.
+**Switches are held like a mouse click:** on switch-type controls and on controls marked
+`HOLD_MANIP` in the aircraft's `*_vrconfig.txt`, `cw`/`ccw` hold the switch command for as long as
+the input is pressed. Spring-loaded switches (Zibo GPU, generators, APU start, fire tests; C172
+magneto key in START) only move while held: an encoder click gives a short hold, a button bound to
+`cw`/`ccw` holds as long as you press it. `push` on a `HOLD_MANIP` control holds its first command.
+
+Profiles are per `.acf` file: the Zibo's `b738.acf` and `b738_4k.acf` use `b738.json` and `b738_4k.json`.
 
 ### Highlight
 

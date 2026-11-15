@@ -330,6 +330,7 @@ struct Controller::Impl {
     };
     std::array<Pressed, 2> pressed{};
     std::array<EncoderFilter, 2> filters{}; ///< per channel
+    std::array<std::string, 4> held_turns{};  ///< command held by a turn input (cw, ccw, cw2, ccw2)
     struct DriveLog {
         int state = 0; ///< 0 idle, 1/2 acceleration level, 3 auto-repeat
         int steps = 0;
@@ -376,6 +377,8 @@ struct Controller::Impl {
     static float status_float(void* refcon);
     void handle_input(Channel channel, Input in, double scale = 1.0, bool quiet = false);
     void tick_encoders(float now);
+    bool held_turn(Channel channel, Input turn, XPLMCommandPhase phase);
+    void release_held_turns();
     void trace_turn(std::size_t index, const char* name, XPLMCommandPhase phase);
     [[nodiscard]] double trace_ms() const {
         return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - trace_t0).count();
@@ -821,6 +824,51 @@ void Controller::Impl::trace_turn(std::size_t index, const char* name, XPLMComma
     }
 }
 
+bool Controller::Impl::held_turn(Channel channel, Input turn, XPLMCommandPhase phase) {
+    const std::size_t slot = (channel == Channel::Primary ? 0 : 2) + (turn == Input::Cw ? 0 : 1);
+    if (phase == xplm_CommandContinue) return !held_turns[slot].empty();
+    if (phase == xplm_CommandEnd) {
+        if (held_turns[slot].empty()) return false;
+        execute({Action{Action::Kind::CommandEnd, held_turns[slot], {}, 0}});
+        log("ACT release {} -> end {}", to_string(turn), held_turns[slot]);
+        held_turns[slot].clear();
+        lock.push_held(XPLMGetElapsedTime(), false);
+        return true;
+    }
+    // Begin: only if the control that would receive the turn is a held switch.
+    if (!cockpit || !model || !settings.enabled) return false;
+    const int target = lock.locked() ? lock.control() : gaze.control;
+    if (target < 0) return false;
+    const int gazed = lock.locked() ? lock.gazed_part() : gaze.part;
+    if (held_turn_command(cockpit->controls[static_cast<std::size_t>(target)], *model, channel, turn,
+                          settings.concentric_primary, gazed)
+            .empty())
+        return false;
+    const float now = XPLMGetElapsedTime();
+    const int c = lock.input(now, gaze.control, gaze.part, hold);
+    log_lock_change("input");
+    if (c < 0) return false;
+    const Control& ctl = cockpit->controls[static_cast<std::size_t>(c)];
+    int part = -1;
+    const std::string cmd =
+        held_turn_command(ctl, *model, channel, turn, settings.concentric_primary, lock.gazed_part(), &part);
+    if (cmd.empty()) return false;
+    execute({Action{Action::Kind::CommandBegin, cmd, {}, 0}});
+    log("ACT {}{} #{} \"{}\" part {} (held switch) -> begin {}", to_string(turn),
+        channel == Channel::Primary ? "" : "2", c, ctl.label, part, cmd);
+    held_turns[slot] = cmd;
+    lock.push_held(now, true); // no timeout while the switch is held
+    return true;
+}
+
+void Controller::Impl::release_held_turns() {
+    for (auto& h : held_turns)
+        if (!h.empty()) {
+            execute({Action{Action::Kind::CommandEnd, h, {}, 0}});
+            h.clear();
+        }
+}
+
 void Controller::Impl::tick_encoders(float now) {
     // Steps from acceleration driving and auto-repeat: at most one per frame and channel
     // (X-Plane runs a command only once per frame).
@@ -883,7 +931,9 @@ void Controller::Impl::handle_input(Channel channel, Input in, double scale, boo
         scale > 1.001 ? std::format(" x{:.1f}", scale) : std::string{}, c, ctl.label,
         part >= 0 ? std::format("part {} ({})", part,
                                 std::string(vrknob::to_string(ctl.parts[static_cast<std::size_t>(part)].type)))
-                  : std::string("profile binding"),
+        : ctl.config.inputs[static_cast<std::size_t>(input_slot(channel, in))].kind != InputBinding::Kind::Default
+            ? std::string("profile binding")
+            : std::string("no part for this input"),
         describe(acts));
     if (in == Input::PushBegin) {
         pr = {c};
@@ -892,6 +942,7 @@ void Controller::Impl::handle_input(Channel channel, Input in, double scale, boo
 }
 
 void Controller::Impl::release_pressed() {
+    release_held_turns();
     for (std::size_t i = 0; i < pressed.size(); ++i) {
         auto& pr = pressed[i];
         if (pr.control >= 0 && cockpit && model)
@@ -930,6 +981,15 @@ void Controller::Impl::setup_dynamic() {
     }
     dyn_missing = missing;
     dyn_retry_at = XPLMGetElapsedTime() + 2.0f;
+    {
+        std::string names;
+        int listed = 0;
+        for (std::size_t i = 0; i < refs.size() && listed < 10; ++i)
+            if (!dyn_readers[i].ref && !dyn_readers[i].cmd) {
+                names += (listed++ ? ", " : "") + refs[i].to_string();
+            }
+        if (!names.empty()) log("moving parts: not found yet: {}{}", names, missing > 10 ? ", ..." : "");
+    }
     log("moving parts: {} dynamic parts driven by {} datarefs/commands ({} commands tracked, {} not found yet)",
         cockpit->dynamic_parts.size(), refs.size(), commands, missing);
 }
@@ -1172,6 +1232,8 @@ int Controller::Impl::command_cb(XPLMCommandRef cmd, XPLMCommandPhase phase, voi
         auto& f = self->filters[ic.channel == Channel::Primary ? 0 : 1];
         const double now = XPLMGetElapsedTime();
         const EncoderParams p = self->target_encoder_params();
+        // Switches: the turn press holds the command until release (spring-loaded switches).
+        if (self->held_turn(ic.channel, ic.turn, phase)) return 0;
         if (phase == xplm_CommandBegin) {
             const char* why = nullptr;
             if (f.click(now, ic.turn == Input::Cw, p, &why) > 0) self->handle_input(ic.channel, ic.turn);

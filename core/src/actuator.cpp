@@ -184,9 +184,33 @@ int select_part(const Control& c, Channel channel, Input in, ConcentricPrimary c
         static_cast<std::size_t>(gazed_part) < c.parts.size() &&
         c.parts[static_cast<std::size_t>(gazed_part)].kind == PartKind::Rotary && c.inner >= 0) {
         primary = gazed_part;
-        secondary = gazed_part == c.outer ? c.inner : c.outer;
+        const auto& gs = c.parts[static_cast<std::size_t>(gazed_part)].signature;
+        const bool gazed_outer = gazed_part == c.outer ||
+                                 (!gs.empty() && gs == c.parts[static_cast<std::size_t>(c.outer)].signature);
+        secondary = gazed_outer ? c.inner : c.outer;
     }
     return channel == Channel::Primary ? primary : secondary;
+}
+
+std::string held_turn_command(const Control& c, const AircraftModel& model, Channel channel, Input in,
+                              ConcentricPrimary concentric, int gazed_part, int* part_out) {
+    if (part_out) *part_out = -1;
+    if (in != Input::Cw && in != Input::Ccw) return {};
+    if (c.config.invert) in = in == Input::Cw ? Input::Ccw : Input::Cw;
+    if (c.config.inputs[static_cast<std::size_t>(input_slot(channel, in))].kind != InputBinding::Kind::Default)
+        return {}; // the profile decides
+    const int p = select_part(c, channel, in, concentric, gazed_part);
+    if (p < 0) return {};
+    const ControlPart& part = c.parts[static_cast<std::size_t>(p)];
+    const Manipulator& m =
+        model.objects[static_cast<std::size_t>(part.object)].obj.manips[static_cast<std::size_t>(part.manip)];
+    const bool two_commands = m.type == ManipType::CommandSwitchUpDown || m.type == ManipType::CommandSwitchLeftRight ||
+                              m.type == ManipType::CommandKnob || m.type == ManipType::CommandAxis;
+    const bool held = part.vr_hold || (part.kind == PartKind::Switch && (m.type == ManipType::CommandSwitchUpDown ||
+                                                                         m.type == ManipType::CommandSwitchLeftRight));
+    if (!two_commands || !held || m.commands.size() < 2) return {};
+    if (part_out) *part_out = p;
+    return m.commands[in == Input::Cw ? 0 : 1];
 }
 
 InputSlot input_slot(Channel channel, Input in) {

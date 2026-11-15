@@ -213,7 +213,14 @@ void assign_roles(Control& c, ConcentricPrimary concentric) {
         return pa.bounds.radius > pb.bounds.radius;
     });
     if (!rotary.empty()) c.outer = rotary[0];
-    if (rotary.size() > 1) c.inner = rotary[1];
+    // Inner = the first knob with a different function: aircraft with switchable panel variants
+    // (Zibo 737 old/new MCP) have two parts with the same commands for each knob.
+    auto same_function = [&](int a, int b) {
+        const auto& sa = c.parts[static_cast<std::size_t>(a)].signature;
+        return !sa.empty() && sa == c.parts[static_cast<std::size_t>(b)].signature;
+    };
+    for (std::size_t k = 1; k < rotary.size() && c.inner < 0; ++k)
+        if (!same_function(rotary[k], rotary[0])) c.inner = rotary[k];
 
     auto first_of = [&](PartKind k) {
         for (std::size_t i = 0; i < c.parts.size(); ++i)

@@ -190,3 +190,71 @@ TEST_CASE("drag_xy: cw/ccw drive x, cw2/ccw2 drive y; detent_steps keys") {
     REQUIRE(pr.entries.size() == 1);
     CHECK(pr.entries[0].config.detent_steps == false);
 }
+
+TEST_CASE("held turns: switches and HOLD_MANIP parts hold their command, knobs don't") {
+    AircraftModel model;
+    model.objects.resize(1);
+    Manipulator sw = manip(ManipType::CommandSwitchUpDown, {}, {"gpu_up", "gpu_dn"});
+    Manipulator knob = manip(ManipType::CommandSwitchLeftRight, {}, {"khz_up", "khz_dn"});
+    knob.cursor = "rotate_medium";
+    Manipulator key = manip(ManipType::CommandKnob, {}, {"ign_up", "ign_dn"});
+    model.objects[0].obj.manips = {sw, knob, key};
+    auto control = [&](int mi, bool hold = false) {
+        const Manipulator& m = model.objects[0].obj.manips[static_cast<std::size_t>(mi)];
+        ControlPart p;
+        p.object = 0;
+        p.manip = mi;
+        p.type = m.type;
+        p.kind = part_kind(m.type, m.cursor);
+        p.vr_hold = hold;
+        Control c;
+        c.parts = {p};
+        assign_roles(c, ConcentricPrimary::Outer);
+        return c;
+    };
+    auto held = [&](const Control& c, Input in) {
+        return held_turn_command(c, model, Channel::Primary, in, ConcentricPrimary::Outer, -1);
+    };
+    Control gpu = control(0);
+    CHECK(held(gpu, Input::Cw) == "gpu_up");
+    CHECK(held(gpu, Input::Ccw) == "gpu_dn");
+    CHECK(held(gpu, Input::PushBegin).empty());
+    gpu.config.invert = true;
+    CHECK(held(gpu, Input::Cw) == "gpu_dn");
+    gpu.config = {};
+    gpu.config.inputs[static_cast<std::size_t>(InputSlot::Cw)].kind = InputBinding::Kind::None;
+    CHECK(held(gpu, Input::Cw).empty()); // the profile decides
+
+    CHECK(held(control(1), Input::Cw).empty());       // rotate cursor: a knob, normal clicks
+    CHECK(held(control(2), Input::Cw).empty());       // command_knob without HOLD_MANIP
+    CHECK(held(control(2, true), Input::Cw) == "ign_up"); // HOLD_MANIP (C172 magneto key)
+}
+
+TEST_CASE("Zibo 737: MCP heading/bank and spring switches" *
+          doctest::skip(!std::filesystem::exists(VRKNOB_XP12_FILES_DIR "/B737-800X/b738.acf"))) {
+    AircraftModel model;
+    REQUIRE_FALSE(load_aircraft(VRKNOB_XP12_FILES_DIR "/B737-800X/b738.acf", model));
+    const Settings s;
+    const Cockpit cp = build_cockpit(model, zero_value, s);
+    auto find = [&](std::string_view label) -> const Control* {
+        for (const auto& c : cp.controls)
+            if (c.label == label) return &c;
+        return nullptr;
+    };
+    const Control* mcp = find("Bank Angle");
+    REQUIRE(mcp);
+    REQUIRE(mcp->secondary >= 0);
+    CHECK(mcp->parts[static_cast<std::size_t>(mcp->primary)].label == "Bank Angle");
+    CHECK(mcp->parts[static_cast<std::size_t>(mcp->secondary)].label == "AP Heading");
+    const Control* gpu = find("Ground Power");
+    REQUIRE(gpu);
+    CHECK(held_turn_command(*gpu, model, Channel::Primary, Input::Ccw, s.concentric_primary, -1) ==
+          "laminar/B738/toggle_switch/gpu_dn");
+    const Control* test = find("Extinguisher Circuit Test");
+    REQUIRE(test);
+    CHECK(held_turn_command(*test, model, Channel::Primary, Input::Ccw, s.concentric_primary, -1) ==
+          "laminar/B738/toggle_switch/exting_test_lft");
+    const Control* com = find("Mhz Knob L Comm");
+    REQUIRE(com);
+    CHECK(held_turn_command(*com, model, Channel::Primary, Input::Cw, s.concentric_primary, -1).empty());
+}
