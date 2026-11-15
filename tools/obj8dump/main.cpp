@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -96,6 +97,15 @@ int dump_controls(const AircraftModel& model, const double* gaze, const Profile*
         const Ray ray{cp.pilot_eye, normalize(to)};
         print(std::format("control #{} \"{}\": centre {:.3f} m away, r = {:.3f} m, visible {}\n", explain, c.label,
                           length(to), c.bounds.radius, c.visible));
+        {
+            // Head pose that looks from the pilot eye at the control centre (for sim-test scripts).
+            const Vec3 head = cp.pilot_eye - cp.cg_offset;
+            double psi = rad_to_deg(std::atan2(to.x, -to.z));
+            if (psi < 0) psi += 360.0;
+            const double the = rad_to_deg(std::asin(to.y / length(to)));
+            print(std::format("  aim pose (pilots_head_x y z psi the): {:.4f} {:.4f} {:.4f} {:.4f} {:.4f}\n", head.x,
+                              head.y, head.z, psi, the));
+        }
         if (auto h = cp.scene.raycast(ray))
             print(std::format("  scene hit at {:.3f} m (object #{} {})\n", h->t, h->id,
                               model.objects[h->id].attachment.file));

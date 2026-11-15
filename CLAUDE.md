@@ -18,7 +18,7 @@ Look at a cockpit control in VR, turn a joystick encoder, and the plugin drives 
 - **Test aircraft:** Laminar Cessna 172 SP (a copy is in `xp12_files/Cessna 172 SP/`). Stress test in M2e: the Zibo mod 737-800 (files will arrive in `xp12_files/`).
 - **Runtime files in the plugin folder:**
   - `settings.json`: written with the defaults when missing; `settings.defaults.json`: rewritten on every start with every key and its default;
-  - `profiles/<acf stem>.json`: per-aircraft profile; the example `profiles/Cessna_172SP.json` and `profiles/README.md` are shipped from the repo's `profiles/`;
+  - `profiles/<acf stem>.json`: per-aircraft profile; the examples `profiles/Cessna_172SP.json`, `profiles/b738_4k.json` and `profiles/README.md` are shipped from the repo's `profiles/`;
   - `profiles/templates/<acf stem>.json`: written on each aircraft load;
   - `generated/`: overlay objects.
 
@@ -41,9 +41,9 @@ ctest --preset tests
 ./build/linux-debug/tools/obj8dump "xp12_files/Cessna 172 SP/Cessna_172SP.acf" --highlight 17
 # gaze self-test from the pilot eye (pick rate, resolve time) / what the ray to control N hits:
 ./build/linux-debug/tools/obj8dump "xp12_files/B737-800X/b738.acf" --selftest
-./build/linux-debug/tools/obj8dump "xp12_files/B737-800X/b738.acf" --explain 91
+./build/linux-debug/tools/obj8dump "xp12_files/B737-800X/b738.acf" --explain 91   # also prints the head pose aimed at it
 ```
-- **In-sim smoke test** (run by the user on Windows, desktop): `X-Plane.exe --script="Resources/plugins/VRKnob/sim-tests/c172_smoke.txt"`. See `sim-tests/README.md`. `build.sh` copies `sim-tests/` to `dist/VRKnob/`. Scripts can read the `vrknob/status/*` datarefs.
+- **In-sim smoke test** (run by the user on Windows, desktop): `X-Plane.exe --script="Resources/plugins/VRKnob/sim-tests/c172_smoke.txt"` (C172) or `…/zibo_smoke.txt` (Zibo 737, needs the shipped `profiles/b738_4k.json`). Head poses for scripts: `obj8dump <acf> --explain N` prints an "aim pose". See `sim-tests/README.md`. `build.sh` copies `sim-tests/` to `dist/VRKnob/`. Scripts can read the `vrknob/status/*` datarefs.
 - **Toolchain:**
   - clang/lld **20** (the MSVC STL from xwin rejects clang < 19), Ninja, CMake 3.28.
   - Windows is cross-built with `clang-cl-20` + `lld-link-20` against `~/.xwin` (xwin 0.10). See `cmake/toolchain-clangcl-xwin.cmake`.

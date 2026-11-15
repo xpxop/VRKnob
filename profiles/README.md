@@ -12,6 +12,13 @@ real keys and edit them; inputs you don't list keep their default. `"default"` w
 marks behaviour a binding can't express exactly (detent stops, push-and-release values). The
 template itself is a valid profile that changes nothing.
 
+**Shipped examples:**
+- `Cessna_172SP.json` (Laminar C172): push flips the rocker switches; one ignored hotspot.
+- `b738_4k.json` (Zibo 737-800; copy it to `b738.json` for `b738.acf`): on concentric knobs whose
+  outer ring is a selector, the value you turn often moves to `cw`/`ccw` and the selector to
+  `cw2`/`ccw2`. That applies to MCP heading (bank angle on `cw2`), Capt/FO baro (IN/HPA on `cw2`)
+  and Capt/FO minimums (RADIO/BARO on `cw2`). It also ignores the two grab handles.
+
 **Careful:** copying a new `dist/VRKnob/` over your installation replaces the shipped example
 profiles in this folder; keep your own edits under a different name or back them up.
 

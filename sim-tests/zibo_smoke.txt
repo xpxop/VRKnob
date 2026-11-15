@@ -1,0 +1,83 @@
+A
+1000
+CLI_SCRIPT
+
+acf "Aircraft/B737-800X/b738_4k.acf"
+wait 120
+command sim/view/3d_cockpit_cmnd_look
+wait 15
+expect vrknob/status/ready == 1
+
+dref set laminar/B738/autopilot/mcp_hdg_dial 100
+dref set sim/graphics/view/pilots_head_x -0.5151
+dref set sim/graphics/view/pilots_head_y 1.3259
+dref set sim/graphics/view/pilots_head_z -15.6393
+dref set sim/graphics/view/pilots_head_psi 35.2616
+dref set sim/graphics/view/pilots_head_the -9.0337
+wait 1
+expect vrknob/status/locked == 0
+command vrknob/cw
+wait 0.3
+expect vrknob/status/locked == 1
+command vrknob/cw
+wait 0.3
+command vrknob/cw
+wait 0.5
+expect laminar/B738/autopilot/mcp_hdg_dial > 102.5
+expect laminar/B738/autopilot/mcp_hdg_dial < 103.5
+command vrknob/ccw2
+wait 0.3
+command vrknob/ccw2
+wait 0.3
+command vrknob/ccw2
+wait 0.3
+command vrknob/ccw2
+wait 0.3
+command vrknob/ccw2
+wait 0.5
+expect laminar/B738/autopilot/bank_angle_pos < 0.5
+command vrknob/cw2
+wait 0.3
+command vrknob/cw2
+wait 0.5
+expect laminar/B738/autopilot/bank_angle_pos > 1.5
+expect laminar/B738/autopilot/bank_angle_pos < 2.5
+wait 2.5
+expect vrknob/status/locked == 0
+
+dref set laminar/B738/EFIS/baro_sel_in_hg_pilot 29.92
+dref set sim/graphics/view/pilots_head_psi 21.0689
+dref set sim/graphics/view/pilots_head_the -9.6946
+wait 1
+command vrknob/cw
+wait 0.3
+command vrknob/cw
+wait 0.3
+command vrknob/cw
+wait 0.5
+expect laminar/B738/EFIS/baro_sel_in_hg_pilot > 29.94
+expect laminar/B738/EFIS/baro_sel_in_hg_pilot < 30.02
+wait 2.5
+
+dref set laminar/B738/toggle_switch/logo_light 0
+dref set sim/graphics/view/pilots_head_psi 52.7687
+dref set sim/graphics/view/pilots_head_the 8.5574
+wait 1
+command vrknob/push
+wait 0.5
+expect laminar/B738/toggle_switch/logo_light == 1
+command vrknob/push
+wait 0.5
+expect laminar/B738/toggle_switch/logo_light == 0
+wait 2.5
+
+command vrknob/toggle
+wait 0.5
+command vrknob/push
+wait 0.5
+expect laminar/B738/toggle_switch/logo_light == 0
+expect vrknob/status/locked == 0
+command vrknob/toggle
+wait 0.5
+
+quit

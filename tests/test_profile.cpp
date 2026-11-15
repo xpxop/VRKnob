@@ -250,3 +250,48 @@ TEST_CASE("C172: the shipped profile and the generated template" *
     CHECK(cp2.profile_ignored == 0);
     CHECK(cp2.hotspots.size() == build_cockpit(model, zero_value, s).hotspots.size());
 }
+
+TEST_CASE("profile: shipped Zibo 737 profile and the zibo_smoke.txt aim poses" *
+          doctest::skip(!std::filesystem::exists(VRKNOB_XP12_FILES_DIR "/B737-800X/b738_4k.acf"))) {
+    AircraftModel model;
+    REQUIRE_FALSE(load_aircraft(VRKNOB_XP12_FILES_DIR "/B737-800X/b738_4k.acf", model));
+    const auto text = read_text_file(VRKNOB_PROFILES_DIR "/b738_4k.json");
+    REQUIRE(text);
+    Profile profile;
+    std::vector<std::string> w;
+    REQUIRE(parse_profile(*text, profile, w));
+    CHECK(w.empty());
+    const Settings s;
+    const Cockpit cp = build_cockpit(model, zero_value, s, &profile);
+    CHECK(cp.profile_entries == 7);
+    CHECK(cp.profile_matched == 7);
+    CHECK(cp.profile_ignored == 2);
+    for (const auto& warn : cp.warnings) CHECK_MESSAGE(warn.find("profile") == std::string::npos, warn);
+
+    // Head poses used by sim-tests/zibo_smoke.txt (pilot eye, aimed at the control centre).
+    TargetResolver r(cp, s);
+    auto look = [&](double psi, double the) -> const Control* {
+        r.reset();
+        const GazeResult g = r.resolve(gaze_ray({-0.5151, 1.3259, -15.6393}, psi, the, cp.cg_offset));
+        return g.control < 0 ? nullptr : &cp.controls[static_cast<std::size_t>(g.control)];
+    };
+    auto first = [&](const Control& c, Channel ch, Input in) {
+        const auto acts = plan_input(c, model, ch, in, s.concentric_primary, -1, zero_value);
+        return acts.empty() ? std::string() : acts[0].command;
+    };
+    const Control* mcp = look(35.2616, -9.0337);
+    REQUIRE(mcp);
+    CHECK(mcp->label == "Bank Angle");
+    CHECK(first(*mcp, Channel::Primary, Input::Cw) == "laminar/B738/autopilot/heading_up");
+    CHECK(first(*mcp, Channel::Secondary, Input::Ccw) == "laminar/B738/autopilot/bank_angle_dn");
+    const Control* baro = look(21.0689, -9.6946);
+    REQUIRE(baro);
+    CHECK(baro->label == "Capt Baro IN or HPA");
+    CHECK(first(*baro, Channel::Primary, Input::Cw) == "laminar/B738/pilot/barometer_up");
+    const Control* logo = look(52.7687, 8.5574);
+    REQUIRE(logo);
+    CHECK(logo->label == "logo light");
+    const auto push = plan_button(*logo, model, Button::Push, true, zero_value);
+    REQUIRE(push.size() == 1);
+    CHECK(push[0].value == 1.0); // logo light off (0) -> on
+}
