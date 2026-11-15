@@ -10,15 +10,14 @@
 | 2 | Spike A: head pose in VR (`headprobe`) | ✅ done: gaze = `pilots_head_*` (HMD pose, CG-relative); 15 aimed marks, mean error 0.5°, max 1.1°, no bias; instance overlays work in VR and desktop |
 | 3 | Spike B: OBJ8/ACF parser + `obj8dump`, checked against the C172 | ✅ done; verified in the sim (172 ms, 42/42 objects, 155 manipulators) |
 | 4 | Milestone 1 MVP (C172, desktop then VR) | ✅ done: gaze targeting, highlight/cross, lock, encoder actuation, info window, push-to-lock; smoke test passes in the sim (12/12) |
-| 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ▶ M2a–M2d ✅; M2e (Zibo 737): four buttons verified; template defaults + joystick axis input built, test pending |
+| 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ▶ M2a–M2d ✅; M2e (Zibo 737): four buttons and joystick axis input verified in the sim; template defaults built (not yet tried in the sim) |
 | 6+ | Milestones 3–5 (eye tracking, MSFS, polish) | ⬜ |
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
-1. **User:** test the template defaults and the axis input (status log 2026-11-15, "Template defaults + axis input built"); `Log.txt` into `xp12_files/`.
-2. **Claude:** analyse it (load and per-frame times, late inputs, spring switches), then a Zibo example profile and a Zibo smoke test.
-2. **Claude:** then M2d (remaining manipulator types, detents, vrconfig hints).
-2. **User:** rerun `sim-tests/c172_smoke.txt` after larger changes (regression check).
+1. **Claude:** a Zibo example profile (`profiles/b738_4k.json`) and a Zibo smoke test, once the user OKs that order.
+2. **User (optional):** try a `_defaults` entry from `profiles/templates/b738_4k.json` in a profile (protocol step 1, status log 2026-11-15, "Template defaults + axis input built").
+3. **User:** rerun `sim-tests/c172_smoke.txt` after larger changes (regression check).
 
 ### Status log
 - **2026-11-14:** Project laid out. MSFS put on hold, X-Plane first. The SDK docs (`XPSDK430/XPlane-Plugin-SDK.md`) and the C172 files were reviewed, and their findings are folded into this plan (§3, §4). Toolchain set up: clang/lld 20, ninja and xwin. clang 18 was rejected because the current MSVC STL needs clang ≥ 19.
@@ -532,6 +531,12 @@
     2. In X-Plane set a gamepad thumbstick axis to "none". **Plugins > VRKnob > Learn axis for cw/ccw**, move the stick: the log shows `AXIS learn axis_turn: axis N … saved`.
     3. Look at the heading bug / MCP heading and deflect the stick: slow near the centre, up to about 45 steps/s at full deflection; letting go stops it. Optionally a second axis for cw2/ccw2, `expo` 0.5, `invert`.
     4. Send `Log.txt`.
+- **2026-11-15:** **Joystick axis input verified** (Zibo, `xp12_files/Log.txt`; the user: changes committed, no issues reported).
+  - Learn worked for both channels: `axis_turn` = axis 26 and `axis_turn2` = axis 27, both resting at 0.50, saved into `settings.json`.
+  - 91 axis turns (`turn` and `turn2`, both directions), 1 to 87 steps each. They locked the gazed control as an input (`LOCK #410 "Pilot HSI OBS"`, `LOCK #407 "Bank Angle"`) and unlocked on the timeout.
+  - No errors; gaze resolve avg 23–35 µs, moving parts ~18–41 µs per frame.
+  - Not exercised: the template `_defaults` in a real profile (`profile: none` in the log).
+  - Note: the `started (N steps/s)` value is the rate at the first frame past the deadzone, so it is mostly 0–4; the peak rate isn't logged.
 
 ---
 
