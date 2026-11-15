@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.28)
 
 project(VRKnob
-    VERSION 0.1.0
+    VERSION 1.0.0
     DESCRIPTION "Look-and-turn VR knob control for X-Plane 12"
     LANGUAGES CXX)
 
