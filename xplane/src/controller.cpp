@@ -402,7 +402,7 @@ struct Controller::Impl {
         return editor_window && editor_window->is_open() ? editor_window->editor().control : -1;
     }
     void on_editor_changed(const EditorClick& r);
-    void apply_entry(const ProfileEntry& entry, bool rebuild);
+    void apply_entry(const ProfileEntry& entry, bool rebuild, bool quiet = false);
     void on_list_action(const ListClick& r);
     void save_profile_entry();
     void check_profile_refs();
@@ -1337,7 +1337,7 @@ void Controller::Impl::on_editor_changed(const EditorClick& r) {
     apply_entry(editor_entry(editor_window->editor()), r.rebuild);
 }
 
-void Controller::Impl::apply_entry(const ProfileEntry& entry, bool rebuild) {
+void Controller::Impl::apply_entry(const ProfileEntry& entry, bool rebuild, bool quiet) {
     // Apply to the live controls the entry selects, so the change can be tried at once.
     int n = 0;
     if (cockpit)
@@ -1347,7 +1347,7 @@ void Controller::Impl::apply_entry(const ProfileEntry& entry, bool rebuild) {
                 c.config.from_profile = !config_is_default(entry.config);
                 ++n;
             }
-    log("EDIT \"{}\": {} ({} control{})", entry.label, profile_entry_text(entry), n, n == 1 ? "" : "s");
+    if (!quiet) log("EDIT \"{}\": {} ({} control{})", entry.label, profile_entry_text(entry), n, n == 1 ? "" : "s");
     auto same = [&](const ProfileEntry& e) {
         return e.label == entry.label && e.match == entry.match && e.object == entry.object;
     };
@@ -1358,7 +1358,20 @@ void Controller::Impl::apply_entry(const ProfileEntry& entry, bool rebuild) {
 }
 
 void Controller::Impl::on_list_action(const ListClick& r) {
-    if (!cockpit || !model || r.control < 0 || static_cast<std::size_t>(r.control) >= cockpit->controls.size()) return;
+    if (!cockpit || !model) return;
+    if (r.action == ListAction::IgnoreAll || r.action == ListAction::ActivateAll) {
+        const bool ignore = r.action == ListAction::IgnoreAll;
+        for (int c : r.controls) {
+            ProfileEntry e = control_entry(*cockpit, c);
+            e.config.ignore = ignore;
+            apply_entry(e, true, true);
+            if (edited_control() == c) editor_window->editor().config = e.config;
+        }
+        log("EDIT {} {} control{} (control list)", ignore ? "ignored" : "activated", r.controls.size(),
+            r.controls.size() == 1 ? "" : "s");
+        return;
+    }
+    if (r.control < 0 || static_cast<std::size_t>(r.control) >= cockpit->controls.size()) return;
     const bool vr = vr_enabled.geti() != 0;
     if (r.action == ListAction::Edit) {
         editor_window->open(open_editor(*cockpit, *model, r.control), vr);
@@ -1395,7 +1408,7 @@ void Controller::Impl::save_profile_entry() {
     std::string text = old ? *old : std::string();
     const std::string about =
         "VRKnob profile for " + last_model->acf_path.filename().string() + ", edited in the sim. See profiles/README.md.";
-    for (const auto& e : pending_entries) text = upsert_profile_entry(text, e, about);
+    text = upsert_profile_entries(text, pending_entries, about);
     std::ofstream out(path, std::ios::binary);
     out << text;
     if (out) log("profile: saved {} entr{} in {}", pending_entries.size(), pending_entries.size() == 1 ? "y" : "ies", path.string());

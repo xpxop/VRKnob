@@ -431,13 +431,22 @@ std::vector<UiItem> control_list_page(const Cockpit& cockpit, const ControlList&
     const auto shown = list_controls(cockpit, list);
     const int n = static_cast<int>(shown.size());
     const int first = std::clamp(list.scroll, 0, std::max(0, n - kListRows));
-    UiItem search{UiItem::Kind::Run, {kListWidth - 130, kSearchTop, kListWidth - 10, kSearchTop + 22}, "search"};
-    search.group = static_cast<int>(ListAction::Search);
-    items.push_back(std::move(search));
+    auto top_button = [&](int l, int r, ListAction a, std::string text) {
+        UiItem it{UiItem::Kind::Run, {l, kSearchTop, r, kSearchTop + 22}, std::move(text)};
+        it.group = static_cast<int>(a);
+        it.active = list.armed == static_cast<int>(a);
+        items.push_back(std::move(it));
+    };
+    auto all_text = [&](ListAction a, const char* text) {
+        return list.armed == static_cast<int>(a) ? std::format("sure? {} controls", n) : std::string(text);
+    };
+    top_button(286, 396, ListAction::IgnoreAll, all_text(ListAction::IgnoreAll, "ignore all"));
+    top_button(400, 510, ListAction::ActivateAll, all_text(ListAction::ActivateAll, "activate all"));
+    top_button(514, kListWidth - 10, ListAction::Search, "search");
     items.push_back({UiItem::Kind::Label,
-                     {10, kSearchTop, kListWidth - 136, kSearchTop + 22},
-                     std::format("{}-{} of {} controls{}", n ? first + 1 : 0, std::min(n, first + kListRows), n,
-                                 search_text.empty() ? std::string() : "   search: " + search_text)});
+                     {10, kSearchTop, 282, kSearchTop + 22},
+                     std::format("{}-{} of {}{}", n ? first + 1 : 0, std::min(n, first + kListRows), n,
+                                 search_text.empty() ? std::string() : "  search: " + search_text)});
     int y = kListRowsTop;
     for (int k = first; k < std::min(n, first + kListRows); ++k) {
         const int ci = shown[static_cast<std::size_t>(k)];
@@ -474,6 +483,8 @@ std::vector<UiItem> control_list_page(const Cockpit& cockpit, const ControlList&
 
 ListClick click_list(ControlList& list, const Cockpit& cockpit, const UiItem& item) {
     ListClick res;
+    const int armed = list.armed;
+    list.armed = 0; // any click disarms
     if (item.kind == UiItem::Kind::Tab) {
         list.filter = static_cast<ListFilter>(item.group);
         list.scroll = 0;
@@ -486,6 +497,19 @@ ListClick click_list(ControlList& list, const Cockpit& cockpit, const UiItem& it
     case ListAction::Down: scroll_list(list, cockpit, 1); break;
     case ListAction::PageDown: scroll_list(list, cockpit, kListRows); break;
     case ListAction::Search: res.action = ListAction::Search; break;
+    case ListAction::IgnoreAll:
+    case ListAction::ActivateAll: {
+        const bool ignore = item.group == static_cast<int>(ListAction::IgnoreAll);
+        const auto shown = list_controls(cockpit, list);
+        if (static_cast<int>(shown.size()) > kListConfirmAbove && armed != item.group) {
+            list.armed = item.group; // ask for a second click
+            break;
+        }
+        res.action = static_cast<ListAction>(item.group);
+        for (int c : shown)
+            if (cockpit.controls[static_cast<std::size_t>(c)].config.ignore != ignore) res.controls.push_back(c);
+        break;
+    }
     case ListAction::Close: res.action = ListAction::Close; break;
     case ListAction::Edit:
     case ListAction::Reset:

@@ -8,6 +8,8 @@
 //   obj8dump <aircraft.acf> --selftest                      aim from the pilot eye at every visible control
 //   obj8dump <aircraft.acf> --explain N                     what the ray from the pilot eye to control N hits
 //   obj8dump <aircraft.acf> --highlight N                   print the generated highlight OBJ of control N
+//   obj8dump <aircraft.acf> --groups                        per control: direction from the pilot eye and the
+//            visible object behind it (grouping research, tab-separated)
 //   add --profile <file.json> to --controls / --gaze to apply a profile
 //
 // Coordinates are in the OBJ frame (metres, rest pose with all datarefs = 0).
@@ -38,6 +40,7 @@ using namespace vrknob;
 namespace {
 
 void print(const std::string& s) { std::fputs(s.c_str(), stdout); }
+bool g_groups = false; ///< --groups
 
 std::string bindings(const Manipulator& m) {
     std::string s;
@@ -123,6 +126,23 @@ int dump_controls(const AircraftModel& model, const double* gaze, const Profile*
         const GazeResult g = r.resolve(ray);
         print(std::format("  resolver: #{} {} (occlusion tolerance {:.3f} m)\n", g.control, g.direct ? "direct" : "cone",
                           settings.occlusion_tolerance_m));
+        return 0;
+    }
+    if (g_groups) {
+        // For each control: azimuth/elevation from the pilot eye, and the visible object right behind
+        // its centre (ray from the eye through the centre, first scene hit beyond the centre).
+        print("index\tlabel\tx\ty\tz\taz\tel\tvisible\tbehind\n");
+        for (std::size_t i = 0; i < cp.controls.size(); ++i) {
+            const Control& c = cp.controls[i];
+            const Vec3 to = c.bounds.center - cp.pilot_eye;
+            const Vec3 dir = normalize(to);
+            std::string behind = "-";
+            if (auto h = cp.scene.raycast({c.bounds.center - dir * (c.bounds.radius * 0.5), dir}); h && h->t < 0.3)
+                behind = model.objects[h->id].attachment.file;
+            const double az = rad_to_deg(std::atan2(to.x, -to.z)), el = rad_to_deg(std::asin(dir.y));
+            print(std::format("{}\t{}\t{:.3f}\t{:.3f}\t{:.3f}\t{:.1f}\t{:.1f}\t{}\t{}\n", i, c.label, c.bounds.center.x,
+                              c.bounds.center.y, c.bounds.center.z, az, el, c.visible ? 1 : 0, behind));
+        }
         return 0;
     }
     if (selftest) {
@@ -239,6 +259,7 @@ int main(int argc, char** argv) {
         else if (a == "--controls") controls = true;
         else if (a == "--profile-template") tmpl = controls = true;
         else if (a == "--selftest") selftest = controls = true;
+        else if (a == "--groups") g_groups = controls = true;
         else if (a == "--explain" && i + 1 < argc) {
             explain = std::atoi(argv[++i]);
             controls = true;

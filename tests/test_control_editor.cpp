@@ -276,3 +276,54 @@ TEST_CASE("control list: filters, search, scrolling and row buttons" *
     CHECK(list.filter == ListFilter::Visible);
     CHECK(list.scroll == 0);
 }
+
+TEST_CASE("control list: ignore all / activate all act on the shown controls" *
+          doctest::skip(!std::filesystem::exists(VRKNOB_XP12_FILES_DIR "/B737-800X/b738_4k.acf"))) {
+    AircraftModel model;
+    REQUIRE_FALSE(load_aircraft(VRKNOB_XP12_FILES_DIR "/B737-800X/b738_4k.acf", model));
+    const Settings s;
+    Cockpit cp = build_cockpit(model, zero_value, s);
+    ControlList list;
+    auto button = [&](ListAction a) {
+        const auto items = control_list_page(cp, list, "");
+        return *std::find_if(items.begin(), items.end(), [&](const UiItem& it) {
+            return it.kind == UiItem::Kind::Run && it.group == static_cast<int>(a);
+        });
+    };
+    // A search showing 2 controls: one click, both change.
+    list.search = "wiper";
+    ListClick r = click_list(list, cp, button(ListAction::IgnoreAll));
+    CHECK(r.action == ListAction::IgnoreAll);
+    REQUIRE(r.controls.size() == 2);
+    std::vector<ProfileEntry> entries;
+    for (int c : r.controls) {
+        ProfileEntry e = control_entry(cp, c);
+        e.config.ignore = true;
+        cp.controls[static_cast<std::size_t>(c)].config = e.config;
+        entries.push_back(e);
+    }
+    // Already ignored controls are not reported again.
+    CHECK(click_list(list, cp, button(ListAction::IgnoreAll)).controls.empty());
+    CHECK(click_list(list, cp, button(ListAction::ActivateAll)).controls.size() == 2);
+
+    // Batch save: one pass, both entries written.
+    const std::string text = upsert_profile_entries("", entries, "about");
+    Profile p;
+    std::vector<std::string> w;
+    REQUIRE(parse_profile(text, p, w));
+    CHECK(p.entries.size() == 2);
+
+    // Many controls: the first click arms (button text asks), the second one acts.
+    list.search.clear();
+    r = click_list(list, cp, button(ListAction::IgnoreAll));
+    CHECK(r.action == ListAction::None);
+    CHECK(list.armed == static_cast<int>(ListAction::IgnoreAll));
+    CHECK(button(ListAction::IgnoreAll).text.starts_with("sure?"));
+    r = click_list(list, cp, button(ListAction::IgnoreAll));
+    CHECK(r.action == ListAction::IgnoreAll);
+    CHECK(r.controls.size() == cp.controls.size() - 2);
+    // Any other click disarms.
+    click_list(list, cp, button(ListAction::ActivateAll));
+    click_list(list, cp, button(ListAction::Down));
+    CHECK(list.armed == 0);
+}

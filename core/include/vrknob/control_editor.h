@@ -70,7 +70,10 @@ struct ControlList {
     int scroll = 0;     ///< first shown position in the filtered list
     ListFilter filter = ListFilter::All;
     std::string search; ///< case-insensitive substring of the label ("" = all)
+    /// "ignore all" / "activate all" on more than kListConfirmAbove controls needs a second click.
+    int armed = 0;      ///< 0, or the ListAction waiting for the confirming click
 };
+inline constexpr int kListConfirmAbove = 20;
 
 /// Control indices shown by the list, sorted by label (case-insensitive), then index.
 std::vector<int> list_controls(const Cockpit& cockpit, const ControlList& list);
@@ -81,14 +84,15 @@ int list_window_height();
 
 /// Run-button ids of the list (UiItem::group); per-control buttons carry the control in UiItem::row.
 enum class ListAction { None = 0, Edit = 1, Reset = 2, Ignore = 3, PageUp = 10, Up = 11, Down = 12, PageDown = 13,
-                        Search = 14, Close = 15 };
+                        Search = 14, Close = 15, IgnoreAll = 16, ActivateAll = 17 };
 
 /// `search_text`: shown in the search line (e.g. the text being typed).
 std::vector<UiItem> control_list_page(const Cockpit& cockpit, const ControlList& list, const std::string& search_text);
 
 struct ListClick {
     ListAction action = ListAction::None;
-    int control = -1; ///< Edit / Reset / Ignore
+    int control = -1;          ///< Edit / Reset / Ignore
+    std::vector<int> controls; ///< IgnoreAll / ActivateAll: the shown controls whose state changes
 };
 /// Handles tabs (filters) and scrolling itself; returns what the plugin has to do.
 ListClick click_list(ControlList& list, const Cockpit& cockpit, const UiItem& item);

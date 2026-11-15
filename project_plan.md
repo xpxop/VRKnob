@@ -11,13 +11,13 @@
 | 3 | Spike B: OBJ8/ACF parser + `obj8dump`, checked against the C172 | ✅ done; verified in the sim (172 ms, 42/42 objects, 155 manipulators) |
 | 4 | Milestone 1 MVP (C172, desktop then VR) | ✅ done: gaze targeting, highlight/cross, lock, encoder actuation, info window, push-to-lock; smoke test passes in the sim (12/12) |
 | 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ✅ done: M2a–M2e; Zibo 737 stress test passed (buttons, axis input, example profile, `zibo_smoke.txt` 15/15) |
-| 6 | Milestone 5: M5a settings window, M5b control editor, M5d distribution (M5c sound dropped) | ▶ M5a ✅; M5b control editor ✅; control list ("Edit all controls") built, sim test pending |
+| 6 | Milestone 5: M5a settings window, M5b control editor, M5d distribution (M5c sound dropped) | ▶ M5a ✅; M5b control editor ✅; control list ✅; ignore/activate all built, test pending; control grouping proposed |
 | 7+ | Milestone 3 (eye tracking: no eye-tracking headset yet), M4 MSFS | ⬜ / ⏸ |
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
-1. **User:** test the control list (status log 2026-11-15, "Control list built"); `Log.txt` + `profiles/b738_4k.json` into `xp12_files/`.
-2. **Claude:** then M5d (release zip, version display, community profiles folder/guide).
+1. **User:** test ignore all / activate all; decide on the grouping proposal (status log 2026-11-15, "Control grouping research").
+2. **Claude:** grouping (if wanted), then M5d (release zip, version display, community profiles folder/guide).
 3. **User:** rerun `sim-tests/c172_smoke.txt` and `sim-tests/zibo_smoke.txt` after larger changes (regression check).
 
 ### Status log
@@ -679,6 +679,28 @@
     4. **active → ignored** on a control: after about 1 s it can't be targeted; the reset button appears. **reset**: back to normal, and the entry is removed from `profiles/b738_4k.json`.
     5. **Customized** tab: shows the Zibo profile's 7 entries (the swaps and both grab handles).
     6. VR: laser clicks and readability. Send `Log.txt` + `profiles/b738_4k.json`.
+- **2026-11-15:** **Control list verified** (user: "all working very nicely"). New requests:
+  1. **ignore all** / **activate all** buttons that act on the controls currently in the list (e.g. only the 5 found by a search).
+  2. **Grouping of controls** by panel / captain vs FO side / FMC etc.: what information is there, and what likely works for other aircraft too?
+- **2026-11-15:** **Ignore all / activate all built** (93 tests pass, `./build.sh all` clean; not yet tested in the sim).
+  - The top line of the list now reads "N–M of K" | **ignore all** | **activate all** | **search**. Both buttons act on `list_controls()` (current tab + search) and only report controls whose state changes.
+  - With more than 20 controls (`kListConfirmAbove`), the first click arms the button (yellow, "sure? N controls") and the second click acts; any other click disarms it.
+  - Plugin: one quiet `apply_entry()` per control plus one log line `EDIT ignored|activated N controls (control list)`. The new `upsert_profile_entries()` saves them in a single parse/write; `upsert_profile_entry()` now uses it.
+  - Test: a search with 2 controls (one click), already-ignored controls not repeated, the batch save, arming on 745 controls, disarm on another click.
+  - Test protocol: search "wiper" → ignore all → both wipers ignored → activate all. "Customized" tab → activate all. "All" tab → ignore all asks "sure?" (don't confirm, or confirm and then activate all).
+- **2026-11-15:** **Control grouping research** (new `obj8dump --groups`: per control the azimuth/elevation from the pilot eye and the visible object right behind it).
+  - **Not usable:** the manipulator's own OBJ file. All Zibo hotspots are in `b738_cockpit.obj`, all C172 ones in `Cessna_172SP_cockpit.obj`.
+  - **The visible object behind each control** (ray from the eye through the control, first scene object behind it):
+    - C172: very good, because each instrument and radio is its own object: GNS 530 (18), GNS 430 (17), transponder (15), audio panel (12), S-TEC autopilot (9), ADF (5), DG, clock, altimeter, …
+    - Zibo: medium. `ovhd1`, `ovhd2`, `pdstl`, `pdstl_efis`, `main`, `honeywell` (MCP), `radio`, `HUD_HGS_Panel`, `manual_gear`, `selcal`, … but `ovhd2` also contains both FMCs.
+  - **Spatial clustering** (controls ≤ 6 cm apart, same object behind them): Zibo 139 clusters, 43 with ≥ 3 controls. They are real panels: FMC1 (70) and FMC2 (70) separately, MCP (21), CAPT EFIS (15), FO EFIS (14), IRS keypad (14), HUD keypad (18), Generators, Fuel pumps, Window heat, Captain / FO chrono, GPWS, MFD, audio panels (capt / FO / observer), radio panels. C172: 7 groups (GNS 530, GNS 430, transponder, lights, audio, autopilot).
+  - **Names:** automatic from the most common label words, else the shared command token (fmc1, irs), else the object name. Mostly good (FMC1, EFIS CAPT, IRS Keypad, Fuel Tank, Window Heat, Captain Chrono, GPWS, Transponder Code), some weak (MCP → "Mode", C172 lights → "Located Light"). So users must be able to rename.
+  - **Captain / centre / FO side:** from x (the vrconfig seats are at x = ±0.52 m in the Zibo; ±0.12 m around the centre line counts as centre) and from label/command words (capt, captain, pilot, fo, f/o, first officer, copilot, _1/_2). Reliable.
+  - **Coarse area** (overhead / glareshield / main panel / pedestal / side) from the direction alone: fixed angle limits misplace some groups (engine starters → "glareshield", FMCs → "main panel"). It needs the cluster's own surface orientation or user correction.
+  - **Proposal (waiting for the user):**
+    - A "Groups" tab/mode in the list: group headers (area + side + name, e.g. "Pedestal · Captain · FMC1 (70)") that can be collapsed, with ignore all / activate all per group.
+    - Groups computed at load (core, unit-tested, works for any aircraft).
+    - Renaming and moving controls between groups in the profile (`"groups"` section) via the editor.
 
 ---
 

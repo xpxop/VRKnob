@@ -174,8 +174,9 @@ bool config_is_default(const ControlConfig& c) {
 
 std::string profile_entry_text(const ProfileEntry& e) { return entry_json(e).dump(); }
 
-std::string upsert_profile_entry(std::string_view text, const ProfileEntry& e, const std::string& about) {
-    ojson root = ojson::parse(text, nullptr, false, true);
+std::string upsert_profile_entries(std::string_view text, const std::vector<ProfileEntry>& entries,
+                                  const std::string& about) {
+    ojson root = ojson::parse(text, nullptr, false, true); // parsed once, also for hundreds of entries
     if (root.is_discarded() || !root.is_object()) {
         root = ojson::object();
         root["_about"] = about;
@@ -183,25 +184,31 @@ std::string upsert_profile_entry(std::string_view text, const ProfileEntry& e, c
     }
     if (!root.contains("controls") || !root["controls"].is_array()) root["controls"] = ojson::array();
     ojson& list = root["controls"];
-    const ojson fresh = entry_json(e);
-    const bool keep = !config_is_default(e.config);
-    bool done = false;
-    for (std::size_t i = 0; i < list.size(); ++i) {
-        if (!same_key(list[i], e.label, e.match, e.object)) continue;
-        if (!keep) {
-            list.erase(i);
-        } else {
-            ojson merged = ojson::object();
-            for (const auto& [k, v] : list[i].items())
-                if (k.starts_with("_")) merged[k] = v; // notes stay
-            for (const auto& [k, v] : fresh.items()) merged[k] = v;
-            list[i] = merged;
+    for (const ProfileEntry& e : entries) {
+        const ojson fresh = entry_json(e);
+        const bool keep = !config_is_default(e.config);
+        bool done = false;
+        for (std::size_t i = 0; i < list.size(); ++i) {
+            if (!same_key(list[i], e.label, e.match, e.object)) continue;
+            if (!keep) {
+                list.erase(i);
+            } else {
+                ojson merged = ojson::object();
+                for (const auto& [k, v] : list[i].items())
+                    if (k.starts_with("_")) merged[k] = v; // notes stay
+                for (const auto& [k, v] : fresh.items()) merged[k] = v;
+                list[i] = merged;
+            }
+            done = true;
+            break;
         }
-        done = true;
-        break;
+        if (!done && keep) list.push_back(fresh);
     }
-    if (!done && keep) list.push_back(fresh);
     return root.dump(2) + "\n";
+}
+
+std::string upsert_profile_entry(std::string_view text, const ProfileEntry& e, const std::string& about) {
+    return upsert_profile_entries(text, {e}, about);
 }
 
 std::optional<std::string> remove_profile_entry(std::string_view text, const std::string& label,

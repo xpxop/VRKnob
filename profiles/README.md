@@ -43,6 +43,10 @@ now), **Customized** (has a profile entry) or **Ignored**; **search** filters by
 - **active / ignored**: toggles `ignore`;
 - the name (blue = customized, "(hidden)" = currently hidden by the aircraft).
 
+**ignore all** / **activate all** (top line) act on exactly the controls the list shows right now
+(tab + search), e.g. search "fmc", then "ignore all" ignores only those. With more than 20 controls
+the button asks for a second click ("sure? N controls").
+
 Changes are saved into `profiles/<aircraft>.json` one second after the last click (entry keyed by
 `label` + `match`, as in the template; notes `_…` in that entry are kept; an entry that changes
 nothing is removed). Before the first save VRKnob copies your file to `<aircraft>.json.bak`, because

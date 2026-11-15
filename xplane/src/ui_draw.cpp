@@ -19,13 +19,15 @@ void draw_ui_items(const std::vector<UiItem>& items, int l, int t, int hover_ite
         const bool hover = static_cast<int>(i) == hover_item && it.clickable();
         if (it.clickable()) {
             XPLMDrawTranslucentDarkBox(x0, y0, x1, y1);
-            if (hover || (it.kind == UiItem::Kind::Tab && it.active)) XPLMDrawTranslucentDarkBox(x0, y0, x1, y1);
+            if (hover || ((it.kind == UiItem::Kind::Tab || it.kind == UiItem::Kind::Run) && it.active))
+                XPLMDrawTranslucentDarkBox(x0, y0, x1, y1);
         }
         const std::array<float, 3>* color = &white;
         switch (it.kind) {
         case UiItem::Kind::Tab: color = it.active ? &blue : &grey; break;
         case UiItem::Kind::Value: color = it.active ? &blue : &grey; break;
         case UiItem::Kind::Text: color = it.active ? &blue : &white; break;
+        case UiItem::Kind::Run: color = it.active ? &yellow : &white; break; // armed: confirm with a 2nd click
         case UiItem::Kind::Help: color = help_override.empty() ? &dim : &yellow; break;
         default: color = &white; break;
         }

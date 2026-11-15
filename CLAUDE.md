@@ -42,6 +42,8 @@ ctest --preset tests
 # gaze self-test from the pilot eye (pick rate, resolve time) / what the ray to control N hits:
 ./build/linux-debug/tools/obj8dump "xp12_files/B737-800X/b738.acf" --selftest
 ./build/linux-debug/tools/obj8dump "xp12_files/B737-800X/b738.acf" --explain 91   # also prints the head pose aimed at it
+# grouping research: per control azimuth/elevation from the pilot eye + visible object behind it (TSV):
+./build/linux-debug/tools/obj8dump "xp12_files/B737-800X/b738_4k.acf" --groups
 ```
 - **In-sim smoke test** (run by the user on Windows, desktop): `X-Plane.exe --script="Resources/plugins/VRKnob/sim-tests/c172_smoke.txt"` (C172) or `…/zibo_smoke.txt` (Zibo 737, needs the shipped `profiles/b738_4k.json`). Head poses for scripts: `obj8dump <acf> --explain N` prints an "aim pose". See `sim-tests/README.md`. `build.sh` copies `sim-tests/` to `dist/VRKnob/`. Scripts can read the `vrknob/status/*` datarefs.
 - **Toolchain:**

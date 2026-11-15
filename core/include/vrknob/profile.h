@@ -111,6 +111,9 @@ bool config_is_default(const ControlConfig& c);
 /// starting with "_" in the old entry are kept), or appended. If `e` changes nothing, the entry is
 /// removed instead. `text` may be empty or invalid (a new profile is started). Comments are lost.
 std::string upsert_profile_entry(std::string_view text, const ProfileEntry& e, const std::string& about);
+/// The same for several entries in one pass (e.g. "ignore all" on hundreds of controls).
+std::string upsert_profile_entries(std::string_view text, const std::vector<ProfileEntry>& entries,
+                                   const std::string& about);
 /// Profile file text without the entry for (label, match, object). nullopt if `text` is invalid.
 std::optional<std::string> remove_profile_entry(std::string_view text, const std::string& label,
                                                 const std::string& match, const std::string& object);
