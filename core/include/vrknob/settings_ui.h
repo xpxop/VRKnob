@@ -58,7 +58,7 @@ struct UiRect {
 };
 
 struct UiItem {
-    enum class Kind { Tab, Label, Value, Minus, Plus, Reset, Run, Help };
+    enum class Kind { Tab, Label, Value, Minus, Plus, Reset, Run, Help, Text }; ///< Text: left-aligned, blue if active
     Kind kind = Kind::Label;
     UiRect rect;
     std::string text;

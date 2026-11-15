@@ -190,3 +190,89 @@ TEST_CASE("control editor: Zibo MCP heading knob" *
     click_editor(ed, s, *remove);
     CHECK(config_is_default(ed.config));
 }
+
+TEST_CASE("control list: filters, search, scrolling and row buttons" *
+          doctest::skip(!std::filesystem::exists(VRKNOB_XP12_FILES_DIR "/B737-800X/b738_4k.acf"))) {
+    AircraftModel model;
+    REQUIRE_FALSE(load_aircraft(VRKNOB_XP12_FILES_DIR "/B737-800X/b738_4k.acf", model));
+    const Settings s;
+    Cockpit cp = build_cockpit(model, zero_value, s);
+    ControlList list;
+    const auto all = list_controls(cp, list);
+    CHECK(all.size() == cp.controls.size());
+    for (std::size_t i = 1; i < all.size(); ++i) { // sorted by label, case-insensitive
+        std::string a = cp.controls[static_cast<std::size_t>(all[i - 1])].label, b = cp.controls[static_cast<std::size_t>(all[i])].label;
+        for (auto* t : {&a, &b})
+            for (auto& ch : *t) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        CHECK(a <= b);
+    }
+    list.filter = ListFilter::Visible;
+    CHECK(list_controls(cp, list).size() < all.size());
+    list.filter = ListFilter::All;
+    list.search = "wIPer";
+    CHECK(list_controls(cp, list).size() == 2);
+    list.search.clear();
+
+    // Customize one control: it shows a reset button and is in the "Customized" filter.
+    const int wiper = [&] {
+        for (std::size_t i = 0; i < cp.controls.size(); ++i)
+            if (cp.controls[i].label == "Wipers") return static_cast<int>(i);
+        return -1;
+    }();
+    REQUIRE(wiper >= 0);
+    list.search = "wiper";
+    auto items = control_list_page(cp, list, "");
+    auto count = [&](ListAction a) {
+        return std::count_if(items.begin(), items.end(), [&](const UiItem& it) {
+            return it.kind == UiItem::Kind::Run && it.group == static_cast<int>(a) && it.row >= 0;
+        });
+    };
+    CHECK(count(ListAction::Edit) == 2);
+    CHECK(count(ListAction::Reset) == 0);
+    cp.controls[static_cast<std::size_t>(wiper)].config.ignore = true;
+    items = control_list_page(cp, list, "");
+    CHECK(count(ListAction::Reset) == 1);
+    const auto ign = std::find_if(items.begin(), items.end(), [&](const UiItem& it) {
+        return it.group == static_cast<int>(ListAction::Ignore) && it.row == wiper;
+    });
+    REQUIRE(ign != items.end());
+    CHECK(ign->text == "ignored");
+    ListClick r = click_list(list, cp, *ign);
+    CHECK(r.action == ListAction::Ignore);
+    CHECK(r.control == wiper);
+    ProfileEntry e = control_entry(cp, wiper);
+    CHECK(e.config.ignore);
+    CHECK(e.match == "command_knob laminar/B738/knob/right_wiper_up laminar/B738/knob/right_wiper_dn");
+    list.search.clear();
+    list.filter = ListFilter::Customized;
+    CHECK(list_controls(cp, list) == std::vector<int>{wiper});
+    list.filter = ListFilter::Ignored;
+    CHECK(list_controls(cp, list).size() == 1);
+
+    // Scrolling stays within the list; layout fits and doesn't overlap.
+    list.filter = ListFilter::All;
+    scroll_list(list, cp, -5);
+    CHECK(list.scroll == 0);
+    scroll_list(list, cp, 100000);
+    CHECK(list.scroll == static_cast<int>(all.size()) - kListRows);
+    items = control_list_page(cp, list, "abc");
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        const auto& a = items[i].rect;
+        CHECK((a.l >= 0 && a.r <= kListWidth && a.t >= 0 && a.b <= list_window_height()));
+        if (!items[i].clickable()) continue;
+        for (std::size_t j = i + 1; j < items.size(); ++j)
+            if (items[j].clickable()) {
+                const auto& o = items[j].rect;
+                CHECK_FALSE((a.l < o.r && o.l < a.r && a.t < o.b && o.t < a.b));
+            }
+    }
+    const auto up = std::find_if(items.begin(), items.end(), [](const UiItem& it) {
+        return it.kind == UiItem::Kind::Run && it.group == static_cast<int>(ListAction::PageUp);
+    });
+    click_list(list, cp, *up);
+    CHECK(list.scroll == static_cast<int>(all.size()) - 2 * kListRows);
+    const auto tab = std::find_if(items.begin(), items.end(), [](const UiItem& it) { return it.kind == UiItem::Kind::Tab && it.group == 1; });
+    click_list(list, cp, *tab);
+    CHECK(list.filter == ListFilter::Visible);
+    CHECK(list.scroll == 0);
+}

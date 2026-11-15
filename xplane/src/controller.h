@@ -16,6 +16,7 @@
 //                            held like a mouse click; vrknob/push2 = older name of vrknob/pull
 //   vrknob/settings          open/close the settings window (changes apply at once, saved to settings.json)
 //   vrknob/edit              open/close the control editor for the locked / looked-at control (profile entry)
+//   vrknob/edit_all          open/close the list of all controls (reset / edit / ignore per control)
 //   vrknob/reload            re-read settings.json and the aircraft profile
 //   vrknob/axis_learn_turn, axis_learn_turn2   learn the joystick axis for cw/ccw, cw2/ccw2
 //   vrknob/encoder_trace     log raw turn command timing (ENC lines); vrknob/encoder_mark adds a marker

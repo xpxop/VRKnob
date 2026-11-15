@@ -11,12 +11,12 @@
 | 3 | Spike B: OBJ8/ACF parser + `obj8dump`, checked against the C172 | ✅ done; verified in the sim (172 ms, 42/42 objects, 155 manipulators) |
 | 4 | Milestone 1 MVP (C172, desktop then VR) | ✅ done: gaze targeting, highlight/cross, lock, encoder actuation, info window, push-to-lock; smoke test passes in the sim (12/12) |
 | 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ✅ done: M2a–M2e; Zibo 737 stress test passed (buttons, axis input, example profile, `zibo_smoke.txt` 15/15) |
-| 6 | Milestone 5: M5a settings window, M5b control editor, M5d distribution (M5c sound dropped) | ▶ M5a ✅; M5b (control editor) built, sim test pending |
+| 6 | Milestone 5: M5a settings window, M5b control editor, M5d distribution (M5c sound dropped) | ▶ M5a ✅; M5b control editor ✅; control list ("Edit all controls") built, sim test pending |
 | 7+ | Milestone 3 (eye tracking: no eye-tracking headset yet), M4 MSFS | ⬜ / ⏸ |
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
-1. **User:** test the control editor (status log 2026-11-15, "M5b control editor built"); `Log.txt` + the written `profiles/b738_4k.json` into `xp12_files/`.
+1. **User:** test the control list (status log 2026-11-15, "Control list built"); `Log.txt` + `profiles/b738_4k.json` into `xp12_files/`.
 2. **Claude:** then M5d (release zip, version display, community profiles folder/guide).
 3. **User:** rerun `sim-tests/c172_smoke.txt` and `sim-tests/zibo_smoke.txt` after larger changes (regression check).
 
@@ -658,6 +658,27 @@
     5. Another control, e.g. a switch nobody uses: Options → ignore on → after about 1 s it can no longer be targeted (cockpit rebuilt).
     6. Close the editor. Check `profiles/b738_4k.json` (entries, notes kept) and `b738_4k.json.bak`. **Plugins > VRKnob > Reload**: the behaviour stays.
     7. VR: open the editor with the laser; check hover, clicks and that it stays readable. Send `Log.txt` + `profiles/b738_4k.json`.
+- **2026-11-15:** **M5b control editor verified** (user: all requested tests performed, all working). The log has 6 editor openings, 66 edits and 28 profile saves; no unknown commands.
+- **2026-11-15:** **User request: "Edit all controls for this aircraft..."** A menu item that opens a scrollable list of all found controls with their names. Per row, from the left: a reset-to-default button (only on customized controls), an edit button (opens the normal control editor), an ignore toggle, the name.
+- **2026-11-15:** **Control list built** (92 tests pass, `./build.sh all` clean; not yet tested in the sim).
+  - **Core** (`control_editor.{h,cpp}`):
+    - `ControlList` (scroll, filter, search) and `list_controls()`: sorted by label, case-insensitive. Filters: all / visible / customized / ignored; plus a substring search.
+    - `control_list_page()`: 4 filter tabs; a "N–M of K controls" line with a search button; 16 rows of `[reset]` (only if customized) `[edit]` `[active|ignored]` name (new item kind `Text`: left-aligned, blue = customized, "(hidden)" marked); then page up / up / down / page down / close. 640 × 484 px.
+    - `click_list()` (filters and scrolling itself; Edit / Reset / Ignore / Search / Close for the plugin), `scroll_list()`, `control_entry()` (current entry of a control; the editor uses it too).
+    - Test: sorting, filters, search, reset button only when customized, ignore toggle, entry key, scroll limits, layout, page up, tab resets scroll.
+    - Extra beyond the request: the filters and the search, because the Zibo has 751 controls.
+  - **Plugin** (`xplane/src/list_window.{h,cpp}`):
+    - Command `vrknob/edit_all` + menu item **Edit all controls for this aircraft...**; VR window like the others. Mouse wheel scrolls 3 rows; search typing filters live.
+    - Edit opens the control editor for that control; it is then pinned and highlighted, which also helps to find it in the cockpit.
+    - Ignore / reset go through the new `apply_entry()`: live apply, debounced save, rebuild for ignore. An open editor on the same control follows.
+    - Pending saves are now a list, so several entries are written in one go.
+  - **Test protocol (Zibo):**
+    1. Copy `dist/VRKnob/`. **Plugins > VRKnob > Edit all controls for this aircraft...**
+    2. Scroll (buttons, wheel), switch the filters, and search "wiper" (keyboard).
+    3. **edit** on "Wipers": the editor opens and the knob is highlighted.
+    4. **active → ignored** on a control: after about 1 s it can't be targeted; the reset button appears. **reset**: back to normal, and the entry is removed from `profiles/b738_4k.json`.
+    5. **Customized** tab: shows the Zibo profile's 7 entries (the swaps and both grab handles).
+    6. VR: laser clicks and readability. Send `Log.txt` + `profiles/b738_4k.json`.
 
 ---
 
@@ -972,7 +993,7 @@ Split so that **target selection is tested in the sim before anything is actuate
     - **encoder acceleration**: fast spinning multiplies the step, with a configurable curve. Global default in Settings, per-control override.
 - **M3, eye tracking:** OpenXR API layer + 1€ filter. Virtual Desktop's runtime advertises `XR_EXT_eye_gaze_interaction`.
 - **M4, MSFS bridge:** on hold.
-- **M5, polish** (plan 2026-11-15 in the status log; M5a ✅, M5b ▶ built): a settings file + UI for everything in `vrknob::Settings` (enable, mode, timeout, colours, highlight/cross on-off, concentric primary, moving parts occlude, cone, global smoothing/acceleration/repeat defaults, …), a profile editor (perhaps in the VR window: "invert this knob", "ignore this control"), sounds, community profiles, CI, macOS build.
+- **M5, polish** (plan 2026-11-15 in the status log; M5a ✅, M5b ✅ + control list ▶ built): a settings file + UI for everything in `vrknob::Settings` (enable, mode, timeout, colours, highlight/cross on-off, concentric primary, moving parts occlude, cone, global smoothing/acceleration/repeat defaults, …), a profile editor (perhaps in the VR window: "invert this knob", "ignore this control"), sounds, community profiles, CI, macOS build.
 
 ## 9. Verification
 - **Host:** `./build.sh all` produces both plugins plus the PDB, and the tests pass. `obj8dump` on the C172 matches §4.

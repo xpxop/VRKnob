@@ -4,6 +4,7 @@
 #include "log.h"
 #include "settings_window.h"
 #include "editor_window.h"
+#include "list_window.h"
 #include "vrknob/control_editor.h"
 #include "vrknob/actuator.h"
 #include "vrknob/cockpit.h"
@@ -284,7 +285,9 @@ struct Controller::Impl {
     XPLMCommandRef cmd_edit = nullptr;
     std::unique_ptr<EditorWindow> editor_window;
     int last_focus = -1;                     ///< last control the gaze found (for the menu item)
-    std::optional<ProfileEntry> pending_entry; ///< edited entry waiting to be saved
+    std::vector<ProfileEntry> pending_entries; ///< edited entries waiting to be saved
+    XPLMCommandRef cmd_edit_all = nullptr;     ///< vrknob/edit_all: list of all controls
+    std::unique_ptr<ListWindow> list_window;
     double profile_save_due = -1;
     bool profile_rebuild = false;
     XPLMCommandRef cmd_trace = nullptr, cmd_mark = nullptr;
@@ -399,6 +402,8 @@ struct Controller::Impl {
         return editor_window && editor_window->is_open() ? editor_window->editor().control : -1;
     }
     void on_editor_changed(const EditorClick& r);
+    void apply_entry(const ProfileEntry& entry, bool rebuild);
+    void on_list_action(const ListClick& r);
     void save_profile_entry();
     void check_profile_refs();
     void create_window();
@@ -468,6 +473,8 @@ Controller::Impl::Impl(XPLMMenuID m) : menu(m) {
     XPLMRegisterCommandHandler(cmd_settings, command_cb, 1, this);
     cmd_edit = XPLMCreateCommand("vrknob/edit", "VRKnob: open/close the control editor for the looked-at control");
     XPLMRegisterCommandHandler(cmd_edit, command_cb, 1, this);
+    cmd_edit_all = XPLMCreateCommand("vrknob/edit_all", "VRKnob: open/close the list of all controls of this aircraft");
+    XPLMRegisterCommandHandler(cmd_edit_all, command_cb, 1, this);
     cmd_trace = XPLMCreateCommand("vrknob/encoder_trace", "VRKnob: encoder trace on/off (logs raw turn command timing)");
     cmd_mark = XPLMCreateCommand("vrknob/encoder_mark", "VRKnob: write a numbered marker into the encoder trace");
     XPLMRegisterCommandHandler(cmd_trace, command_cb, 1, this);
@@ -507,6 +514,7 @@ Controller::Impl::Impl(XPLMMenuID m) : menu(m) {
         item_mode = XPLMAppendMenuItemWithCommand(menu, "Push-to-lock mode", cmd_mode);
         XPLMAppendMenuItemWithCommand(menu, "Settings...", cmd_settings);
         XPLMAppendMenuItemWithCommand(menu, "Edit looked-at control...", cmd_edit);
+        XPLMAppendMenuItemWithCommand(menu, "Edit all controls for this aircraft...", cmd_edit_all);
         XPLMAppendMenuItemWithCommand(menu, "Reload settings and profile", cmd_reload);
         item_trace = XPLMAppendMenuItemWithCommand(menu, "Encoder trace", cmd_trace);
         XPLMAppendMenuItemWithCommand(menu, "Encoder trace: mark", cmd_mark);
@@ -543,12 +551,14 @@ Controller::Impl::Impl(XPLMMenuID m) : menu(m) {
     create_window();
     settings_window = std::make_unique<SettingsWindow>(settings, [this](const ClickResult& r) { on_setting_changed(r); });
     editor_window = std::make_unique<EditorWindow>(settings, [this](const EditorClick& r) { on_editor_changed(r); });
+    list_window = std::make_unique<ListWindow>([this]() -> const Cockpit* { return cockpit.get(); },
+                                               [this](const ListClick& r) { on_list_action(r); });
 }
 
 Controller::Impl::~Impl() {
     if (pending.valid()) pending.wait();
     clear_aircraft();
-    for (auto* c : {cmd_toggle, cmd_hold, cmd_mode, cmd_reload, cmd_settings, cmd_edit, cmd_trace, cmd_mark, cmd_learn[0], cmd_learn[1]})
+    for (auto* c : {cmd_toggle, cmd_hold, cmd_mode, cmd_reload, cmd_settings, cmd_edit, cmd_edit_all, cmd_trace, cmd_mark, cmd_learn[0], cmd_learn[1]})
         XPLMUnregisterCommandHandler(c, command_cb, 1, this);
     for (const auto& ic : input_cmds) XPLMUnregisterCommandHandler(ic.ref, command_cb, 1, this);
     if (pre_loop) XPLMDestroyFlightLoop(pre_loop);
@@ -604,8 +614,9 @@ void Controller::Impl::clear_aircraft() {
 
 void Controller::Impl::apply_model(std::shared_ptr<const AircraftModel> new_model) {
     if (new_model != last_model) { // another aircraft: finish edits of the old one first
-        if (pending_entry) save_profile_entry();
+        if (!pending_entries.empty()) save_profile_entry();
         if (editor_window) editor_window->close();
+        if (list_window) list_window->close();
     }
     clear_aircraft();
     ++generation; // a still-running build for an older aircraft is discarded when it finishes
@@ -1323,7 +1334,10 @@ void Controller::Impl::toggle_editor() {
 }
 
 void Controller::Impl::on_editor_changed(const EditorClick& r) {
-    const ProfileEntry entry = editor_entry(editor_window->editor());
+    apply_entry(editor_entry(editor_window->editor()), r.rebuild);
+}
+
+void Controller::Impl::apply_entry(const ProfileEntry& entry, bool rebuild) {
     // Apply to the live controls the entry selects, so the change can be tried at once.
     int n = 0;
     if (cockpit)
@@ -1334,13 +1348,41 @@ void Controller::Impl::on_editor_changed(const EditorClick& r) {
                 ++n;
             }
     log("EDIT \"{}\": {} ({} control{})", entry.label, profile_entry_text(entry), n, n == 1 ? "" : "s");
-    pending_entry = entry;
+    auto same = [&](const ProfileEntry& e) {
+        return e.label == entry.label && e.match == entry.match && e.object == entry.object;
+    };
+    std::erase_if(pending_entries, same);
+    pending_entries.push_back(entry);
     profile_save_due = XPLMGetElapsedTime() + 1.0; // one write after a burst of clicks
-    if (r.rebuild) profile_rebuild = true;
+    if (rebuild) profile_rebuild = true;
+}
+
+void Controller::Impl::on_list_action(const ListClick& r) {
+    if (!cockpit || !model || r.control < 0 || static_cast<std::size_t>(r.control) >= cockpit->controls.size()) return;
+    const bool vr = vr_enabled.geti() != 0;
+    if (r.action == ListAction::Edit) {
+        editor_window->open(open_editor(*cockpit, *model, r.control), vr);
+        return;
+    }
+    ProfileEntry e = control_entry(*cockpit, r.control);
+    bool rebuild = false;
+    if (r.action == ListAction::Ignore) {
+        e.config.ignore = !e.config.ignore;
+        rebuild = true;
+    } else if (r.action == ListAction::Reset) {
+        rebuild = e.config.ignore;
+        e.config = {};
+    } else {
+        return;
+    }
+    apply_entry(e, rebuild);
+    if (edited_control() == r.control) { // keep an open editor on the same control in step
+        editor_window->editor().config = e.config;
+    }
 }
 
 void Controller::Impl::save_profile_entry() {
-    if (!pending_entry || !last_model) return;
+    if (pending_entries.empty() || !last_model) return;
     const std::string stem = last_model->acf_path.stem().string();
     const fs::path path = plugin_dir / "profiles" / (stem + ".json");
     std::error_code ec;
@@ -1350,14 +1392,15 @@ void Controller::Impl::save_profile_entry() {
         const fs::path bak = fs::path(path.string() + ".bak");
         if (!fs::exists(bak, ec)) fs::copy_file(path, bak, ec);
     }
-    const std::string text = upsert_profile_entry(
-        old ? *old : std::string(), *pending_entry,
-        "VRKnob profile for " + last_model->acf_path.filename().string() + ", edited in the sim. See profiles/README.md.");
+    std::string text = old ? *old : std::string();
+    const std::string about =
+        "VRKnob profile for " + last_model->acf_path.filename().string() + ", edited in the sim. See profiles/README.md.";
+    for (const auto& e : pending_entries) text = upsert_profile_entry(text, e, about);
     std::ofstream out(path, std::ios::binary);
     out << text;
-    if (out) log("profile: saved entry \"{}\" in {}", pending_entry->label, path.string());
+    if (out) log("profile: saved {} entr{} in {}", pending_entries.size(), pending_entries.size() == 1 ? "y" : "ies", path.string());
     else log("profile: cannot write {}", path.string());
-    pending_entry.reset();
+    pending_entries.clear();
     if (profile_rebuild) {
         profile_rebuild = false;
         if (!pending_model) pending_model = last_model; // "ignore" changes the gaze targets
@@ -1593,6 +1636,10 @@ int Controller::Impl::command_cb(XPLMCommandRef cmd, XPLMCommandPhase phase, voi
         log("ENC {:.1f} f={} MARK {}", self->trace_ms(), XPLMGetCycleNumber(), ++self->trace_mark);
         return 1;
     }
+    if (cmd == self->cmd_edit_all) {
+        if (self->list_window) self->list_window->toggle(self->vr_enabled.geti() != 0);
+        return 1;
+    }
     if (cmd == self->cmd_edit) {
         self->toggle_editor();
         return 1;
@@ -1654,6 +1701,7 @@ void Controller::on_vr_changed(bool entering) {
     impl_->place_window(entering);
     if (impl_->settings_window) impl_->settings_window->place(entering);
     if (impl_->editor_window) impl_->editor_window->place(entering);
+    if (impl_->list_window) impl_->list_window->place(entering);
 }
 
 void Controller::set_model(std::shared_ptr<const AircraftModel> model) {

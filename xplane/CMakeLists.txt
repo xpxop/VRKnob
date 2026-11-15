@@ -7,6 +7,7 @@ add_library(vrknob_xplane SHARED
     src/controller.cpp
     src/settings_window.cpp
     src/editor_window.cpp
+    src/list_window.cpp
     src/ui_draw.cpp)
 
 target_link_libraries(vrknob_xplane PRIVATE vrknob::core XPLM::SDK)

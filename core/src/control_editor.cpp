@@ -134,11 +134,10 @@ ControlEditor open_editor(const Cockpit& cockpit, const AircraftModel& model, in
     const Control& c = cockpit.controls[static_cast<std::size_t>(control)];
     e.control = control;
     e.title = c.label;
-    const auto& main = c.parts[static_cast<std::size_t>(c.primary >= 0 ? c.primary : 0)];
-    e.label = c.label;
-    e.match = main.signature; // same key as the template
-    e.config = c.config;
-    e.config.from_profile = false;
+    const ProfileEntry key = control_entry(cockpit, control); // same key as the template
+    e.label = key.label;
+    e.match = key.match;
+    e.config = key.config;
     e.original = e.config;
 
     // Everything the model offers for this control.
@@ -177,6 +176,17 @@ ControlEditor open_editor(const Cockpit& cockpit, const AircraftModel& model, in
         add_choice(list, e.config.inputs[k]); // e.g. a typed command from the profile
     }
     return e;
+}
+
+ProfileEntry control_entry(const Cockpit& cockpit, int control) {
+    ProfileEntry p;
+    if (control < 0 || static_cast<std::size_t>(control) >= cockpit.controls.size()) return p;
+    const Control& c = cockpit.controls[static_cast<std::size_t>(control)];
+    p.label = c.label;
+    p.match = c.parts[static_cast<std::size_t>(c.primary >= 0 ? c.primary : 0)].signature;
+    p.config = c.config;
+    p.config.from_profile = false;
+    return p;
 }
 
 ProfileEntry editor_entry(const ControlEditor& e) {
@@ -363,6 +373,128 @@ EditorClick click_editor(ControlEditor& e, const Settings& g, const UiItem& item
     b.config = e.config;
     res.changed = profile_entry_text(a) != profile_entry_text(b);
     res.rebuild = res.changed && e.config.ignore != ignore_before;
+    return res;
+}
+
+// --- Control list
+
+namespace {
+constexpr int kListTabTop = 6, kListTabBottom = 34, kSearchTop = 38, kListRowsTop = 64, kListRowH = 24;
+constexpr int kListButtonsTop = kListRowsTop + kListRows * kListRowH + 6;
+constexpr int kRowResetL = 10, kRowResetR = 70, kEditL = 74, kEditR = 124, kIgnoreL = 128, kIgnoreR = 204, kNameL = 210;
+
+std::string lower(std::string s) {
+    for (auto& ch : s) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    return s;
+}
+bool customized(const Control& c) { return !config_is_default(c.config); }
+} // namespace
+
+int list_window_height() { return kListButtonsTop + 30; }
+
+std::vector<int> list_controls(const Cockpit& cockpit, const ControlList& list) {
+    std::vector<int> out;
+    const std::string needle = lower(list.search);
+    for (std::size_t i = 0; i < cockpit.controls.size(); ++i) {
+        const Control& c = cockpit.controls[i];
+        if (list.filter == ListFilter::Visible && !c.visible) continue;
+        if (list.filter == ListFilter::Customized && !customized(c)) continue;
+        if (list.filter == ListFilter::Ignored && !c.config.ignore) continue;
+        if (!needle.empty() && lower(c.label).find(needle) == std::string::npos) continue;
+        out.push_back(static_cast<int>(i));
+    }
+    std::stable_sort(out.begin(), out.end(), [&](int a, int b) {
+        return lower(cockpit.controls[static_cast<std::size_t>(a)].label) <
+               lower(cockpit.controls[static_cast<std::size_t>(b)].label);
+    });
+    return out;
+}
+
+void scroll_list(ControlList& list, const Cockpit& cockpit, int rows) {
+    const int n = static_cast<int>(list_controls(cockpit, list).size());
+    list.scroll = std::clamp(list.scroll + rows, 0, std::max(0, n - kListRows));
+}
+
+std::vector<UiItem> control_list_page(const Cockpit& cockpit, const ControlList& list, const std::string& search_text) {
+    std::vector<UiItem> items;
+    static const char* filters[] = {"All", "Visible", "Customized", "Ignored"};
+    const int tab_w = (kListWidth - 20) / 4;
+    for (int f = 0; f < 4; ++f) {
+        UiItem t;
+        t.kind = UiItem::Kind::Tab;
+        t.rect = {10 + f * tab_w + 2, kListTabTop, 10 + (f + 1) * tab_w - 2, kListTabBottom};
+        t.text = filters[f];
+        t.group = f;
+        t.active = static_cast<int>(list.filter) == f;
+        items.push_back(std::move(t));
+    }
+    const auto shown = list_controls(cockpit, list);
+    const int n = static_cast<int>(shown.size());
+    const int first = std::clamp(list.scroll, 0, std::max(0, n - kListRows));
+    UiItem search{UiItem::Kind::Run, {kListWidth - 130, kSearchTop, kListWidth - 10, kSearchTop + 22}, "search"};
+    search.group = static_cast<int>(ListAction::Search);
+    items.push_back(std::move(search));
+    items.push_back({UiItem::Kind::Label,
+                     {10, kSearchTop, kListWidth - 136, kSearchTop + 22},
+                     std::format("{}-{} of {} controls{}", n ? first + 1 : 0, std::min(n, first + kListRows), n,
+                                 search_text.empty() ? std::string() : "   search: " + search_text)});
+    int y = kListRowsTop;
+    for (int k = first; k < std::min(n, first + kListRows); ++k) {
+        const int ci = shown[static_cast<std::size_t>(k)];
+        const Control& c = cockpit.controls[static_cast<std::size_t>(ci)];
+        const int b = y + kListRowH - 3;
+        auto button = [&](int l, int r, ListAction a, const char* text) {
+            UiItem it{UiItem::Kind::Run, {l, y, r, b}, text, ci};
+            it.group = static_cast<int>(a);
+            items.push_back(std::move(it));
+        };
+        if (customized(c)) button(kRowResetL, kRowResetR, ListAction::Reset, "reset");
+        button(kEditL, kEditR, ListAction::Edit, "edit");
+        button(kIgnoreL, kIgnoreR, ListAction::Ignore, c.config.ignore ? "ignored" : "active");
+        UiItem name{UiItem::Kind::Text, {kNameL, y, kListWidth - 10, b},
+                    fit(c.label, 62) + (c.visible ? "" : "  (hidden)"), ci};
+        name.active = customized(c);
+        items.push_back(std::move(name));
+        y += kListRowH;
+    }
+    const int w = (kListWidth - 20) / 5;
+    const std::pair<ListAction, const char*> nav[] = {{ListAction::PageUp, "page up"},
+                                                      {ListAction::Up, "up"},
+                                                      {ListAction::Down, "down"},
+                                                      {ListAction::PageDown, "page down"},
+                                                      {ListAction::Close, "close"}};
+    for (int i = 0; i < 5; ++i) {
+        UiItem it{UiItem::Kind::Run, {10 + i * w + 2, kListButtonsTop, 10 + (i + 1) * w - 2, kListButtonsTop + 24},
+                  nav[i].second};
+        it.group = static_cast<int>(nav[i].first);
+        items.push_back(std::move(it));
+    }
+    return items;
+}
+
+ListClick click_list(ControlList& list, const Cockpit& cockpit, const UiItem& item) {
+    ListClick res;
+    if (item.kind == UiItem::Kind::Tab) {
+        list.filter = static_cast<ListFilter>(item.group);
+        list.scroll = 0;
+        return res;
+    }
+    if (item.kind != UiItem::Kind::Run) return res;
+    switch (static_cast<ListAction>(item.group)) {
+    case ListAction::PageUp: scroll_list(list, cockpit, -kListRows); break;
+    case ListAction::Up: scroll_list(list, cockpit, -1); break;
+    case ListAction::Down: scroll_list(list, cockpit, 1); break;
+    case ListAction::PageDown: scroll_list(list, cockpit, kListRows); break;
+    case ListAction::Search: res.action = ListAction::Search; break;
+    case ListAction::Close: res.action = ListAction::Close; break;
+    case ListAction::Edit:
+    case ListAction::Reset:
+    case ListAction::Ignore:
+        res.action = static_cast<ListAction>(item.group);
+        res.control = item.row;
+        break;
+    default: break;
+    }
     return res;
 }
 

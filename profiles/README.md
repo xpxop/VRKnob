@@ -32,6 +32,17 @@ focus and highlighted while it is open, so you can try every change with your en
 - **undo changes** returns to the state when the editor opened, **remove entry** to the model's
   defaults.
 
+**All controls:** **Plugins > VRKnob > Edit all controls for this aircraft...** (command
+`vrknob/edit_all`) lists every control the plugin found, sorted by name, 16 per page. Scroll with
+**up/down/page up/page down** or the mouse wheel; the tabs filter to **Visible** (not hidden right
+now), **Customized** (has a profile entry) or **Ignored**; **search** filters by name as you type
+(keyboard; Enter = done, Esc = clear). Per row, from the left:
+- **reset** (only on customized controls): back to the model's defaults (removes the entry);
+- **edit**: opens the control editor for it (the control is highlighted in the cockpit, so it is
+  also a way to find a control);
+- **active / ignored**: toggles `ignore`;
+- the name (blue = customized, "(hidden)" = currently hidden by the aircraft).
+
 Changes are saved into `profiles/<aircraft>.json` one second after the last click (entry keyed by
 `label` + `match`, as in the template; notes `_…` in that entry are kept; an entry that changes
 nothing is removed). Before the first save VRKnob copies your file to `<aircraft>.json.bak`, because

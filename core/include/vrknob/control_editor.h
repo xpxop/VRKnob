@@ -34,6 +34,8 @@ struct ControlEditor {
 };
 
 ControlEditor open_editor(const Cockpit& cockpit, const AircraftModel& model, int control);
+/// The profile entry of a control as it is now (key as in the template, current config).
+ProfileEntry control_entry(const Cockpit& cockpit, int control);
 /// The profile entry the editor writes.
 ProfileEntry editor_entry(const ControlEditor& e);
 /// Sets input `slot` to run `command` (adds it to the slot's choices).
@@ -58,5 +60,38 @@ struct EditorClick {
     EditorAction action = EditorAction::None; ///< Type / Close for the window
 };
 EditorClick click_editor(ControlEditor& e, const Settings& global, const UiItem& item);
+
+// --- "Edit all controls" list: every control of the aircraft, scrollable, with per row
+//     [reset] (only if customized)  [edit]  [ignore on/off]  name
+
+enum class ListFilter { All = 0, Visible = 1, Customized = 2, Ignored = 3 };
+
+struct ControlList {
+    int scroll = 0;     ///< first shown position in the filtered list
+    ListFilter filter = ListFilter::All;
+    std::string search; ///< case-insensitive substring of the label ("" = all)
+};
+
+/// Control indices shown by the list, sorted by label (case-insensitive), then index.
+std::vector<int> list_controls(const Cockpit& cockpit, const ControlList& list);
+
+inline constexpr int kListWidth = 640;
+inline constexpr int kListRows = 16;
+int list_window_height();
+
+/// Run-button ids of the list (UiItem::group); per-control buttons carry the control in UiItem::row.
+enum class ListAction { None = 0, Edit = 1, Reset = 2, Ignore = 3, PageUp = 10, Up = 11, Down = 12, PageDown = 13,
+                        Search = 14, Close = 15 };
+
+/// `search_text`: shown in the search line (e.g. the text being typed).
+std::vector<UiItem> control_list_page(const Cockpit& cockpit, const ControlList& list, const std::string& search_text);
+
+struct ListClick {
+    ListAction action = ListAction::None;
+    int control = -1; ///< Edit / Reset / Ignore
+};
+/// Handles tabs (filters) and scrolling itself; returns what the plugin has to do.
+ListClick click_list(ControlList& list, const Cockpit& cockpit, const UiItem& item);
+void scroll_list(ControlList& list, const Cockpit& cockpit, int rows);
 
 } // namespace vrknob

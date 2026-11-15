@@ -25,13 +25,14 @@ void draw_ui_items(const std::vector<UiItem>& items, int l, int t, int hover_ite
         switch (it.kind) {
         case UiItem::Kind::Tab: color = it.active ? &blue : &grey; break;
         case UiItem::Kind::Value: color = it.active ? &blue : &grey; break;
+        case UiItem::Kind::Text: color = it.active ? &blue : &white; break;
         case UiItem::Kind::Help: color = help_override.empty() ? &dim : &yellow; break;
         default: color = &white; break;
         }
         if (hover) color = &yellow;
         std::string text = it.kind == UiItem::Kind::Help && !help_override.empty() ? help_override : it.text;
         int x = x0 + 4;
-        if (it.kind != UiItem::Kind::Label && it.kind != UiItem::Kind::Help) {
+        if (it.kind != UiItem::Kind::Label && it.kind != UiItem::Kind::Help && it.kind != UiItem::Kind::Text) {
             const int w = static_cast<int>(
                 XPLMMeasureString(xplmFont_Proportional, text.c_str(), static_cast<int>(text.size())));
             // Centred; long values (editor bindings) start at the left edge instead.
