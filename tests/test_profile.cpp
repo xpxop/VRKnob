@@ -295,3 +295,41 @@ TEST_CASE("profile: shipped Zibo 737 profile and the zibo_smoke.txt aim poses" *
     REQUIRE(push.size() == 1);
     CHECK(push[0].value == 1.0); // logo light off (0) -> on
 }
+
+TEST_CASE("profile: config_is_default agrees with the written entry for every field") {
+    // config_is_default() checks the fields directly (it runs for every control each frame);
+    // it must flag exactly the configs that write something into the profile.
+    using Mod = void (*)(ControlConfig&);
+    const Mod mods[] = {
+        [](ControlConfig& c) { c.ignore = true; },
+        [](ControlConfig& c) { c.invert = true; },
+        [](ControlConfig& c) { c.swap = true; },
+        [](ControlConfig& c) { c.step = 0.5; },
+        [](ControlConfig& c) { c.step2 = 0.5; },
+        [](ControlConfig& c) { c.detent_steps = false; },
+        [](ControlConfig& c) { c.group = "x"; },
+        [](ControlConfig& c) { c.axis_max_rate_hz = 1; },
+        [](ControlConfig& c) { c.bounce_max_s = 1; },
+        [](ControlConfig& c) { c.bounce_ratio = 1; },
+        [](ControlConfig& c) { c.reverse_window_s = 1; },
+        [](ControlConfig& c) { c.accel_cutoff1_hz = 1; },
+        [](ControlConfig& c) { c.accel_cutoff2_hz = 1; },
+        [](ControlConfig& c) { c.accel_rate1_hz = 1; },
+        [](ControlConfig& c) { c.accel_rate2_hz = 1; },
+        [](ControlConfig& c) { c.hold_fast_s = 1; },
+        [](ControlConfig& c) { c.hold_rate_hz = 1; },
+        [](ControlConfig& c) { c.inputs[7].kind = InputBinding::Kind::None; },
+    };
+    ProfileEntry e;
+    CHECK(config_is_default(e.config));
+    CHECK(profile_entry_text(e) == "{}");
+    for (std::size_t i = 0; i < std::size(mods); ++i) {
+        ProfileEntry m;
+        mods[i](m.config);
+        CAPTURE(i);
+        CHECK_FALSE(config_is_default(m.config));
+        CHECK(profile_entry_text(m) != "{}");
+    }
+    e.config.from_profile = true; // bookkeeping only, not written
+    CHECK(config_is_default(e.config));
+}

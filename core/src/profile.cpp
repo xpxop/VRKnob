@@ -2,6 +2,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <format>
 
 namespace vrknob {
@@ -168,9 +169,15 @@ bool same_binding(const InputBinding& a, const InputBinding& b) {
 }
 
 bool config_is_default(const ControlConfig& c) {
-    ProfileEntry e;
-    e.config = c;
-    return entry_json(e).empty();
+    // Same fields as entry_json(), without building JSON (the control list checks every control
+    // each frame).
+    if (c.ignore || c.invert || c.swap || c.step > 0 || c.step2 > 0 || c.detent_steps || c.group) return false;
+    for (const auto* o : {&c.axis_max_rate_hz, &c.bounce_max_s, &c.bounce_ratio, &c.reverse_window_s,
+                          &c.accel_cutoff1_hz, &c.accel_cutoff2_hz, &c.accel_rate1_hz, &c.accel_rate2_hz,
+                          &c.hold_fast_s, &c.hold_rate_hz})
+        if (*o) return false;
+    return std::all_of(c.inputs.begin(), c.inputs.end(),
+                       [](const InputBinding& b) { return b.kind == InputBinding::Kind::Default; });
 }
 
 std::string profile_entry_text(const ProfileEntry& e) { return entry_json(e).dump(); }

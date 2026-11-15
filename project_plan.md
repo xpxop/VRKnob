@@ -11,12 +11,12 @@
 | 3 | Spike B: OBJ8/ACF parser + `obj8dump`, checked against the C172 | ✅ done; verified in the sim (172 ms, 42/42 objects, 155 manipulators) |
 | 4 | Milestone 1 MVP (C172, desktop then VR) | ✅ done: gaze targeting, highlight/cross, lock, encoder actuation, info window, push-to-lock; smoke test passes in the sim (12/12) |
 | 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ✅ done: M2a–M2e; Zibo 737 stress test passed (buttons, axis input, example profile, `zibo_smoke.txt` 15/15) |
-| 6 | Milestone 5: M5a settings window, M5b control editor, M5d distribution (M5c sound dropped) | ▶ M5a ✅; M5b control editor ✅; control list ✅; ignore/activate all + control groups built, sim test pending |
+| 6 | Milestone 5: M5a settings window, M5b control editor, M5d distribution (M5c sound dropped) | ▶ M5a ✅; M5b control editor ✅; control list ✅; ignore/activate all ✅; control groups ✅; list frame cost fixed, sim check pending |
 | 7+ | Milestone 3 (eye tracking: no eye-tracking headset yet), M4 MSFS | ⬜ / ⏸ |
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
-1. **User:** test ignore/activate all and the groups (status log 2026-11-15, "Control groups built"); `Log.txt` + `profiles/b738_4k.json` into `xp12_files/`.
+1. **User:** check the control list's frame cost (status log 2026-11-15, "Control list frame cost"): PluginAdmin with all 747 Zibo controls listed.
 2. **Claude:** then M5d (release zip, version display, community profiles folder/guide).
 3. **User:** rerun `sim-tests/c172_smoke.txt` and `sim-tests/zibo_smoke.txt` after larger changes (regression check).
 
@@ -735,6 +735,26 @@
     5. Search "efis" on the Groups tab: only the EFIS groups, opened.
     6. Editor of any control → Options → Group `>`: the control moves to that group in the list. `default` puts it back.
     7. Also test the top **ignore all / activate all** from the previous step (search "wiper"). VR: laser and readability. Send `Log.txt` + `profiles/b738_4k.json`.
+- **2026-11-15:** **Groups and ignore/activate all tested in the sim: all working** (user). Observation: with all controls listed, VRKnob cost about 8–10 fps (PluginAdmin), and the cost grew with the number of listed controls.
+- **2026-11-15:** **Control list frame cost fixed** (97 tests pass, `./build.sh all` clean; sim check pending).
+  - **Cause:** the list page is rebuilt on every draw (needed: visibility and configs change at runtime). That rebuild:
+    - sorted all controls with a comparator that made two lower-case copies of the labels per comparison;
+    - filtered twice per page (rows + total);
+    - built a JSON object per control in `config_is_default()` ("Customized" tab, reset buttons).
+  - **Fix:**
+    - allocation-free case-insensitive sort and search (`iless` / `icontains`);
+    - one pass for rows + total (`rows_and_total`);
+    - `config_is_default()` checks the fields directly, with a new test that keeps it consistent with the written entry for every field.
+  - **Measured on the Zibo** (Linux release, 747 controls, ms per page; bench in the scratchpad, not tracked):
+
+    | Tab | Before | After |
+    | --- | --- | --- |
+    | All | 1.22 | 0.10 |
+    | Visible | 0.94 | 0.08 |
+    | Customized | 0.15 | 0.006 |
+    | Groups (all open) | 0.63 | 0.011 |
+
+  - **Check:** PluginAdmin with the list open on "All" (Zibo) should show a cost close to the list being closed. If a few fps remain, the rest is drawing (about 60 strings + boxes per frame, independent of the list length); the next step would then be to draw fewer boxes.
 ---
 
 ## 1. Goal

@@ -422,9 +422,22 @@ constexpr int kListTabTop = 6, kListTabBottom = 34, kSearchTop = 38, kListRowsTo
 constexpr int kListButtonsTop = kListRowsTop + kListRows * kListRowH + 6;
 constexpr int kRowResetL = 10, kRowResetR = 70, kEditL = 74, kEditR = 124, kIgnoreL = 128, kIgnoreR = 204, kNameL = 210;
 
+char lc(char ch) { return static_cast<char>(std::tolower(static_cast<unsigned char>(ch))); }
 std::string lower(std::string s) {
-    for (auto& ch : s) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    for (auto& ch : s) ch = lc(ch);
     return s;
+}
+// Case-insensitive helpers without allocations: the list page is rebuilt every frame while the
+// window is open, for up to ~750 controls (a per-comparison lower() copy cost > 1 ms per frame).
+bool iless(std::string_view a, std::string_view b) {
+    return std::lexicographical_compare(a.begin(), a.end(), b.begin(), b.end(),
+                                        [](char x, char y) { return lc(x) < lc(y); });
+}
+/// needle must be lower case.
+bool icontains(std::string_view hay, std::string_view needle) {
+    return needle.empty() ||
+           std::search(hay.begin(), hay.end(), needle.begin(), needle.end(),
+                       [](char x, char y) { return lc(x) == y; }) != hay.end();
 }
 bool customized(const Control& c) { return !config_is_default(c.config); }
 } // namespace
@@ -441,12 +454,12 @@ std::vector<int> list_controls(const Cockpit& cockpit, const ControlList& list) 
         if (list.filter == ListFilter::Visible && !c.visible) continue;
         if (list.filter == ListFilter::Customized && !customized(c)) continue;
         if (list.filter == ListFilter::Ignored && !c.config.ignore) continue;
-        if (!needle.empty() && lower(c.label).find(needle) == std::string::npos) continue;
+        if (!icontains(c.label, needle)) continue;
         out.push_back(static_cast<int>(i));
     }
     std::stable_sort(out.begin(), out.end(), [&](int a, int b) {
-        return lower(cockpit.controls[static_cast<std::size_t>(a)].label) <
-               lower(cockpit.controls[static_cast<std::size_t>(b)].label);
+        return iless(cockpit.controls[static_cast<std::size_t>(a)].label,
+                     cockpit.controls[static_cast<std::size_t>(b)].label);
     });
     return out;
 }
@@ -457,26 +470,36 @@ std::vector<int> group_members(const Cockpit& cp, const ControlList& list, std::
     std::vector<int> out;
     const std::string needle = lower(list.search);
     for (int c : cp.groups[g].controls)
-        if (needle.empty() || lower(cp.controls[static_cast<std::size_t>(c)].label).find(needle) != std::string::npos)
-            out.push_back(c);
+        if (icontains(cp.controls[static_cast<std::size_t>(c)].label, needle)) out.push_back(c);
     return out;
 }
 } // namespace
 
-std::vector<ListRow> list_rows(const Cockpit& cockpit, const ControlList& list) {
+namespace {
+/// The rows and the number of controls they stand for (collapsed groups included).
+std::vector<ListRow> rows_and_total(const Cockpit& cockpit, const ControlList& list, int& total) {
     std::vector<ListRow> rows;
+    total = 0;
     if (list.filter != ListFilter::Groups) {
         for (int c : list_controls(cockpit, list)) rows.push_back({-1, c});
+        total = static_cast<int>(rows.size());
         return rows;
     }
     for (std::size_t g = 0; g < cockpit.groups.size(); ++g) {
         const auto members = group_members(cockpit, list, g);
         if (members.empty()) continue;
+        total += static_cast<int>(members.size());
         rows.push_back({static_cast<int>(g), -1});
         if (!list.search.empty() || list.expanded.contains(group_key(cockpit.groups[g])))
             for (int c : members) rows.push_back({static_cast<int>(g), c});
     }
     return rows;
+}
+} // namespace
+
+std::vector<ListRow> list_rows(const Cockpit& cockpit, const ControlList& list) {
+    int total = 0;
+    return rows_and_total(cockpit, list, total);
 }
 
 void scroll_list(ControlList& list, const Cockpit& cockpit, int rows) {
@@ -498,8 +521,8 @@ std::vector<UiItem> control_list_page(const Cockpit& cockpit, const ControlList&
         t.active = static_cast<int>(list.filter) == f;
         items.push_back(std::move(t));
     }
-    const auto rows = list_rows(cockpit, list);
-    const int total = static_cast<int>(list_controls(cockpit, list).size());
+    int total = 0;
+    const auto rows = rows_and_total(cockpit, list, total);
     const int n = static_cast<int>(rows.size());
     const int first = std::clamp(list.scroll, 0, std::max(0, n - kListRows));
     auto armed_text = [&](ListAction a, int group, int count, const char* text) {
