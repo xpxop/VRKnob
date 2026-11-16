@@ -26,7 +26,7 @@ if [[ -d dist/VRKnob ]]; then
   mkdir -p dist/VRKnob/profiles/community
   cp profiles/README.md dist/VRKnob/profiles/
   cp profiles/community/*.json profiles/community/README.md dist/VRKnob/profiles/community/
-  cp README.md THIRD_PARTY_NOTICES.txt dist/VRKnob/
+  cp README.md THIRD_PARTY_NOTICES.txt LICENSE dist/VRKnob/
   echo
   echo "Staged plugin (copy this folder to X-Plane 12/Resources/plugins/):"
   find dist/VRKnob -type f | sort

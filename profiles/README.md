@@ -26,6 +26,7 @@ template itself is a valid profile that changes nothing.
 **Community profiles shipped with VRKnob** (`profiles/community/`):
 - `Cessna_172SP.json` (Laminar C172): push flips the rocker switches; one ignored hotspot.
 - `a321.json` / `a321_StdDef.json` (ToLiss A321): keeps the knobs targetable in VR (`dataref_values`),
+  makes the panels block the gaze (`static_datarefs`),
   FCU knobs turn with the X-Plane autopilot commands and push/pull with the ToLiss commands, baro in
   0.01 inHg steps, ND range/mode and ADIRS one position per click. Pushbuttons: add them yourself (see
   "Added controls").
@@ -179,6 +180,21 @@ VRKnob uses these values instead of the sim's whenever it decides which parts ar
 moving parts are. The aircraft itself is not changed. Use this when an aircraft hides its manipulators
 in a mode where VRKnob should still use them. The ToLiss Airbus does this in VR, where its plugin handles
 the knobs itself. The log lists each fixed value at load (`VRKnob uses … (dataref_values)`).
+
+### Panels that count as moving (`static_datarefs`)
+
+```json
+"static_datarefs": ["ckpt/panelsCheck"]
+```
+
+VRKnob only uses fixed cockpit geometry to decide what blocks your gaze and where the cross sits.
+Anything a dataref rotates or moves (yokes, levers, needles) is left out. Some aircraft put whole
+panels under an animation that stays at 0 in flight; the ToLiss does this with `ckpt/panelsCheck`.
+The gaze then passes through those panels, and the cross and added controls land on the wall behind
+them. Geometry moved only by the datarefs listed here counts as fixed. If one of them changes after
+all, VRKnob rebuilds the cockpit. `obj8dump <acf> --controls` lists the datarefs that move the most
+geometry near the pilot (`moving geometry near the pilot …`); a panel dataref with many triangles there
+is a candidate.
 
 ## Global settings (`settings.json`)
 

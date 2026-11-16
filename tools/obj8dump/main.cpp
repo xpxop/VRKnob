@@ -199,6 +199,18 @@ int dump_controls(const AircraftModel& model, const double* gaze, const Profile*
                           cp.scene_refs.size() > 10 ? ", ..." : ""));
     }
     for (const auto& [k, v] : cp.value_overrides) print(std::format("profile fixes {} = {:g}\n", k, v));
+    for (std::size_t i = 0; i < cp.static_refs.size(); ++i)
+        print(std::format("profile static: {} ({} nearby triangles in the scene)\n", cp.static_refs[i].to_string(),
+                          cp.static_ref_tris[i]));
+    if (!cp.moving_tris.empty()) { // geometry left out as moving: big ones may be panels ("static_datarefs")
+        std::vector<std::pair<int, std::string>> top;
+        for (const auto& [k, n] : cp.moving_tris) top.emplace_back(n, k);
+        std::sort(top.rbegin(), top.rend());
+        std::string list;
+        for (std::size_t k = 0; k < top.size() && k < 6; ++k)
+            list += std::format("{}{} ({})", k ? ", " : "", top[k].second, top[k].first);
+        print(std::format("moving geometry near the pilot (not in the scene), by dataref: {}\n", list));
+    }
     if (profile)
         print(std::format("profile: {} entries, {} controls configured, {} ignored\n", cp.profile_entries,
                           cp.profile_matched, cp.profile_ignored));

@@ -112,6 +112,10 @@ struct Profile {
     /// DataRef::to_string()), e.g. {"1-sim/vrManipsVisible": 0} keeps the ToLiss manipulators that
     /// the aircraft hides in VR targetable.
     std::map<std::string, double> dataref_values;
+    /// "static_datarefs": geometry moved only by these datarefs counts as static for gaze occlusion
+    /// (posed at the current value), e.g. the ToLiss "ckpt/panelsCheck" panel rotation (0 in flight)
+    /// that would otherwise take the whole overhead panel out of the scene.
+    std::vector<std::string> static_datarefs;
 };
 
 /// Parses a profile. Problems are appended to `warnings`; bad entries are skipped, not fatal.

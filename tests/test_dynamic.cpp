@@ -278,3 +278,33 @@ TEST_CASE("scene visibility changes and profile dataref_values (C172)" *
     update_dynamic(dyn, model, sim);
     CHECK(dyn.dynamic_values[dyn.dynamic_overrides[0].first] == 0.5);
 }
+
+TEST_CASE("profile static_datarefs: moving geometry joins the scene, a change triggers the refresh (C172)" *
+          doctest::skip(!std::filesystem::exists(VRKNOB_XP12_FILES_DIR "/Cessna 172 SP/Cessna_172SP.acf"))) {
+    AircraftModel model;
+    REQUIRE_FALSE(load_aircraft(VRKNOB_XP12_FILES_DIR "/Cessna 172 SP/Cessna_172SP.acf", model));
+    const Settings s;
+    const Cockpit plain = build_cockpit(model, zero_value, s);
+    std::vector<std::string> w;
+    Profile bad;
+    REQUIRE(parse_profile(R"({"static_datarefs": [3, "a/b"]})", bad, w));
+    CHECK(w.size() == 1);
+    CHECK(bad.static_datarefs == std::vector<std::string>{"a/b"});
+    // A dataref that alone moves some geometry (e.g. a needle): with it static, that geometry joins.
+    bool found = false;
+    for (const auto& [name, tris] : plain.moving_tris) {
+        Profile p;
+        p.static_datarefs = {name};
+        const Cockpit cp = build_cockpit(model, zero_value, s, &p);
+        if (cp.static_ref_tris[0] == 0) continue; // its geometry also moves with other datarefs
+        found = true;
+        CAPTURE(name);
+        CHECK(cp.scene.size() > plain.scene.size());
+        CHECK_FALSE(cp.moving_tris.contains(name));
+        CHECK(scene_visibility_changes(cp, model, zero_value) == 0);
+        const ValueFn moved = [&](const DataRef& d) { return d.to_string() == name ? 0.5 : 0.0; };
+        CHECK(scene_visibility_changes(cp, model, moved) == cp.static_ref_tris[0]);
+        break;
+    }
+    CHECK(found);
+}

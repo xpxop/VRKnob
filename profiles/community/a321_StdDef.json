@@ -6,6 +6,8 @@
     "_note": "1 in VR (the aircraft then handles the knobs itself); VRKnob keeps using the manipulators.",
     "1-sim/vrManipsVisible": 0
   },
+  "_static_note": "ckpt/panelsCheck rotates nearly all panels (0 in flight); without this they would not block the gaze, and the cross and added controls would land on the walls behind them.",
+  "static_datarefs": ["ckpt/panelsCheck"],
   "controls": [
     { "_note": "FCU: standard X-Plane autopilot commands (ToLiss handles them); push = managed, pull = selected.",
       "label": "1-sim/cockpit/autopilot/speed",

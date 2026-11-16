@@ -301,6 +301,15 @@ bool parse_profile(std::string_view text, Profile& out, std::vector<std::string>
                 else warnings.push_back("dataref_values \"" + k + "\": must be a number");
             }
     }
+    if (root.contains("static_datarefs")) {
+        if (!root["static_datarefs"].is_array()) warnings.emplace_back("\"static_datarefs\" must be an array of names");
+        else
+            for (const auto& v : root["static_datarefs"]) {
+                if (!v.is_string() || DataRef::parse(v.get<std::string>()).empty())
+                    warnings.emplace_back("static_datarefs: entries must be dataref names");
+                else out.static_datarefs.push_back(DataRef::parse(v.get<std::string>()).to_string());
+            }
+    }
     if (!root.contains("controls")) return true;
     if (!root["controls"].is_array()) {
         warnings.emplace_back("\"controls\" must be an array");

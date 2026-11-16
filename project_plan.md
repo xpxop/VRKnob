@@ -11,15 +11,15 @@
 | 3 | Spike B: OBJ8/ACF parser + `obj8dump`, checked against the C172 | ✅ done; verified in the sim (172 ms, 42/42 objects, 155 manipulators) |
 | 4 | Milestone 1 MVP (C172, desktop then VR) | ✅ done: gaze targeting, highlight/cross, lock, encoder actuation, info window, push-to-lock; smoke test passes in the sim (12/12) |
 | 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ✅ done: M2a–M2e; Zibo 737 stress test passed (buttons, axis input, example profile, `zibo_smoke.txt` 15/15) |
-| 6 | Milestone 5: M5a settings window, M5b control editor, M5d distribution (M5c sound dropped) | ✅ M5a, M5b (editor, list, ignore/activate all, groups), M5d (release zip, version, community profiles); version 1.0.0; licence pending |
-| 6b | Plugin-driven cockpits (ToLiss A321): added controls, dataref_values, scene refresh, diagnostics snapshot | ✅ tested in VR; rename fix + paste built, sim check pending |
+| 6 | Milestone 5: M5a settings window, M5b control editor, M5d distribution (M5c sound dropped) | ✅ M5a, M5b (editor, list, ignore/activate all, groups), M5d (release zip, version, community profiles); version 1.0.0; MIT licence; on GitHub (xpxop/VRKnob) |
+| 6b | Plugin-driven cockpits (ToLiss A321): added controls, dataref_values, scene refresh, diagnostics snapshot | ✅ tested in VR (rename, paste ok); static_datarefs for the ToLiss panels built, sim check pending |
 | 7+ | Milestone 3 (eye tracking: no eye-tracking headset yet), M4 MSFS | ⬜ / ⏸ |
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
-1. **User:** check the rename fix, Ctrl+V and the cross offset (status log 2026-11-16, "Rename fix, paste, cross offset").
-2. **User (on hold):** choose the licence (recommendation: MIT, see status log 2026-11-15 "Licence question").
-3. **User:** rerun `sim-tests/c172_smoke.txt` and `sim-tests/zibo_smoke.txt` after larger changes (regression check).
+1. **User:** check the ToLiss panels (status log 2026-11-16, "static_datarefs"): delete and re-add BAT 1, then check the cross and highlights on the overhead.
+2. **User:** rerun `sim-tests/c172_smoke.txt` and `sim-tests/zibo_smoke.txt` after larger changes (regression check).
+3. **Claude:** next milestone, to be chosen with the user.
 
 ### Status log
 - **2026-11-14:** Project laid out. MSFS put on hold, X-Plane first. The SDK docs (`XPSDK430/XPlane-Plugin-SDK.md`) and the C172 files were reviewed, and their findings are folded into this plan (§3, §4). Toolchain set up: clang/lld 20, ninja and xwin. clang 18 was rejected because the current MSVC STL needs clang ≥ 19.
@@ -853,6 +853,24 @@
     1. Added control → **rename** → type a name → Enter: the editor reopens under the new name (log `EDIT added control "Added 1" renamed to …`).
     2. Copy `toliss_airbus/lightcommands/LLandLightUp` on the desktop; in the editor **type command**, Ctrl+V, Enter.
     3. Settings > Display > Cross offset 0.03: the cross stays visible on the Airbus buttons.
+- **2026-11-16:** **Rename and paste work** (user). Cross offset helps only a bit; on the overhead even 0.1 m is not enough. The user added BAT 1, MODE SEL and ENG 1 PUMP (roughly one plane): BAT 1 shows neither cross nor highlight, the other two work. The user chose the **MIT licence**, added the remote `https://github.com/xpxop/VRKnob.git`, and asked Claude to push from now on.
+- **2026-11-16:** **static_datarefs** (103 tests pass, `./build.sh all` clean; sim check pending).
+  - **Cause:** in the ToLiss, `ckpt/panelsCheck` (a panel rotation, 0 in flight) moves nearly all panels (313k nearby triangles), so they counted as moving and stayed out of the occlusion scene.
+    - The gaze passed through the panels: BAT 1 was placed on `walls_outer.obj` at 0.994 m; the real panel is at 0.664 m.
+    - MODE SEL / ENG 1 PUMP were placed about 1 cm behind the button faces.
+  - **Fix:**
+    - Profile root key `static_datarefs` (array of names): geometry moved only by these datarefs joins the scene, posed at the build value (`chain_moves(…, fixed)`).
+    - `Cockpit::static_refs`/`static_ref_values`/`static_ref_tris`; `scene_visibility_changes()` adds a static dataref's triangles when its value changed, so the plugin rebuilds.
+    - `Cockpit::moving_tris` (nearby triangles left out as moving, by dataref) is printed by `obj8dump --controls` ("moving geometry near the pilot …") to find candidates.
+    - Zibo/C172: the top entries are yokes, correctly left out.
+  - ToLiss community profiles: `"static_datarefs": ["ckpt/panelsCheck"]`. Offline: the BAT 1 ray now stops at 0.664 m (lamps.obj); self-test unchanged at 114/121; scene 329,893 triangles.
+  - Test: C172, a dataref that alone moves geometry joins the scene; a value change counts as a scene change; parse warnings.
+  - **MIT licence:** `LICENSE` (Copyright (c) 2026 xpxop), staged in `dist/VRKnob/` and the release zip; licence section in README.md; the contribution guide points to github.com/xpxop/VRKnob, and contributions are accepted under MIT.
+  - **Git:** remote `origin` = https://github.com/xpxop/VRKnob.git. Claude now commits and pushes.
+  - **Test (ToLiss, VR):**
+    1. BAT 1 in your `profiles/a321.json` sits behind the panel: open its editor (Edit all controls) → **delete control**, look at BAT 1 → **Add control where I look...**, rename, bind `toliss_airbus/eleccommands/Bat1Toggle`. Or delete the entry in the file.
+    2. Your own `profiles/a321.json` was copied from the old community profile: add `"static_datarefs": ["ckpt/panelsCheck"],` at the top level, as in `profiles/community/a321.json`.
+    3. Overhead, FCU, pedestal: the cross stays visible (offset 0.01–0.02 should be enough now), and highlights show.
 ---
 
 ## 1. Goal

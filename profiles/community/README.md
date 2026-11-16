@@ -34,8 +34,10 @@ ignored, useful group names. If you made one, please share it.
 5. **Check it.** After **Reload settings and profile**, `Log.txt` must show
    `VRKnob: profile <aircraft>.json: loaded` and no warnings about it: search the log for
    `profile` (unknown keys, bad values, `selects no control`, commands or datarefs that don't exist).
-6. **Send it** as a pull request that adds `profiles/community/<aircraft>.json`, or attach the file
-   to an issue. Mention the aircraft's version; a profile for a different version may not match.
+6. **Send it** as a pull request to <https://github.com/xpxop/VRKnob> that adds
+   `profiles/community/<aircraft>.json`, or attach the file to an issue there. Mention the aircraft's
+   version; a profile for a different version may not match. By sending a profile you agree that it is
+   distributed under VRKnob's MIT licence.
 
 **Please don't include** files or content from the aircraft itself (OBJs, textures, the template
 with its full control list). A profile only names controls (`label`, `match`), commands and datarefs.

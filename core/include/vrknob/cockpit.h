@@ -11,6 +11,7 @@
 #include "vrknob/raycast.h"
 #include "vrknob/settings.h"
 
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -119,6 +120,14 @@ struct Cockpit {
     };
     std::vector<SceneChain> scene_chains;
     std::vector<DataRef> scene_refs; ///< the datarefs scene_chains depend on (to sample)
+    /// Profile "static_datarefs": their geometry is in the scene, posed at the build value; a rebuild
+    /// follows when one changes (scene_visibility_changes counts their nearby triangles).
+    std::vector<DataRef> static_refs;
+    std::vector<double> static_ref_values;
+    std::vector<int> static_ref_tris;
+    /// Nearby triangles left out of the scene because a dataref moves them (by dataref; for obj8dump:
+    /// candidates for "static_datarefs").
+    std::map<std::string, int> moving_tris;
     /// Dataref values fixed by the profile ("dataref_values"); they replace the sim's values.
     std::map<std::string, double> value_overrides;
     std::vector<std::pair<std::size_t, double>> dynamic_overrides; ///< (index in dynamic_refs, value)

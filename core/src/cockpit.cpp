@@ -26,7 +26,6 @@ Mat4 attachment_transform(const AcfObject& a) {
            Mat4::rotation({1, 0, 0}, a.the) * Mat4::rotation({0, 0, 1}, -a.phi);
 }
 
-/// True if the chain moves geometry with a dataref (rotate/translate driven by a value).
 /// Icosphere (80 triangles) around `c`.
 std::vector<Triangle> sphere_triangles(const Vec3& c, double r) {
     const double t = (1.0 + std::sqrt(5.0)) / 2.0;
@@ -48,10 +47,14 @@ std::vector<Triangle> sphere_triangles(const Vec3& c, double r) {
     return out;
 }
 
-bool chain_moves(const Obj8& obj, int chain) {
+/// True if the chain moves geometry with a dataref (rotate/translate driven by a value).
+/// Datarefs in `fixed` (profile "static_datarefs") don't count: their geometry is posed at the
+/// current value and treated as static.
+bool chain_moves(const Obj8& obj, int chain, const std::vector<std::string>& fixed = {}) {
     for (int op : obj.chains[static_cast<std::size_t>(chain)]) {
         const AnimOp& a = obj.anims[static_cast<std::size_t>(op)];
-        if ((a.kind == AnimKind::Rotate || a.kind == AnimKind::Translate) && !a.dataref.empty())
+        if ((a.kind == AnimKind::Rotate || a.kind == AnimKind::Translate) && !a.dataref.empty() &&
+            std::find(fixed.begin(), fixed.end(), a.dataref.to_string()) == fixed.end())
             return true;
     }
     return false;
@@ -328,6 +331,16 @@ Cockpit build_cockpit(const AircraftModel& model, const ValueFn& sim_values, con
     std::map<std::string, int> dyn_index; ///< DataRef::to_string() -> index into cp.dynamic_refs
     std::vector<Triangle> scene_tris;
     std::vector<std::uint32_t> scene_ids;
+    // Profile "static_datarefs": geometry they move counts as static (posed at the current value).
+    std::vector<std::string> static_names;
+    if (profile)
+        for (const auto& n : profile->static_datarefs) {
+            const DataRef d = DataRef::parse(n);
+            static_names.push_back(d.to_string());
+            cp.static_refs.push_back(d);
+            cp.static_ref_values.push_back(values(d));
+            cp.static_ref_tris.push_back(0);
+        }
     auto add_scene_ref = [&](const DataRef& d) {
         if (d.empty() || d.is_command) return;
         if (std::find(cp.scene_refs.begin(), cp.scene_refs.end(), d) == cp.scene_refs.end()) cp.scene_refs.push_back(d);
@@ -417,6 +430,8 @@ Cockpit build_cockpit(const AircraftModel& model, const ValueFn& sim_values, con
         std::vector<ChainPose> poses(obj.chains.size());
         std::vector<int> state(obj.chains.size(), 0); // 0 unknown, 1 in scene, 2 moving, 3 hidden
         std::vector<int> scene_chain(obj.chains.size(), -1); // index in cp.scene_chains
+        std::vector<std::vector<int>> chain_static(obj.chains.size());          // into static_names
+        std::vector<std::vector<std::string>> chain_moving(obj.chains.size()); // moving datarefs
         auto near = [&](const Vec3& p) { return dot(p - cp.pilot_eye, p - cp.pilot_eye) <= r2; };
         for (const auto& b : obj.batches) {
             if (b.manip >= 0 || b.lod != 0 || b.draw_disabled) continue;
@@ -424,9 +439,18 @@ Cockpit build_cockpit(const AircraftModel& model, const ValueFn& sim_values, con
             if (state[ci] == 0) {
                 poses[ci] = evaluate_chain(obj, b.chain, values);
                 // Hidden objects / chains stay out of the scene (recorded for the runtime check).
-                state[ci] = (settings.moving_parts_occlude || !chain_moves(obj, b.chain))
+                state[ci] = (settings.moving_parts_occlude || !chain_moves(obj, b.chain, static_names))
                                 ? (poses[ci].visible && !hidden_object ? 1 : 3)
                                 : 2;
+                // Datarefs that move this chain: static ones (refresh check) / moving ones (stats).
+                for (int op : obj.chains[ci])
+                    if (const AnimOp& anim = obj.anims[static_cast<std::size_t>(op)];
+                        (anim.kind == AnimKind::Rotate || anim.kind == AnimKind::Translate) && !anim.dataref.empty()) {
+                        const std::string name = anim.dataref.to_string();
+                        const auto it = std::find(static_names.begin(), static_names.end(), name);
+                        if (it != static_names.end()) chain_static[ci].push_back(static_cast<int>(it - static_names.begin()));
+                        else chain_moving[ci].push_back(name);
+                    }
                 bool hideable = !lo.attachment.hide_dataref.empty();
                 for (int op : obj.chains[ci])
                     if (const AnimOp& anim = obj.anims[static_cast<std::size_t>(op)];
@@ -438,6 +462,16 @@ Cockpit build_cockpit(const AircraftModel& model, const ValueFn& sim_values, con
                     scene_chain[ci] = static_cast<int>(cp.scene_chains.size());
                     cp.scene_chains.push_back({static_cast<int>(oi), b.chain, state[ci] == 1, 0});
                 }
+            }
+            if (state[ci] == 2 || !chain_static[ci].empty()) { // statistics / refresh check
+                const Mat4 m = xf * poses[ci].transform;
+                int n = 0;
+                for (std::uint32_t k = b.offset; k + 2 < b.offset + b.count; k += 3)
+                    if (near(m.transform_point(obj.vertices[obj.indices[k]]))) ++n;
+                if (state[ci] == 2)
+                    for (const auto& name : chain_moving[ci]) cp.moving_tris[name] += n;
+                else
+                    for (int si : chain_static[ci]) cp.static_ref_tris[static_cast<std::size_t>(si)] += n;
             }
             if (state[ci] == 2) continue;
             if (scene_chain[ci] >= 0) { // count near triangles, visible or not
@@ -550,6 +584,8 @@ int scene_visibility_changes(const Cockpit& cp, const AircraftModel& model, cons
         const bool visible = !object_hidden(lo.attachment, values) && evaluate_chain(lo.obj, sc.chain, values).visible;
         if (visible != sc.visible) changed += sc.tris;
     }
+    for (std::size_t i = 0; i < cp.static_refs.size(); ++i) // static_datarefs that moved after all
+        if (std::abs(values(cp.static_refs[i]) - cp.static_ref_values[i]) > 1e-6) changed += cp.static_ref_tris[i];
     return changed;
 }
 

@@ -87,6 +87,10 @@ C++20, CMake ≥ 3.28, Ninja, clang 20. Windows is cross-built on Linux with cla
 
 Developer notes are in `CLAUDE.md` and `project_plan.md`.
 
+## Licence
+
+MIT, see `LICENSE`. Contributions, including community profiles, are accepted under the same licence.
+
 ## Third-party software
 
 VRKnob uses [nlohmann/json](https://github.com/nlohmann/json) (MIT licence); see
