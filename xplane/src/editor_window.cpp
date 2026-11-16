@@ -1,4 +1,5 @@
 #include "editor_window.h"
+#include "clipboard.h"
 
 #include "log.h"
 #include "ui_draw.h"
@@ -6,6 +7,7 @@
 #include <XPLMUtilities.h>
 
 #include <format>
+#include <utility>
 
 namespace vrknob::xp {
 
@@ -85,9 +87,9 @@ void EditorWindow::draw_cb(XPLMWindowID id, void* refcon) {
     self->items_ = editor_page(self->editor_, self->global_, self->hover_row_);
     std::string help = self->status_;
     if (self->typing_ && self->renaming_)
-        help = std::format("name: {}_   (Enter = rename, Esc = cancel)", self->buffer_);
+        help = std::format("name: {}_   (Enter = rename, Esc = cancel, Ctrl+V = paste)", self->buffer_);
     else if (self->typing_)
-        help = std::format("{}: {}_   (Enter = set, Esc = cancel)",
+        help = std::format("{}: {}_   (Enter = set, Esc = cancel, Ctrl+V = paste)",
                            kInputSlotNames[static_cast<std::size_t>(self->editor_.slot)], self->buffer_);
     draw_ui_items(self->items_, l, t, self->hover_item_, help);
 }
@@ -109,10 +111,11 @@ void EditorWindow::handle(const EditorClick& r) {
 }
 
 void EditorWindow::finish_typing(bool accept) {
+    // Read the mode first: giving the focus back calls key_cb(losing) at once, which clears it.
+    const bool renaming = std::exchange(renaming_, false);
     typing_ = false;
     XPLMTakeKeyboardFocus(nullptr);
-    if (renaming_) {
-        renaming_ = false;
+    if (renaming) {
         if (!accept || buffer_.empty() || buffer_ == editor_.label) return;
         EditorClick r;
         r.action = EditorAction::Rename;
@@ -179,6 +182,13 @@ void EditorWindow::key_cb(XPLMWindowID, char key, XPLMKeyFlags flags, char vkey,
     }
     if (!self->typing_ || !(flags & xplm_DownFlag)) return;
     const auto vk = static_cast<unsigned char>(vkey);
+    if ((flags & xplm_ControlFlag) && vk == XPLM_VK_V) { // paste
+        const std::size_t limit = self->renaming_ ? 60 : 200;
+        const std::string text = clipboard_line();
+        if (text.empty()) self->status_ = clipboard_supported() ? "clipboard: no text" : "paste: Windows only";
+        else if (self->buffer_.size() < limit) self->buffer_ += text.substr(0, limit - self->buffer_.size());
+        return;
+    }
     if (vk == XPLM_VK_RETURN || vk == XPLM_VK_ENTER || vk == XPLM_VK_NUMPAD_ENT) self->finish_typing(true);
     else if (vk == XPLM_VK_ESCAPE) self->finish_typing(false);
     else if (vk == XPLM_VK_BACK) {

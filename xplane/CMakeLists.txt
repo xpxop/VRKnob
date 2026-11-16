@@ -8,7 +8,8 @@ add_library(vrknob_xplane SHARED
     src/settings_window.cpp
     src/editor_window.cpp
     src/list_window.cpp
-    src/ui_draw.cpp)
+    src/ui_draw.cpp
+    src/clipboard.cpp)
 
 target_link_libraries(vrknob_xplane PRIVATE vrknob::core XPLM::SDK)
 
@@ -42,6 +43,7 @@ if(NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
 endif()
 
 if(WIN32)
+    target_link_libraries(vrknob_xplane PRIVATE user32) # clipboard (Ctrl+V)
     target_compile_definitions(vrknob_xplane PRIVATE
         WIN32_LEAN_AND_MEAN NOMINMAX
         # Guard against older msvcp140.dll on the user's machine (STL 17.10+ constexpr mutex change).

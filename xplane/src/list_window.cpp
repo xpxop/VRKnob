@@ -1,4 +1,5 @@
 #include "list_window.h"
+#include "clipboard.h"
 
 #include "log.h"
 #include "ui_draw.h"
@@ -93,8 +94,8 @@ void ListWindow::draw_cb(XPLMWindowID id, void* refcon) {
         return;
     }
     std::string search;
-    if (self->typing_ && self->rename_group_ >= 0) search = "rename: " + self->rename_buffer_ + "_  (Enter/Esc)";
-    else if (self->typing_) search = "search: " + self->list_.search + "_  (Enter/Esc)";
+    if (self->typing_ && self->rename_group_ >= 0) search = "rename: " + self->rename_buffer_ + "_  (Enter/Esc, Ctrl+V)";
+    else if (self->typing_) search = "search: " + self->list_.search + "_  (Enter/Esc, Ctrl+V)";
     else if (!self->list_.search.empty()) search = "search: " + self->list_.search;
     self->items_ = control_list_page(*cp, self->list_, search);
     draw_ui_items(self->items_, l, t, self->hover_item_);
@@ -151,6 +152,15 @@ void ListWindow::key_cb(XPLMWindowID, char key, XPLMKeyFlags flags, char vkey, v
     }
     if (!self->typing_ || !(flags & xplm_DownFlag)) return;
     const auto vk = static_cast<unsigned char>(vkey);
+    if ((flags & xplm_ControlFlag) && vk == XPLM_VK_V) { // paste ('|' separates the title parts)
+        std::string text = clipboard_line();
+        std::erase(text, '|');
+        auto& b = self->rename_group_ >= 0 ? self->rename_buffer_ : self->list_.search;
+        const std::size_t limit = self->rename_group_ >= 0 ? 40 : 60;
+        if (b.size() < limit) b += text.substr(0, limit - b.size());
+        if (self->rename_group_ < 0) self->list_.scroll = 0;
+        return;
+    }
     if (self->rename_group_ >= 0) { // group name
         auto& b = self->rename_buffer_;
         if (vk == XPLM_VK_RETURN || vk == XPLM_VK_ENTER || vk == XPLM_VK_NUMPAD_ENT) {

@@ -153,8 +153,9 @@ can add a control yourself:
    "Added 1" and opens its editor.
 2. **rename** (top right in the editor) gives it a real name. Then bind its inputs: select an input
    (e.g. `push`) and use **type command** to type the aircraft's command, e.g.
-   `toliss_airbus/aircondcommands/Pack1Toggle`. Aircraft usually list their commands in their manual or
-   in X-Plane's **Settings > Keyboard**.
+   `toliss_airbus/aircondcommands/Pack1Toggle`. Ctrl+V pastes a command you copied on the desktop
+   (Windows). Aircraft usually list their commands in their manual or in X-Plane's
+   **Settings > Keyboard**.
 3. **delete control** in the editor removes it again.
 
 In the file, an added control is an entry with `"add"` and a `label` (its identity; no `match`):

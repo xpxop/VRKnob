@@ -171,8 +171,9 @@ std::vector<SettingRow> make_rows() {
     color(r, "locked_color", D, "Locked colour", "Colour of the locked control's highlight.", &Settings::locked_color);
     r.push_back(boolean("cross", D, "Gaze cross", "Green cross where the gaze hits the cockpit.", &Settings::cross,
                         true));
-    r.push_back(number("cross_surface_offset_m", D, "Cross offset (m)", "The cross hovers this far over the surface.",
-                       &Settings::cross_surface_offset_m, 0.005, 0, 0.05));
+    r.push_back(number("cross_surface_offset_m", D, "Cross offset (m)",
+                       "The cross hovers this far in front of what you look at; raise it if buttons hide it.",
+                       &Settings::cross_surface_offset_m, 0.005, 0, 0.1));
     r.push_back(number("cross_default_distance_m", D, "Cross distance (m)",
                        "Distance of the cross when the gaze hits nothing.", &Settings::cross_default_distance_m, 0.1,
                        0.2, 3));

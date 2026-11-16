@@ -12,14 +12,14 @@
 | 4 | Milestone 1 MVP (C172, desktop then VR) | ✅ done: gaze targeting, highlight/cross, lock, encoder actuation, info window, push-to-lock; smoke test passes in the sim (12/12) |
 | 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ✅ done: M2a–M2e; Zibo 737 stress test passed (buttons, axis input, example profile, `zibo_smoke.txt` 15/15) |
 | 6 | Milestone 5: M5a settings window, M5b control editor, M5d distribution (M5c sound dropped) | ✅ M5a, M5b (editor, list, ignore/activate all, groups), M5d (release zip, version, community profiles); version 1.0.0; licence pending |
-| 6b | Plugin-driven cockpits (ToLiss A321): added controls, dataref_values, scene refresh, diagnostics snapshot | ▶ built, sim test pending |
+| 6b | Plugin-driven cockpits (ToLiss A321): added controls, dataref_values, scene refresh, diagnostics snapshot | ✅ tested in VR; rename fix + paste built, sim check pending |
 | 7+ | Milestone 3 (eye tracking: no eye-tracking headset yet), M4 MSFS | ⬜ / ⏸ |
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
-1. **User:** test the ToLiss work (status log 2026-11-16, "Plugin-driven cockpits built"). Send `Log.txt`, a snapshot from `diagnostics/` and `profiles/a321.json`.
-2. **User (on hold):** choose the licence (recommendation: MIT, see status log 2026-11-15 "Licence question"). Then Claude adds `LICENSE` and the contribution note and builds the 1.0.0 zip from a clean tree.
-3. **User:** rerun `sim-tests/c172_smoke.txt` and `sim-tests/zibo_smoke.txt` after larger changes (regression check; the scene refresh touches every aircraft).
+1. **User:** check the rename fix, Ctrl+V and the cross offset (status log 2026-11-16, "Rename fix, paste, cross offset").
+2. **User (on hold):** choose the licence (recommendation: MIT, see status log 2026-11-15 "Licence question").
+3. **User:** rerun `sim-tests/c172_smoke.txt` and `sim-tests/zibo_smoke.txt` after larger changes (regression check).
 
 ### Status log
 - **2026-11-14:** Project laid out. MSFS put on hold, X-Plane first. The SDK docs (`XPSDK430/XPlane-Plugin-SDK.md`) and the C172 files were reviewed, and their findings are folded into this plan (§3, §4). Toolchain set up: clang/lld 20, ninja and xwin. clang 18 was rejected because the current MSVC STL needs clang ≥ 19.
@@ -841,6 +841,18 @@
     7. Desktop (no VR): the knobs still work.
     8. Zibo or C172: no `scene: … rebuilding` loops in the log; smoke tests still pass.
     9. Send `Log.txt`, the snapshot from `diagnostics/` and `profiles/a321.json`.
+- **2026-11-16:** **ToLiss tested in VR (user): all controls from the community profile work.** "Add control where I look" works: "Added 1" with push/pull = `toliss_airbus/lightcommands/LLandLightUp/Down`.
+  - Rename bug: the new name was checked as a command ("unknown command \"Landing Light L\"").
+  - Wishes: autocomplete or paste for commands; the cross often disappears behind Airbus buttons. The user proposed a distance setting.
+- **2026-11-16:** **Rename fix, paste, cross offset** (102 tests pass, `./build.sh all` clean; sim check pending).
+  - **Rename bug cause:** `XPLMTakeKeyboardFocus(nullptr)` calls the window's key callback with `losing` at once. That handler cleared `renaming_` before `finish_typing()` read it, so the text went down the command path. `finish_typing()` now reads the mode first.
+  - **Paste:** Ctrl+V in every text field (editor command / name, list search / group rename) via the Windows clipboard (`xplane/src/clipboard.{h,cpp}`, user32). First line, printable ASCII, trimmed; Linux shows "paste: Windows only".
+    - Autocomplete left out: XPLM can't list the commands that exist, so it could only offer the few commands in the aircraft's OBJs.
+  - **Cross:** the setting already existed (Display > **Cross offset (m)**, `cross_surface_offset_m`, 0.01 m). Its maximum is raised from 0.05 to 0.10 m, with clearer help. Airbus pushbutton caps stick out further than knob faces and, as moving parts, are not in the occlusion scene, so the cross ends up behind them. Suggest 0.03–0.04 m.
+  - **Test:**
+    1. Added control → **rename** → type a name → Enter: the editor reopens under the new name (log `EDIT added control "Added 1" renamed to …`).
+    2. Copy `toliss_airbus/lightcommands/LLandLightUp` on the desktop; in the editor **type command**, Ctrl+V, Enter.
+    3. Settings > Display > Cross offset 0.03: the cross stays visible on the Airbus buttons.
 ---
 
 ## 1. Goal
