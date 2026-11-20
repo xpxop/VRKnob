@@ -42,10 +42,19 @@
 //                                                     else its ccw action (e.g. push on a rocker)
 // Keys starting with "_" are ignored (templates use them for notes).
 //
+// Root key "aircraft": { "studio": "...", "author": "...", "name": "..." } (acf/_studio, _author,
+// _name): the aircraft the profile is for. Profiles are found by .acf file name, but one whose studio
+// or author differs from the loaded aircraft's is skipped (two developers may both ship "a321.acf");
+// "name" is only for people reading the file. A profile without it is used for any aircraft with
+// that file name and gets it on the next save (choose_profile()).
+//
 // Root key "group_names": { "<automatic group title>": "<new name>", ... } renames groups of the
 // control list ("Pedestal | Captain | FMC1" -> "CDU left"); area and side stay.
 
+#include "vrknob/acf.h"
 #include "vrknob/obj8.h"
+
+#include <filesystem>
 
 #include <array>
 #include <map>
@@ -106,6 +115,7 @@ struct ProfileEntry {
 };
 
 struct Profile {
+    std::optional<AircraftIdentity> aircraft; ///< "aircraft", unset in older profiles
     std::vector<ProfileEntry> entries;
     std::map<std::string, std::string> group_names; ///< automatic group title -> user name
     /// "dataref_values": values VRKnob uses instead of the sim's for hide/show and posing (by
@@ -147,6 +157,32 @@ std::optional<std::string> remove_profile_entry(std::string_view text, const std
 /// Profile file text with group_names[auto_title] = name (an empty name removes the rename).
 std::string set_group_name(std::string_view text, const std::string& auto_title, const std::string& name,
                            const std::string& about);
+
+/// True if a profile made for `profile` may be used for an aircraft with identity `acf`: studio and
+/// author equal (case and surrounding spaces ignored); an empty field in `profile` matches anything.
+bool identity_matches(const AircraftIdentity& profile, const AircraftIdentity& acf);
+/// The "aircraft" block of a profile text; nullopt if it has none (or the text is invalid).
+std::optional<AircraftIdentity> profile_aircraft(std::string_view text);
+/// Profile file text with "aircraft" set to `id` (placed after "version" when new).
+std::string set_profile_aircraft(std::string_view text, const AircraftIdentity& id);
+
+/// Which profile files an aircraft uses. Candidates are "<stem>.json" and "<stem> (<anything>).json"
+/// in <plugin>/profiles (own, written by the editors) and <plugin>/profiles/community (shipped).
+/// Own files are preferred to community ones; in each folder a file whose "aircraft" matches beats
+/// one without "aircraft"; files made for another aircraft are skipped.
+struct ProfileChoice {
+    std::optional<std::filesystem::path> load; ///< the profile to read, if any
+    bool community = false;                    ///< `load` is a community profile
+    std::filesystem::path own;                 ///< where edits are saved
+    std::optional<std::filesystem::path> seed; ///< community profile an own file starts as a copy of
+    std::vector<std::string> skipped;          ///< messages about candidates made for other aircraft
+};
+/// The own file of a new profile is "<stem>.json", or "<stem> (<studio>).json" (author / name if the
+/// studio is empty, then " 2", " 3", ...) when "<stem>.json" belongs to another aircraft.
+ProfileChoice choose_profile(const std::filesystem::path& plugin_dir, std::string_view acf_stem,
+                             const AircraftIdentity& id);
+/// The name of a profile file for messages: "a321.json", "community/a321.json".
+std::string profile_display_name(const ProfileChoice& c);
 
 /// "<type> <commands...> <datarefs...>", e.g. "command_knob sim/autopilot/heading_up sim/autopilot/heading_down".
 std::string manip_signature(const Manipulator& m);

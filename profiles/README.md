@@ -11,8 +11,22 @@ Edit, then use **Plugins > VRKnob > Reload settings and profile** (command `vrkn
   Used only when you have no own profile for that aircraft. Your first edit in the sim starts your own
   file as a copy of the community profile; from then on yours is used. To go back to the community
   profile, delete (or rename) your own file and reload.
-- The log says which one was loaded: `profile community/b738_4k.json: loaded` or
-  `profile b738_4k.json: loaded`.
+- The log and the greyed-out **Profile:** line in **Plugins > VRKnob** say which one was loaded:
+  `profile community/b738_4k.json: loaded` or `profile b738_4k.json: loaded`.
+
+**Same `.acf` name, different aircraft:** two developers may both ship an `a321.acf`. Every profile
+therefore names its aircraft, taken from the `.acf` (`acf/_studio`, `acf/_author`, `acf/_name`):
+```json
+  "aircraft": { "studio": "ToLiss", "author": "Gliding Kiwi", "name": "ToLiSs A321 Hi Def" },
+```
+- VRKnob uses a profile only when **studio and author** match the loaded aircraft (case doesn't
+  matter; `name` is only for people reading the file, so an aircraft update that renames it does no
+  harm). Profiles for another aircraft are skipped, and the log says so.
+- The editors write `aircraft` for you. A second aircraft with the same `.acf` name gets its own file
+  `<aircraft> (<studio>).json`, e.g. `a321 (Other Studio).json`, next to `a321.json`.
+- Profiles from VRKnob 1.0.1 and earlier have no `aircraft`. They're used for any aircraft with that
+  file name, as before, and get `aircraft` on the next save in the sim. When you write a profile by
+  hand, copy the `aircraft` line from the template.
 - Made a good profile for an aircraft? See `community/README.md` for how to share it.
 
 **Templates:** every time an aircraft loads, VRKnob writes `profiles/templates/<aircraft>.json`
@@ -21,7 +35,8 @@ listing all its controls: label, `match` signature, parts and, under `"_defaults
 Copy an entry into `profiles/<aircraft>.json`, take over the `_defaults` lines you want to change as
 real keys and edit them; inputs you don't list keep their default. `"default"` with a `_<input>_note`
 marks behaviour a binding can't express exactly (detent stops, push-and-release values). The
-template itself is a valid profile that changes nothing.
+template itself is a valid profile that changes nothing, and it carries the aircraft's `aircraft`
+line.
 
 **Community profiles shipped with VRKnob** (`profiles/community/`):
 - `Cessna_172SP.json` (Laminar C172): push flips the rocker switches; one ignored hotspot.
@@ -99,6 +114,7 @@ community versions.
 ```json
 {
   "version": 1,
+  "aircraft": { "studio": "Laminar Research", "author": "Laminar Research - dmax3d.com", "name": "Cessna Skyhawk" },
   "controls": [
     { "label": "Heading bug (autopilot)", "match": "command_knob sim/autopilot/heading_up sim/autopilot/heading_down", "invert": true, "step": 5 },
     { "label": "Rotating beacon light - located on the tail", "push": { "flip": "sim/cockpit2/switches/beacon_on" } }

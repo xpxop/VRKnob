@@ -24,6 +24,9 @@ TEST_CASE("ACF fixture: object list, pilot eye, CG") {
     REQUIRE(acf.pilot_eye_ft);
     CHECK(acf.pilot_eye_ft->z == doctest::Approx(3.5));
     CHECK(acf.cg_z_ft.value_or(0) == doctest::Approx(2.9));
+    CHECK(acf.identity.studio == "Mini Studio"); // trimmed
+    CHECK(acf.identity.author == "A. Author");
+    CHECK(acf.identity.name == "Mini Plane (test)");
 }
 
 TEST_CASE("path helpers") {

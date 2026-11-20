@@ -79,7 +79,10 @@ std::optional<ParseError> parse_acf(std::string_view text, Acf& out) {
             }
             return;
         }
-        if (key == "acf/_cgY") out.cg_y_ft = parse_double(value);
+        if (key == "acf/_studio") out.identity.studio = std::string(value);
+        else if (key == "acf/_author") out.identity.author = std::string(value);
+        else if (key == "acf/_name") out.identity.name = std::string(value);
+        else if (key == "acf/_cgY") out.cg_y_ft = parse_double(value);
         else if (key == "acf/_cgZ") out.cg_z_ft = parse_double(value);
     });
     if (err) return err;

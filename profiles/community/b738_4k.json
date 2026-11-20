@@ -2,6 +2,7 @@
   "_about": "VRKnob profile for the Zibo mod 737-800 (b738_4k.acf; copy it to b738.json for b738.acf). See profiles/README.md.",
   "_tested": "Zibo mod 4.05.31, X-Plane 12.4.3 (Windows, VR), VRKnob 0.1.0",
   "version": 1,
+  "aircraft": { "studio": "Laminar Research modified by Zibo and Twkster", "author": "Alex Unruh", "name": "Boeing 737-800X (4k)" },
   "controls": [
     { "_note": "Concentric knobs whose outer ring is a selector: swap puts the value you turn often (inner knob) on cw/ccw and the selector on cw2/ccw2.",
       "label": "Bank Angle",

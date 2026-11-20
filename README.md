@@ -61,7 +61,9 @@ in the sim:
   clickable 3D part VRKnob could find (e.g. the ToLiss Airbus pushbuttons). It adds a target where you
   look, and you bind it to the aircraft's command.
 
-Changes apply at once and are saved to `profiles/<aircraft>.json`. VRKnob ships community profiles
+Changes apply at once and are saved to `profiles/<aircraft>.json`. A profile records which aircraft it
+is for (studio and author from the `.acf`), so another aircraft with the same `.acf` file name doesn't
+pick it up; that one gets its own file. VRKnob ships community profiles
 (`profiles/community/`, used when you have no own profile) for the Laminar Cessna 172 SP, the
 Zibo 737-800 and the ToLiss A321. The full format is described in `profiles/README.md`. Made a good profile? Please
 share it; see `profiles/community/README.md`.

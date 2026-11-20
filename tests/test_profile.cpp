@@ -246,6 +246,9 @@ TEST_CASE("C172: the shipped profile and the generated template" *
     w.clear();
     REQUIRE(parse_profile(tmpl, tp, w));
     CHECK(w.empty());
+    REQUIRE(tp.aircraft); // the template names its aircraft, so a copy is used only for it
+    CHECK(tp.aircraft->studio == "Laminar Research");
+    CHECK(identity_matches(*tp.aircraft, model.acf.identity));
     const Cockpit cp2 = build_cockpit(model, zero_value, s, &tp);
     CHECK(cp2.profile_matched == static_cast<int>(cp2.controls.size()));
     CHECK(cp2.profile_ignored == 0);
@@ -335,19 +338,100 @@ TEST_CASE("profile: config_is_default agrees with the written entry for every fi
     CHECK(config_is_default(e.config));
 }
 
-TEST_CASE("profile paths: own profile first, then the community one") {
+TEST_CASE("aircraft identity: matching ignores case, spaces and empty profile fields") {
+    const AircraftIdentity toliss{"ToLiss", "Gliding Kiwi", "ToLiSs A321 Hi Def"};
+    CHECK(identity_matches(toliss, toliss));
+    CHECK(identity_matches({" toliss ", "GLIDING KIWI", "other name"}, toliss)); // name is not compared
+    CHECK(identity_matches({"ToLiss", "", ""}, toliss));
+    CHECK(identity_matches({}, toliss));
+    CHECK_FALSE(identity_matches({"Other Studio", "Gliding Kiwi", ""}, toliss));
+    CHECK_FALSE(identity_matches({"ToLiss", "Someone", ""}, toliss));
+}
+
+TEST_CASE("aircraft identity: parsed from the profile and written after version") {
+    Profile p;
+    std::vector<std::string> w;
+    REQUIRE(parse_profile(R"({"version": 1, "aircraft": {"studio": "S", "author": "A", "name": "N"}})", p, w));
+    CHECK(w.empty());
+    REQUIRE(p.aircraft);
+    CHECK(p.aircraft->studio == "S");
+    CHECK(p.aircraft->author == "A");
+    CHECK(p.aircraft->name == "N");
+    Profile q;
+    REQUIRE(parse_profile(R"({"version": 1})", q, w));
+    CHECK_FALSE(q.aircraft);
+    CHECK_FALSE(profile_aircraft(R"({"version": 1})"));
+
+    const std::string t = set_profile_aircraft(R"({"_about": "x", "version": 1, "controls": []})", {"S", "A", "N"});
+    CHECK(t.find("\"_about\"") < t.find("\"aircraft\""));
+    CHECK(t.find("\"version\"") < t.find("\"aircraft\""));
+    CHECK(t.find("\"aircraft\"") < t.find("\"controls\""));
+    REQUIRE(profile_aircraft(t));
+    CHECK(profile_aircraft(t)->author == "A");
+    // Replaced in place, not duplicated.
+    const std::string t2 = set_profile_aircraft(t, {"S2", "A2", "N2"});
+    CHECK(profile_aircraft(t2)->studio == "S2");
+    CHECK(t2.find("\"aircraft\"") == t2.rfind("\"aircraft\""));
+}
+
+TEST_CASE("choose_profile: same .acf name, different aircraft") {
     namespace fs = std::filesystem;
-    const fs::path dir = fs::temp_directory_path() / "vrknob_test_profile_paths";
+    const fs::path dir = fs::temp_directory_path() / "vrknob_test_choose_profile";
     fs::remove_all(dir);
-    const ProfilePaths p = profile_paths(dir, "b738_4k");
-    CHECK(p.own == dir / "profiles" / "b738_4k.json");
-    CHECK(p.community == dir / "profiles" / "community" / "b738_4k.json");
-    CHECK_FALSE(profile_to_load(p).has_value());
-    fs::create_directories(p.community.parent_path());
-    std::ofstream(p.community) << "{}";
-    CHECK(profile_to_load(p) == p.community);
-    std::ofstream(p.own) << "{}";
-    CHECK(profile_to_load(p) == p.own);
+    const fs::path own = dir / "profiles", com = own / "community";
+    fs::create_directories(com);
+    const AircraftIdentity toliss{"ToLiss", "Gliding Kiwi", "ToLiSs A321"}, other{"Other Studio", "Someone", "A321"};
+    auto write = [](const fs::path& f, const std::string& text) { std::ofstream(f, std::ios::binary) << text; };
+    const std::string toliss_json = R"({"version": 1, "aircraft": {"studio": "ToLiss", "author": "Gliding Kiwi"}})";
+
+    // Nothing there: a new own file with the plain name.
+    ProfileChoice c = choose_profile(dir, "a321", toliss);
+    CHECK_FALSE(c.load);
+    CHECK(c.own == own / "a321.json");
+
+    // Community profile for the ToLiss: loaded for the ToLiss (seed of the own file), skipped for the other.
+    write(com / "a321.json", toliss_json);
+    c = choose_profile(dir, "a321", toliss);
+    CHECK(c.load == com / "a321.json");
+    CHECK(c.community);
+    CHECK(c.seed == com / "a321.json");
+    CHECK(c.own == own / "a321.json");
+    CHECK(profile_display_name(c) == "community/a321.json");
+    c = choose_profile(dir, "a321", other);
+    CHECK_FALSE(c.load);
+    CHECK(c.skipped.size() == 1);
+    CHECK(c.own == own / "a321.json");
+
+    // Own ToLiss file: the other aircraft gets "a321 (Other Studio).json".
+    write(own / "a321.json", toliss_json);
+    c = choose_profile(dir, "a321", toliss);
+    CHECK(c.load == own / "a321.json");
+    CHECK_FALSE(c.community);
+    c = choose_profile(dir, "a321", other);
+    CHECK_FALSE(c.load);
+    CHECK(c.own == own / "a321 (Other Studio).json");
+    write(own / "a321 (Other Studio).json",
+          R"({"version": 1, "aircraft": {"studio": "Other Studio", "author": "Someone"}})");
+    c = choose_profile(dir, "a321", other);
+    CHECK(c.load == own / "a321 (Other Studio).json");
+    c = choose_profile(dir, "a321", toliss); // and the ToLiss still gets its own
+    CHECK(c.load == own / "a321.json");
+    // A third aircraft with the same studio name and another author.
+    c = choose_profile(dir, "a321", {"Other Studio", "Third", ""});
+    CHECK(c.own == own / "a321 (Other Studio 2).json");
+
+    // Older own profile without "aircraft": used for any aircraft with that file name, before a
+    // matching community one.
+    write(own / "a321.json", R"({"version": 1})");
+    c = choose_profile(dir, "a321", toliss);
+    CHECK(c.load == own / "a321.json");
+    // ... but a matching own file beats it.
+    c = choose_profile(dir, "a321", other);
+    CHECK(c.load == own / "a321 (Other Studio).json");
+    // Other stems are not candidates.
+    write(own / "a321_StdDef.json", "{}");
+    c = choose_profile(dir, "a321_StdDef", toliss);
+    CHECK(c.load == own / "a321_StdDef.json");
     fs::remove_all(dir);
 }
 
@@ -367,4 +451,32 @@ TEST_CASE("profile: every community profile parses without warnings") {
         CHECK_FALSE(p.entries.empty());
     }
     CHECK(n >= 4);
+}
+
+TEST_CASE("community profiles: \"aircraft\" matches the aircraft (needs xp12_files)") {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    if (!fs::is_directory(VRKNOB_XP12_FILES_DIR, ec)) return;
+    int checked = 0;
+    for (const auto& f : fs::directory_iterator(VRKNOB_PROFILES_DIR)) {
+        if (f.path().extension() != ".json") continue;
+        const auto text = read_text_file(f.path());
+        REQUIRE(text);
+        const auto a = profile_aircraft(*text);
+        CAPTURE(f.path().filename().string());
+        CHECK(a.has_value()); // every shipped profile names its aircraft
+        const std::string acf_name = f.path().stem().string() + ".acf";
+        for (fs::recursive_directory_iterator it(VRKNOB_XP12_FILES_DIR, ec), end; !ec && it != end; it.increment(ec)) {
+            if (it->path().filename() != acf_name) continue;
+            const auto acf_text = read_text_file(it->path());
+            Acf acf;
+            REQUIRE(acf_text);
+            REQUIRE_FALSE(parse_acf(*acf_text, acf));
+            CHECK(identity_matches(*a, acf.identity));
+            CHECK(a->name == acf.identity.name);
+            ++checked;
+            break;
+        }
+    }
+    MESSAGE("community profiles checked against their .acf: " << checked);
 }

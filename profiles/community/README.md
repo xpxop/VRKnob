@@ -18,15 +18,19 @@ ignored, useful group names. If you made one, please share it.
    entries that change nothing). Don't paste the whole template from `profiles/templates/`.
 3. **File name** = the `.acf` file name without extension, exactly (`b738_4k.json` for
    `b738_4k.acf`). If an aircraft ships several `.acf` files with the same cockpit, say so in
-   `_about`; one file per `.acf` is still needed.
+   `_about`; one file per `.acf` is still needed. If another aircraft in this folder already has
+   that `.acf` name, use `<aircraft> (<studio>).json`, e.g. `a321 (Other Studio).json`.
 4. **Describe it** at the top of the file:
    ```json
    {
      "_about": "VRKnob profile for the <aircraft> by <developer>. What it changes, in one or two sentences.",
      "_tested": "<aircraft> <version>, X-Plane <version> (<VR/desktop>), VRKnob <version>",
      "version": 1,
+     "aircraft": { "studio": "...", "author": "...", "name": "..." },
      ...
    ```
+   `aircraft` is required: VRKnob uses the profile only for an aircraft with the same studio and
+   author (`acf/_studio`, `acf/_author` in the `.acf`). Profiles saved in the sim already have it.
    Add a `"_note"` to entries whose reason isn't obvious (`"swap": true` on a concentric knob,
    an ignored hotspot). Keys starting with `_` are kept by the editors and ignored by VRKnob.
    VRKnob's version is shown in **Plugins > VRKnob** (bottom line), in the Plugin Admin and in

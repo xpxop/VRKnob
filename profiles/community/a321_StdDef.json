@@ -2,6 +2,7 @@
   "_about": "VRKnob profile for the ToLiss A321, standard-definition textures (a321_StdDef.acf; same as a321.json). In VR the aircraft hides most of its knob manipulators and handles clicks itself; dataref_values keeps them as VRKnob targets. FCU knobs turn with the standard X-Plane autopilot commands and push/pull with the ToLiss commands. Pushbuttons (overhead, ECAM, MCDU) have no manipulator: add them with 'Add control where I look...'. See profiles/README.md.",
   "_tested": "ToLiss A321 V1.8, X-Plane 12.4.3 (Windows, VR), VRKnob 1.0.1 (FCU, ND, ADIRS knobs and added overhead pushbuttons)",
   "version": 1,
+  "aircraft": { "studio": "ToLiss", "author": "Gliding Kiwi", "name": "ToLiSs A321 Std Def" },
   "dataref_values": {
     "_note": "1 in VR (the aircraft then handles the knobs itself); VRKnob keeps using the manipulators.",
     "1-sim/vrManipsVisible": 0

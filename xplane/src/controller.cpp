@@ -134,12 +134,13 @@ struct Prepared {
     std::string ring_file;                                  ///< ring style only
     std::string error;
     std::vector<std::string> profile_messages; ///< profile file status + parse warnings
+    std::string profile_name;                  ///< loaded profile file ("" = none)
     double ms = 0;
 };
 
 Prepared prepare(int generation, std::shared_ptr<const AircraftModel> model,
                  std::map<std::string, double> values, Settings settings, fs::path dir,
-                 std::string dir_rel, ProfilePaths profile_files, fs::path template_path) {
+                 std::string dir_rel, fs::path plugin_dir, fs::path template_path) {
     // Worker thread: pure core code and file I/O only, no XPLM.
     Prepared p;
     p.generation = generation;
@@ -148,25 +149,32 @@ Prepared prepare(int generation, std::shared_ptr<const AircraftModel> model,
         const auto it = values.find(d.to_string());
         return it == values.end() ? 0.0 : it->second;
     };
-    // Per-aircraft profile (optional).
-    // Own profile (profiles/<acf>.json) first, else the shipped community one.
+    // Per-aircraft profile (optional): own file first, else the shipped community one; files made
+    // for another aircraft with the same .acf name are skipped (choose_profile).
+    const AircraftIdentity& id = model->acf.identity;
+    const ProfileChoice choice = choose_profile(plugin_dir, model->acf_path.stem().string(), id);
+    p.profile_messages.push_back(std::format("aircraft: \"{}\" by {} / {}", id.name, id.studio, id.author));
+    for (const auto& m : choice.skipped) p.profile_messages.push_back("profile: " + m);
     std::optional<Profile> profile;
-    if (const auto profile_path = profile_to_load(profile_files)) {
-        const std::string name = (*profile_path == profile_files.community ? "community/" : "") +
-                                 profile_path->filename().string();
-        if (auto text = read_text_file(*profile_path)) {
+    if (choice.load) {
+        const std::string name = profile_display_name(choice);
+        if (auto text = read_text_file(*choice.load)) {
             profile.emplace();
             std::vector<std::string> warnings;
             if (!parse_profile(*text, *profile, warnings)) profile.reset();
             p.profile_messages.push_back(
                 std::format("profile {}: {}", name, profile ? "loaded" : "NOT loaded (invalid JSON)"));
             for (auto& w : warnings) p.profile_messages.push_back("profile: " + w);
+            if (profile && !profile->aircraft)
+                p.profile_messages.push_back(std::format(
+                    "profile {}: no \"aircraft\" yet (older profile); it is added on the next save", name));
         } else {
-            p.profile_messages.push_back("profile: cannot read " + profile_path->string());
+            p.profile_messages.push_back("profile: cannot read " + choice.load->string());
         }
+        p.profile_name = name;
     } else {
-        p.profile_messages.push_back(std::format("profile: none ({} not found, no community profile)",
-                                                 profile_files.own.filename().string()));
+        p.profile_messages.push_back(std::format("profile: none (edits will be saved to {})",
+                                                 choice.own.filename().string()));
     }
     auto cp = std::make_shared<Cockpit>(build_cockpit(*model, value, settings, profile ? &*profile : nullptr));
 
@@ -250,6 +258,7 @@ struct Controller::Impl {
     std::array<StatusRef, 4> status_refcons{};
     XPLMMenuID menu = nullptr;
     int item_toggle = -1, item_mode = -1;
+    int item_profile = -1; ///< greyed-out line: the loaded profile file
     XPLMCommandRef cmd_toggle = nullptr, cmd_hold = nullptr, cmd_mode = nullptr;
     /// Encoder commands: vrknob/cw, ccw, push (primary) and cw2, ccw2, push2 (secondary).
     struct InputCommand {
@@ -548,6 +557,8 @@ Controller::Impl::Impl(XPLMMenuID m) : menu(m) {
         XPLMAppendMenuItemWithCommand(menu, "Edit all controls for this aircraft...", cmd_edit_all);
         XPLMAppendMenuItemWithCommand(menu, "Add control where I look...", cmd_add);
         XPLMAppendMenuItemWithCommand(menu, "Reload settings and profile", cmd_reload);
+        item_profile = XPLMAppendMenuItem(menu, "Profile: (no aircraft)", nullptr, 0);
+        XPLMEnableMenuItem(menu, item_profile, 0); // information only
         item_trace = XPLMAppendMenuItemWithCommand(menu, "Encoder trace", cmd_trace);
         XPLMAppendMenuItemWithCommand(menu, "Encoder trace: mark", cmd_mark);
         XPLMAppendMenuItemWithCommand(menu, "Learn axis for cw/ccw", cmd_learn[0]);
@@ -664,7 +675,7 @@ void Controller::Impl::apply_model(std::shared_ptr<const AircraftModel> new_mode
     const std::string stem = new_model->acf_path.stem().string();
     pending = std::async(std::launch::async, prepare, generation, std::move(new_model), std::move(values),
                          settings, assets_root / sub, assets_root_rel + "/" + sub,
-                         profile_paths(plugin_dir, stem),
+                         plugin_dir,
                          plugin_dir / "profiles" / "templates" / (stem + ".json"));
 }
 
@@ -691,6 +702,9 @@ void Controller::Impl::finish_prepare() {
     if (p.generation != generation) return; // aircraft changed meanwhile
     if (!p.error.empty()) log("overlay: {}", p.error);
     for (const auto& m : p.profile_messages) log("{}", m);
+    if (menu && item_profile >= 0)
+        XPLMSetMenuItemName(menu, item_profile,
+                            ("Profile: " + (p.profile_name.empty() ? std::string("none") : p.profile_name)).c_str(), 0);
     for (const auto& w : p.cockpit->warnings) log("cockpit: {}", w);
     if (p.cockpit->profile_entries > 0)
         log("profile: {} entries, {} controls configured, {} ignored", p.cockpit->profile_entries,
@@ -1559,8 +1573,8 @@ void Controller::Impl::save_profile_entry() {
 bool Controller::Impl::write_profile(
     const std::function<std::string(const std::string&, const std::string&)>& change) {
     if (!last_model) return false;
-    const std::string stem = last_model->acf_path.stem().string();
-    const ProfilePaths files = profile_paths(plugin_dir, stem);
+    const ProfileChoice files =
+        choose_profile(plugin_dir, last_model->acf_path.stem().string(), last_model->acf.identity);
     const fs::path& path = files.own; // the community profile is never written
     std::error_code ec;
     fs::create_directories(path.parent_path(), ec);
@@ -1568,14 +1582,17 @@ bool Controller::Impl::write_profile(
     if (old) { // keep the hand-written original once: the writer drops comments and reformats
         const fs::path bak = fs::path(path.string() + ".bak");
         if (!fs::exists(bak, ec)) fs::copy_file(path, bak, ec);
-    } else if ((old = read_text_file(files.community))) {
+    } else if (files.seed && (old = read_text_file(*files.seed))) {
         // First edit of an aircraft with a community profile: the own file starts as its copy.
         log("profile: {} starts as a copy of community/{}", path.filename().string(),
-            files.community.filename().string());
+            files.seed->filename().string());
+    } else if (path.stem().string() != last_model->acf_path.stem().string()) {
+        log("profile: {}.json belongs to another aircraft; this one gets {}", last_model->acf_path.stem().string(),
+            path.filename().string());
     }
     const std::string about =
         "VRKnob profile for " + last_model->acf_path.filename().string() + ", edited in the sim. See profiles/README.md.";
-    const std::string text = change(old ? *old : std::string(), about);
+    const std::string text = set_profile_aircraft(change(old ? *old : std::string(), about), last_model->acf.identity);
     std::ofstream out(path, std::ios::binary);
     out << text;
     if (!out) {

@@ -4,6 +4,9 @@ ACF
 
 PROPERTIES_BEGIN
 P acf/_cgY 0.300000012
+P acf/_studio  Mini Studio 
+P acf/_author A. Author
+P acf/_name Mini Plane (test)
 P acf/_cgZ 2.900000095
 P acf/_pe_xyz/0 -0.800000012
 P acf/_pe_xyz/1 1.509999990

@@ -19,7 +19,8 @@ Look at a cockpit control in VR, turn a joystick encoder, and the plugin drives 
 - **Runtime files in the plugin folder:**
   - `settings.json`: written with the defaults when missing; `settings.defaults.json`: rewritten on every start with every key and its default;
   - `profiles/<acf stem>.json`: the user's own per-aircraft profile (the editors write it; never shipped, so updates keep it);
-  - `profiles/community/<acf stem>.json`: shipped profiles from the repo's `profiles/community/` (C172, Zibo, plus a contribution guide `README.md`), used when there is no own file; the first edit in the sim starts the own file as a copy (`profile_paths()` / `profile_to_load()` in `core/paths.h`);
+  - `profiles/community/<acf stem>.json`: shipped profiles from the repo's `profiles/community/` (C172, Zibo, ToLiss, plus a contribution guide `README.md`), used when there is no own file; the first edit in the sim starts the own file as a copy;
+  - **profile identity:** `.acf` names aren't unique, so profiles carry `"aircraft": {studio, author, name}` (from `acf/_studio`, `_author`, `_name`; `Acf::identity`). Only studio + author must match. `choose_profile()` (`core/profile.h`) picks the file: candidates `<stem>.json` and `<stem> (<…>).json`, own before community, matching before legacy (no `aircraft`), others skipped; a new own file for a second aircraft is `<stem> (<studio>).json`. Every profile write goes through `set_profile_aircraft()`. Shipped profiles must have `aircraft` (a test checks them against `xp12_files/`);
   - `profiles/templates/<acf stem>.json`: written on each aircraft load;
   - `diagnostics/<acf stem>_<time>.txt`: written by `vrknob/snapshot` (head pose + all referenced dataref values; `core/snapshot.h`). Ask the user for one when a control misbehaves, and replay it with `obj8dump --snapshot`;
   - `generated/`: overlay objects.

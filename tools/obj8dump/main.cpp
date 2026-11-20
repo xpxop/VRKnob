@@ -336,6 +336,14 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "error: %s\n", err->c_str());
             return 1;
         }
+        {
+            const AircraftIdentity& id = model.acf.identity;
+            std::fprintf(stderr, "aircraft: \"%s\" by %s / %s\n", id.name.c_str(), id.studio.c_str(), id.author.c_str());
+            if (profile && profile->aircraft && !identity_matches(*profile->aircraft, id))
+                std::fprintf(stderr, "profile warning: made for \"%s\" by %s / %s; VRKnob would skip it for this aircraft\n",
+                             profile->aircraft->name.c_str(), profile->aircraft->studio.c_str(),
+                             profile->aircraft->author.c_str());
+        }
         // A snapshot's head pose is used only when nothing else was asked for.
         const bool use_gaze = have_gaze || (snapshot_gaze && !selftest && explain < 0 && highlight < 0 && !tmpl && !g_groups);
         if (controls) return dump_controls(model, use_gaze ? gaze : nullptr, profile ? &*profile : nullptr, tmpl, highlight, selftest, explain);

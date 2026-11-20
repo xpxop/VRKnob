@@ -1,15 +1,163 @@
 #include "vrknob/profile.h"
 
+#include "vrknob/paths.h"
+
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <format>
+#include <set>
 
 namespace vrknob {
 
 using nlohmann::json;
 using ojson = nlohmann::ordered_json; // writing: keep key order
+
+namespace {
+
+std::string norm(std::string_view s) {
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) s.remove_prefix(1);
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.remove_suffix(1);
+    std::string r(s);
+    for (char& c : r) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return r;
+}
+
+} // namespace
+
+bool identity_matches(const AircraftIdentity& profile, const AircraftIdentity& acf) {
+    auto same = [](const std::string& p, const std::string& a) { return norm(p).empty() || norm(p) == norm(a); };
+    return same(profile.studio, acf.studio) && same(profile.author, acf.author);
+}
+
+std::optional<AircraftIdentity> profile_aircraft(std::string_view text) {
+    const json root = json::parse(text, nullptr, false, true);
+    if (root.is_discarded() || !root.is_object() || !root.contains("aircraft") || !root["aircraft"].is_object())
+        return std::nullopt;
+    const json& a = root["aircraft"];
+    auto str = [&](const char* k) { return a.contains(k) && a[k].is_string() ? a[k].get<std::string>() : std::string(); };
+    return AircraftIdentity{str("studio"), str("author"), str("name")};
+}
+
+std::string set_profile_aircraft(std::string_view text, const AircraftIdentity& id) {
+    ojson root = ojson::parse(text, nullptr, false, true);
+    if (root.is_discarded() || !root.is_object()) root = ojson::object();
+    ojson block = ojson::object();
+    block["studio"] = id.studio;
+    block["author"] = id.author;
+    block["name"] = id.name;
+    if (root.contains("aircraft")) {
+        root["aircraft"] = block;
+        return root.dump(2) + "\n";
+    }
+    // New key: after "version" (or the leading "_" notes), so it is near the top of the file.
+    ojson out = ojson::object();
+    bool placed = false;
+    for (const auto& [k, v] : root.items()) {
+        if (!placed && !k.starts_with("_") && k != "version") {
+            out["aircraft"] = block;
+            placed = true;
+        }
+        out[k] = v;
+    }
+    if (!placed) out["aircraft"] = block;
+    return out.dump(2) + "\n";
+}
+
+namespace {
+
+/// "<stem>.json" first, then "<stem> (...).json" sorted; only regular files.
+std::vector<std::filesystem::path> profile_candidates(const std::filesystem::path& dir, std::string_view stem) {
+    namespace fs = std::filesystem;
+    std::vector<fs::path> out;
+    std::error_code ec;
+    const std::string plain = std::string(stem) + ".json", prefix = std::string(stem) + " (";
+    if (fs::is_regular_file(dir / plain, ec)) out.push_back(dir / plain);
+    std::set<fs::path> more;
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string f = it->path().filename().string();
+        if (f.size() > prefix.size() + 6 && f.starts_with(prefix) && f.ends_with(").json") &&
+            it->is_regular_file(ec))
+            more.insert(it->path());
+    }
+    out.insert(out.end(), more.begin(), more.end());
+    return out;
+}
+
+/// File-name-safe text: letters, digits, space, '-', '_', '.'; others dropped; at most 40 chars.
+std::string file_label(std::string_view s) {
+    std::string r;
+    for (char c : s) {
+        const auto u = static_cast<unsigned char>(c);
+        if (std::isalnum(u) || c == ' ' || c == '-' || c == '_' || c == '.') r += c;
+        if (r.size() >= 40) break;
+    }
+    while (!r.empty() && (r.back() == ' ' || r.back() == '.')) r.pop_back();
+    while (!r.empty() && r.front() == ' ') r.erase(0, 1);
+    return r;
+}
+
+} // namespace
+
+ProfileChoice choose_profile(const std::filesystem::path& plugin_dir, std::string_view acf_stem,
+                             const AircraftIdentity& id) {
+    namespace fs = std::filesystem;
+    ProfileChoice c;
+    const fs::path own_dir = plugin_dir / "profiles", community_dir = own_dir / "community";
+    // Best candidate of a folder: matching "aircraft" > no "aircraft" (older profile).
+    auto best = [&](const fs::path& dir, bool community) -> std::optional<fs::path> {
+        std::optional<fs::path> matching, legacy;
+        for (const auto& f : profile_candidates(dir, acf_stem)) {
+            const auto text = read_text_file(f);
+            const auto a = text ? profile_aircraft(*text) : std::nullopt;
+            if (!a) {
+                if (!legacy) legacy = f;
+            } else if (identity_matches(*a, id)) {
+                if (!matching) matching = f;
+            } else {
+                c.skipped.push_back(std::format("{}{} is for \"{}\" by {} / {}, not this aircraft ({} / {}): skipped",
+                                                community ? "community/" : "", f.filename().string(), a->name,
+                                                a->studio, a->author, id.studio, id.author));
+            }
+        }
+        return matching ? matching : legacy;
+    };
+    const auto own = best(own_dir, false);
+    const auto community = best(community_dir, true);
+    if (own) {
+        c.load = c.own = *own;
+        return c;
+    }
+    if (community) {
+        c.load = c.seed = *community;
+        c.community = true;
+    }
+    // A new own file: "<stem>.json" unless that belongs to another aircraft.
+    std::error_code ec;
+    const fs::path plain = own_dir / (std::string(acf_stem) + ".json");
+    if (!fs::exists(plain, ec)) {
+        c.own = plain;
+        return c;
+    }
+    std::string tag = file_label(id.studio);
+    if (tag.empty()) tag = file_label(id.author);
+    if (tag.empty()) tag = file_label(id.name);
+    if (tag.empty()) tag = "2";
+    for (int n = 1;; ++n) {
+        const fs::path f = own_dir / std::format("{} ({}{}).json", acf_stem, tag, n == 1 ? "" : std::format(" {}", n));
+        if (!fs::exists(f, ec)) {
+            c.own = f;
+            return c;
+        }
+    }
+}
+
+std::string profile_display_name(const ProfileChoice& c) {
+    if (!c.load) return c.own.filename().string();
+    return (c.community ? "community/" : "") + c.load->filename().string();
+}
 
 std::string manip_signature(const Manipulator& m) {
     std::string s = m.type_name;
@@ -281,6 +429,19 @@ bool parse_profile(std::string_view text, Profile& out, std::vector<std::string>
     }
     if (root.contains("version") && root["version"] != 1)
         warnings.emplace_back("unknown profile version; reading it as version 1");
+    if (root.contains("aircraft")) {
+        const json& a = root["aircraft"];
+        if (!a.is_object()) warnings.emplace_back("\"aircraft\" must be an object (studio, author, name)");
+        else {
+            AircraftIdentity id;
+            for (auto [key, field] : {std::pair{"studio", &id.studio}, {"author", &id.author}, {"name", &id.name}})
+                if (a.contains(key)) {
+                    if (a[key].is_string()) *field = a[key].get<std::string>();
+                    else warnings.push_back(std::string("aircraft \"") + key + "\": must be a string");
+                }
+            out.aircraft = id;
+        }
+    }
     if (root.contains("group_names")) {
         if (!root["group_names"].is_object()) warnings.emplace_back("\"group_names\" must be an object");
         else

@@ -556,7 +556,9 @@ std::string profile_template(const Cockpit& cp, const AircraftModel& model, cons
                        ". Copy entries into profiles/<aircraft>.json; to change an input, copy its line from "
                        "_defaults up as a real key (cw, ccw, cw2, ccw2, push, pull, push_left, push_right) and "
                        "edit it. Other fields: ignore, invert, step, step2, detent_steps, axis_max_rate_hz.") +
-                    ",\n  \"version\": 1,\n  \"controls\": [\n";
+                    ",\n  \"version\": 1,\n  \"aircraft\": { \"studio\": " + jq(model.acf.identity.studio) +
+                    ", \"author\": " + jq(model.acf.identity.author) + ", \"name\": " + jq(model.acf.identity.name) +
+                    " },\n  \"controls\": [\n";
     // Added controls (profile "add") come last and are left out: they live in the profile already.
     const auto n = static_cast<std::size_t>(
         std::count_if(cp.controls.begin(), cp.controls.end(), [](const Control& c) { return !c.added; }));

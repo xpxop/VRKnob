@@ -25,8 +25,17 @@ struct AcfObject {
     int body = -1, gear = -1, wing = -1;
 };
 
+/// Who made the aircraft (acf/_studio, acf/_author, acf/_name). The .acf file name alone is not
+/// unique (two developers may both ship an "a321.acf"); profiles record studio and author and are
+/// used only for a matching aircraft.
+struct AircraftIdentity {
+    std::string studio, author, name;
+    [[nodiscard]] bool empty() const { return studio.empty() && author.empty() && name.empty(); }
+};
+
 struct Acf {
     int version = 0;                     ///< e.g. 1200
+    AircraftIdentity identity;
     std::vector<AcfObject> objects;      ///< in _obja index order
     std::optional<Vec3> pilot_eye_ft;    ///< acf/_pe_xyz (feet)
     std::optional<double> cg_y_ft, cg_z_ft; ///< acf/_cgY, acf/_cgZ (feet)
