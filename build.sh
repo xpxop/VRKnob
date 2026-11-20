@@ -34,7 +34,7 @@ fi
 
 if [[ "$what" == release ]]; then
   version=$(sed -n 's/^#define VRKNOB_VERSION_STRING "\(.*\)"/\1/p' build/linux-release/core/generated/vrknob/version.h)
-  git=$(git describe --always --dirty --abbrev=7 2>/dev/null || true)
+  git=$(git describe --always --dirty --abbrev=7 --exclude="*" 2>/dev/null || true)
   for f in lin_x64/VRKnob.xpl win_x64/VRKnob.xpl; do
     [[ -f "dist/VRKnob/$f" ]] || { echo "missing dist/VRKnob/$f" >&2; exit 1; }
   done
