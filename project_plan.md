@@ -2,7 +2,7 @@
 
 > **Living document.** Claude updates the status sections whenever a step finishes, a test result comes in, or the plan changes, and tells the user each time. Working rules and build commands are in `CLAUDE.md`.
 
-## Status at a glance (last updated 2026-11-15, Milestones 1 and 2 done, next milestone to be chosen)
+## Status at a glance (last updated 2026-11-20, version 1.0.1 released, next milestone to be chosen)
 
 | Step | What | State |
 | --- | --- | --- |
@@ -11,15 +11,14 @@
 | 3 | Spike B: OBJ8/ACF parser + `obj8dump`, checked against the C172 | ✅ done; verified in the sim (172 ms, 42/42 objects, 155 manipulators) |
 | 4 | Milestone 1 MVP (C172, desktop then VR) | ✅ done: gaze targeting, highlight/cross, lock, encoder actuation, info window, push-to-lock; smoke test passes in the sim (12/12) |
 | 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ✅ done: M2a–M2e; Zibo 737 stress test passed (buttons, axis input, example profile, `zibo_smoke.txt` 15/15) |
-| 6 | Milestone 5: M5a settings window, M5b control editor, M5d distribution (M5c sound dropped) | ✅ M5a, M5b (editor, list, ignore/activate all, groups), M5d (release zip, version, community profiles); version 1.0.0; MIT licence; on GitHub (xpxop/VRKnob) |
-| 6b | Plugin-driven cockpits (ToLiss A321): added controls, dataref_values, scene refresh, diagnostics snapshot | ✅ tested in VR (rename, paste ok); static_datarefs for the ToLiss panels built, sim check pending |
+| 6 | Milestone 5: M5a settings window, M5b control editor, M5d distribution (M5c sound dropped) | ✅ M5a, M5b (editor, list, ignore/activate all, groups), M5d (release zip, version, community profiles); MIT licence; on GitHub (xpxop/VRKnob); **release v1.0.1** (tag + GitHub release) |
+| 6b | Plugin-driven cockpits (ToLiss A321): added controls, dataref_values, scene refresh, diagnostics snapshot | ✅ done: tested in VR (added controls, rename, paste, static_datarefs for the ToLiss panels) |
 | 7+ | Milestone 3 (eye tracking: no eye-tracking headset yet), M4 MSFS | ⬜ / ⏸ |
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
-1. **User:** check the ToLiss panels (status log 2026-11-16, "static_datarefs"): delete and re-add BAT 1, then check the cross and highlights on the overhead.
-2. **User:** rerun `sim-tests/c172_smoke.txt` and `sim-tests/zibo_smoke.txt` after larger changes (regression check).
-3. **Claude:** next milestone, to be chosen with the user.
+1. **User:** rerun `sim-tests/c172_smoke.txt` and `sim-tests/zibo_smoke.txt` after larger changes (regression check).
+2. **Claude:** next milestone, to be chosen with the user.
 
 ### Status log
 - **2026-11-14:** Project laid out. MSFS put on hold, X-Plane first. The SDK docs (`XPSDK430/XPlane-Plugin-SDK.md`) and the C172 files were reviewed, and their findings are folded into this plan (§3, §4). Toolchain set up: clang/lld 20, ninja and xwin. clang 18 was rejected because the current MSVC STL needs clang ≥ 19.
@@ -871,6 +870,9 @@
     1. BAT 1 in your `profiles/a321.json` sits behind the panel: open its editor (Edit all controls) → **delete control**, look at BAT 1 → **Add control where I look...**, rename, bind `toliss_airbus/eleccommands/Bat1Toggle`. Or delete the entry in the file.
     2. Your own `profiles/a321.json` was copied from the old community profile: add `"static_datarefs": ["ckpt/panelsCheck"],` at the top level, as in `profiles/community/a321.json`.
     3. Overhead, FCU, pedestal: the cross stays visible (offset 0.01–0.02 should be enough now), and highlights show.
+- **2026-11-20:** **ToLiss works "pretty well"** (user, VR; no new log). The user set the version to 1.0.1 and asked for a release.
+  - ToLiss community profiles: `_tested` updated.
+  - Release **v1.0.1**: `./build.sh release` → `VRKnob-1.0.1.zip` + `VRKnob-1.0.1-symbols.zip`; annotated tag `v1.0.1` pushed; GitHub release created by Claude on the user's request (both zips attached).
 ---
 
 ## 1. Goal

@@ -5,7 +5,7 @@ Look at a cockpit control in VR, turn a joystick encoder, and the plugin drives 
 **Plan, findings and current status:** see [project_plan.md](project_plan.md). Its "Status at a glance" table and "Status log" are the single source of truth for where the project stands.
 
 ## Working rules (from the user)
-- **Git:** Claude commits each finished step (built, tests passing, docs updated) on the current branch and pushes to `origin` (https://github.com/xpxop/VRKnob.git; since 2026-11-16). Never force-push or rewrite pushed history; GitHub releases and CI settings stay with the user.
+- **Git:** Claude commits each finished step (built, tests passing, docs updated) on the current branch and pushes to `origin` (https://github.com/xpxop/VRKnob.git; since 2026-11-16). Never force-push or rewrite pushed history; CI settings stay with the user; GitHub releases (annotated tag `vX.Y.Z` + `gh release create` with both zips) only when the user asks.
 - **Keep the docs current:** after every finished step, test result, or plan change, update `project_plan.md` (status table, status log, affected sections) and this file if the rules or commands changed. **Tell the user** in the reply which file(s) were updated and what changed.
 - **Files from X-Plane:** Log.txt, headprobe logs and aircraft files arrive in `xp12_files/` (gitignored, copyrighted Laminar content). Never copy them into tracked files, except as small trimmed test fixtures.
 - **MSFS is on hold.** Work only on X-Plane unless the user says otherwise.
@@ -58,7 +58,7 @@ ctest --preset tests
 - **Version / release:**
   - The version is `project(VERSION)` in the top `CMakeLists.txt` (bump it there for a release).
   - The plugin shows it with the build's git commit (`cmake/git_info.cmake`, refreshed every build; `-dirty` = uncommitted changes) in the log, the PluginAdmin description and the last `Plugins > VRKnob` menu line.
-  - The release zip is staged from an explicit file list in `build.sh`: plugins, `README.md`, `THIRD_PARTY_NOTICES.txt`, `profiles/README.md`, `profiles/community/`, and `LICENSE` if present. It contains no `sim-tests` and no pdb. GitHub uploads are done by the user.
+  - The release zip is staged from an explicit file list in `build.sh`: plugins, `README.md`, `THIRD_PARTY_NOTICES.txt`, `profiles/README.md`, `profiles/community/`, and `LICENSE` if present. It contains no `sim-tests` and no pdb. Release order: commit the version bump, `./build.sh release` (must not say `-dirty`), tag, push, `gh release create`.
 - **SDK:** `XPSDK430/SDK` (gitignored); override with `-DXPSDK_ROOT=`. The full SDK docs are in `XPSDK430/XPlane-Plugin-SDK.md`; check them before using an XPLM API.
 
 ## Code rules
