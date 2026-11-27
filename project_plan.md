@@ -881,6 +881,7 @@
   - Plugin: log line `aircraft: "…" by studio / author`; greyed menu line **Profile: <file>**.
   - 106 tests pass; `./build.sh all` clean. Released as **v1.0.2** (tag + GitHub release).
 - **2026-11-27:** **VR controller pointing evaluated** (user request): plan and effort as candidate M6 in §8 "Later milestones". The SDK API has no controller access; Step 0 (`vrprobe`, dataref enumeration) decides between Path A (≈ 3–5 days) and Path B (OpenXR layer, ≈ 2–3 weeks, shared with M3). Not decided.
+- **2026-11-27:** **No controller positions in X-Plane** (user: dataref plugin in the sim + developer.x-plane.com/datarefs). Touch buttons/axes are freely bindable. Path A dropped; Path C works today; pointing only via Path B (OpenXR layer), to be decided together with M3.
 ---
 
 ## 1. Goal
@@ -1201,7 +1202,11 @@ Split so that **target selection is tested in the sim before anything is actuate
     - The SDK API has no VR controller functions: no pose, no buttons, no "what the laser points at". `XPLMGetMouseLocation` and the `click_3d_*` datarefs only cover 2D/panel clicks.
     - Everything after the ray is reusable: `TargetResolver::resolve(Ray)`, occlusion, highlights, lock, `EncoderFilter`/`AxisStepper`, `Action` plans.
     - Dataref enumeration is allowed: `XPLMCountDataRefs` / `XPLMGetDataRefsByIndex` / `XPLMGetDataRefInfo` (SDK 4.0, within the XPLM400 limit).
-  - **Open questions (Step 0 answers them):**
+  - **Answered 2026-11-27 (user):** X-Plane has **no controller position datarefs**. The user listed the datarefs in the running sim with a dataref plugin, and https://developer.x-plane.com/datarefs/ has none either. All Touch buttons and axes can be freely reassigned in X-Plane. So Path A is out and Step 0 isn't needed. What remains:
+    - Path C now: bind the Touch buttons and thumbsticks to `vrknob/*`;
+    - Path B: pointing only via an OpenXR layer, together with M3.
+    - Still to test: whether the thumbstick axes appear in `sim/joystick/joystick_axis_values`, so "Learn axis for cw/ccw" can pick them up.
+  - **Open questions (as evaluated before the answer):**
     - (a) Does X-Plane 12.4 publish controller poses as datarefs? None are known from the docs.
     - (b) Can the Touch buttons and thumbsticks be bound to plugin commands or axes in X-Plane, and which are left free (trigger = click, stick = teleport/turn)?
     - (c) Can X-Plane's own laser be switched off per hand while VRKnob drives it?
