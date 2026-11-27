@@ -874,13 +874,13 @@
 - **2026-11-20:** **ToLiss works "pretty well"** (user, VR; no new log). The user set the version to 1.0.1 and asked for a release.
   - ToLiss community profiles: `_tested` updated.
   - Release **v1.0.1**: `./build.sh release` → `VRKnob-1.0.1.zip` + `VRKnob-1.0.1-symbols.zip`; annotated tag `v1.0.1` pushed; GitHub release created by Claude on the user's request (both zips attached).
-- **2026-11-27:** **VR controller pointing evaluated** (user request): plan and effort as candidate M6 in §8 "Later milestones". The SDK API has no controller access; Step 0 (`vrprobe`, dataref enumeration) decides between Path A (≈ 3–5 days) and Path B (OpenXR layer, ≈ 2–3 weeks, shared with M3). Not decided.
 - **2026-11-20:** **Profile identity** (user: `.acf` names aren't unique). The SDK has no aircraft ID (only `XPLMGetNthAircraftModel`: file name and path; the Mode-S ID is random). Every `.acf` has `acf/_studio`, `_author`, `_name` (C172: Laminar Research / Laminar Research - dmax3d.com; Zibo: Laminar Research modified by Zibo and Twkster / Alex Unruh; ToLiss: ToLiss / Gliding Kiwi).
   - `Acf::identity`; profile root key `"aircraft": {studio, author, name}`; studio + author must match (case-insensitive, trimmed; empty profile field = any), `name` is informational, so aircraft updates that rename it don't break profiles.
   - `choose_profile()` (core/profile): candidates `<stem>.json` and `<stem> (<…>).json`; own before community; matching before legacy (no `aircraft`, still used for any aircraft with that file name and upgraded on the next save); other aircraft skipped and logged. A second aircraft's own file: `<stem> (<studio>).json` (then ` 2`, ` 3`). Replaces `profile_paths()` / `profile_to_load()`.
   - Every profile write adds/updates `aircraft` (`set_profile_aircraft`); templates carry it; the four community profiles have it (test checks them against the `.acf` files in `xp12_files/`); obj8dump prints the identity and warns if `--profile` is for another aircraft.
   - Plugin: log line `aircraft: "…" by studio / author`; greyed menu line **Profile: <file>**.
   - 106 tests pass; `./build.sh all` clean. Released as **v1.0.2** (tag + GitHub release).
+- **2026-11-27:** **VR controller pointing evaluated** (user request): plan and effort as candidate M6 in §8 "Later milestones". The SDK API has no controller access; Step 0 (`vrprobe`, dataref enumeration) decides between Path A (≈ 3–5 days) and Path B (OpenXR layer, ≈ 2–3 weeks, shared with M3). Not decided.
 ---
 
 ## 1. Goal
