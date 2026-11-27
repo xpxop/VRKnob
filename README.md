@@ -55,7 +55,7 @@ In **Settings > Joystick**, for the controller you want to use:
 - **Buttons** → `vrknob/push`, `vrknob/pull`, `vrknob/push_left`, `vrknob/push_right` (or `vrknob/toggle`).
 - **Thumbstick**, either way:
   - as an axis: **Plugins > VRKnob > Learn axis for cw/ccw** (or **cw2/ccw2**), then move the stick
-    left and right. The longer you hold it over, the faster the control turns.
+    left and right. The further you push it, the faster the control turns.
   - or assign the axis to commands in X-Plane's axis settings: `vrknob/cw` / `vrknob/ccw` (one step
     per command).
 
