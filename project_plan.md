@@ -19,7 +19,7 @@
 **Next action:**
 1. **User:** check 1.0.2: `Log.txt` shows `aircraft: "…" by … / …` and the loaded profile; **Plugins > VRKnob** shows a greyed `Profile: …` line; after the first edit, your own profiles (e.g. `a321.json`) contain `"aircraft"`.
 2. **User:** rerun `sim-tests/c172_smoke.txt` and `sim-tests/zibo_smoke.txt` after larger changes (regression check).
-3. **Claude:** next milestone, to be chosen with the user.
+3. **Claude:** next milestone, to be chosen with the user. **M3 (eye tracking)** starts when the user's eye-tracking headset arrives. M6 pointing (Path B) will be decided with it. First step then: a `Log.txt` with the new headset in VR, to see whether the runtime offers `XR_EXT_eye_gaze_interaction`.
 
 ### Status log
 - **2026-11-14:** Project laid out. MSFS put on hold, X-Plane first. The SDK docs (`XPSDK430/XPlane-Plugin-SDK.md`) and the C172 files were reviewed, and their findings are folded into this plan (§3, §4). Toolchain set up: clang/lld 20, ninja and xwin. clang 18 was rejected because the current MSVC STL needs clang ≥ 19.
@@ -882,6 +882,7 @@
   - 106 tests pass; `./build.sh all` clean. Released as **v1.0.2** (tag + GitHub release).
 - **2026-11-27:** **VR controller pointing evaluated** (user request): plan and effort as candidate M6 in §8 "Later milestones". The SDK API has no controller access; Step 0 (`vrprobe`, dataref enumeration) decides between Path A (≈ 3–5 days) and Path B (OpenXR layer, ≈ 2–3 weeks, shared with M3). Not decided.
 - **2026-11-27:** **No controller positions in X-Plane** (user: dataref plugin in the sim + developer.x-plane.com/datarefs). Touch buttons/axes are freely bindable. Path A dropped; Path C works today; pointing only via Path B (OpenXR layer), to be decided together with M3.
+- **2026-11-27:** **Path C confirmed** (user): the Touch thumbsticks are in the joystick axis list, and X-Plane can bind `vrknob/*` commands to axes. README: new section "VR controllers". Decision: controller pointing (Path B) waits for M3; the user's eye-tracking headset arrives soon.
 ---
 
 ## 1. Goal
@@ -1205,7 +1206,7 @@ Split so that **target selection is tested in the sim before anything is actuate
   - **Answered 2026-11-27 (user):** X-Plane has **no controller position datarefs**. The user listed the datarefs in the running sim with a dataref plugin, and https://developer.x-plane.com/datarefs/ has none either. All Touch buttons and axes can be freely reassigned in X-Plane. So Path A is out and Step 0 isn't needed. What remains:
     - Path C now: bind the Touch buttons and thumbsticks to `vrknob/*`;
     - Path B: pointing only via an OpenXR layer, together with M3.
-    - Still to test: whether the thumbstick axes appear in `sim/joystick/joystick_axis_values`, so "Learn axis for cw/ccw" can pick them up.
+    - ✅ Path C confirmed (user, 2026-11-27): the thumbsticks appear in `sim/joystick/joystick_axis_values` ("Learn axis" works), and X-Plane can also assign `vrknob/*` commands to an axis. README section "VR controllers" added.
   - **Open questions (as evaluated before the answer):**
     - (a) Does X-Plane 12.4 publish controller poses as datarefs? None are known from the docs.
     - (b) Can the Touch buttons and thumbsticks be bound to plugin commands or axes in X-Plane, and which are left free (trigger = click, stick = teleport/turn)?

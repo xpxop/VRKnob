@@ -47,6 +47,22 @@ In **Settings > Joystick**, bind your encoders and buttons to the VRKnob command
 Then look at a knob: a light blue highlight shows what VRKnob would drive, and a small green cross
 shows where you look. Turn your encoder.
 
+### VR controllers
+
+X-Plane lets you reassign every button and axis of the VR controllers, so the controllers can drive
+VRKnob too: you look at a control and turn it with the thumbstick instead of twisting your wrist.
+In **Settings > Joystick**, for the controller you want to use:
+- **Buttons** → `vrknob/push`, `vrknob/pull`, `vrknob/push_left`, `vrknob/push_right` (or `vrknob/toggle`).
+- **Thumbstick**, either way:
+  - as an axis: **Plugins > VRKnob > Learn axis for cw/ccw** (or **cw2/ccw2**), then move the stick
+    left and right. The longer you hold it over, the faster the control turns.
+  - or assign the axis to commands in X-Plane's axis settings: `vrknob/cw` / `vrknob/ccw` (one step
+    per command).
+
+Buttons and axes you move to VRKnob no longer do their X-Plane job (click, teleport, turn), so pick
+ones you don't need. VRKnob can't follow where a controller points: X-Plane doesn't give plugins the
+controller positions. You select controls with your gaze.
+
 Everything else is in the **Plugins > VRKnob** menu and the settings window: highlight colours and
 size, lock timeout, gaze cone, encoder acceleration, joystick axis instead of an encoder.
 
