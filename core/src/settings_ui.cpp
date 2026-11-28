@@ -180,6 +180,14 @@ std::vector<SettingRow> make_rows() {
     r.push_back(boolean("info_window", D, "Info window", "Label / value / lock countdown window.",
                         &Settings::info_window));
 
+    const char* V = "VR";
+    r.push_back(boolean("xr_layer", V, "OpenXR layer (restart)",
+                        "Loads VRKnob's OpenXR layer for the controller poses; takes effect at the next X-Plane start.",
+                        &Settings::xr_layer));
+    r.push_back(boolean("xr_pointers", V, "Controller pointers",
+                        "A cross where each VR controller points; the log names what it points at.",
+                        &Settings::xr_pointers));
+
     const char* E = "Encoder";
     r.push_back(choice("encoder_preset", E, "Preset", "Sets all values below; default or the TCA Boeing AP knob.",
                        &Settings::encoder_preset,

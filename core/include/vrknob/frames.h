@@ -45,6 +45,14 @@ inline constexpr int kDrawRightEye = 4;
 /// For mono rendering (or ipd <= 0) the eye position itself is returned.
 Vec3 head_center(const CameraPose& eye, int draw_call_type, double ipd);
 
+/// Rotation of a unit quaternion (x, y, z, w); normalised first, identity for a zero quaternion.
+Mat4 quat_to_mat(double x, double y, double z, double w);
+
+/// Head orientation in the aircraft frame from sim/graphics/view/pilots_head_psi/the/phi (degrees),
+/// same convention as the aircraft attitude: Ry(-psi) * Rx(the) * Rz(-phi). Its -z column is the
+/// gaze direction (dir_from_heading_pitch).
+Mat4 head_rotation(double psi_deg, double the_deg, double phi_deg);
+
 /// Inverse of a rigid (rotation + translation) transform.
 Mat4 rigid_inverse(const Mat4& m);
 

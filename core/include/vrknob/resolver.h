@@ -8,6 +8,7 @@
 //     focus against slightly better cone candidates.
 
 #include "vrknob/cockpit.h"
+#include "vrknob/xr_bridge.h"
 
 #include <optional>
 
@@ -15,6 +16,11 @@ namespace vrknob {
 
 /// Gaze ray in the OBJ frame from sim/graphics/view/pilots_head_* (CG-relative aircraft frame).
 Ray gaze_ray(const Vec3& head_cg, double head_psi_deg, double head_the_deg, const Vec3& cg_offset);
+
+/// Pointing ray of a VR controller in the OBJ frame: its aim pose relative to the HMD (OpenXR VIEW
+/// space, from the VRKnob OpenXR layer) attached to X-Plane's head pose (pilots_head_*, with roll).
+Ray pointer_ray(const Vec3& head_cg, double head_psi_deg, double head_the_deg, double head_phi_deg,
+                const XrBridgePose& in_view, const Vec3& cg_offset);
 
 struct GazeResult {
     int control = -1;            ///< index into Cockpit::controls, -1 = nothing in focus

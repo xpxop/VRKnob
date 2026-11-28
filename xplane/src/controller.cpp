@@ -5,6 +5,7 @@
 #include "settings_window.h"
 #include "editor_window.h"
 #include "list_window.h"
+#include "xr_input.h"
 #include "vrknob/control_editor.h"
 #include "vrknob/actuator.h"
 #include "vrknob/cockpit.h"
@@ -283,7 +284,7 @@ struct Controller::Impl {
 
     Dataref head_x{"sim/graphics/view/pilots_head_x"}, head_y{"sim/graphics/view/pilots_head_y"},
         head_z{"sim/graphics/view/pilots_head_z"}, head_psi{"sim/graphics/view/pilots_head_psi"},
-        head_the{"sim/graphics/view/pilots_head_the"};
+        head_the{"sim/graphics/view/pilots_head_the"}, head_phi{"sim/graphics/view/pilots_head_phi"};
     Dataref local_x{"sim/flightmodel/position/local_x"}, local_y{"sim/flightmodel/position/local_y"},
         local_z{"sim/flightmodel/position/local_z"};
     Dataref psi{"sim/flightmodel/position/psi"}, theta{"sim/flightmodel/position/theta"},
@@ -293,6 +294,26 @@ struct Controller::Impl {
     std::shared_ptr<const AircraftModel> last_model; ///< for vrknob/reload
     XPLMCommandRef cmd_reload = nullptr;
     XPLMCommandRef cmd_snapshot = nullptr;
+    XPLMCommandRef cmd_xr_mark = nullptr;
+
+    // VR controllers through the OpenXR layer (xr_input.h): one pointer per hand.
+    XrInput xr;
+    XrBridgeState xr_state;
+    bool xr_ok = false;          ///< xr_state is current
+    bool xr_fresh = false;       ///< the layer's frame counter advanced within the last 0.5 s
+    std::uint64_t xr_last_frame = 0;
+    float xr_frame_time = 0;
+    std::uint32_t xr_logged_flags = ~0u;
+    std::string xr_logged_status;
+    struct Pointer {
+        std::unique_ptr<TargetResolver> resolver;
+        GazeResult hit;
+        Ray ray;
+        bool valid = false;
+        int logged = -2;
+        XPLMInstanceRef cross = nullptr;
+    };
+    std::array<Pointer, 2> pointers;
     XPLMCommandRef cmd_add = nullptr;
     std::string edit_after_build; ///< label of an added control whose editor opens after the rebuild
     XPLMCommandRef cmd_settings = nullptr; ///< vrknob/settings: settings window
@@ -464,6 +485,8 @@ struct Controller::Impl {
     static int command_cb(XPLMCommandRef cmd, XPLMCommandPhase phase, void* refcon);
     /// vrknob/snapshot: writes <plugin>/diagnostics/<acf>_<time>.txt (core/snapshot.h).
     void write_snapshot();
+    void update_pointers(float now);
+    void log_pointers();
     /// vrknob/add_control: adds a control where the gaze meets the cockpit (profile "add").
     void add_control();
     void delete_added(const ControlEditor& ed);
@@ -490,7 +513,7 @@ Controller::Impl::Impl(XPLMMenuID m) : menu(m) {
                                                                status_float, nullptr, nullptr, nullptr, nullptr,
                                                                nullptr, nullptr, nullptr, nullptr, nullptr, rc, nullptr));
     }
-    for (Dataref* d : {&head_x, &head_y, &head_z, &head_psi, &head_the, &local_x, &local_y,
+    for (Dataref* d : {&head_x, &head_y, &head_z, &head_psi, &head_the, &head_phi, &local_x, &local_y,
                        &local_z, &psi, &theta, &phi, &vr_enabled})
         if (!d->find()) log("dataref {} not found", d->name());
 
@@ -500,6 +523,7 @@ Controller::Impl::Impl(XPLMMenuID m) : menu(m) {
         plugin_dir = fs::path(normalize_separators(xpl)).parent_path().parent_path();
     }
     load_settings();
+    log("{}", settings.xr_layer ? enable_xr_layer(plugin_dir) : std::string("OpenXR layer: off (settings: xr_layer)"));
 
     cmd_reload = XPLMCreateCommand("vrknob/reload", "VRKnob: reload settings.json and the aircraft profile");
     XPLMRegisterCommandHandler(cmd_reload, command_cb, 1, this);
@@ -515,6 +539,8 @@ Controller::Impl::Impl(XPLMMenuID m) : menu(m) {
     cmd_snapshot = XPLMCreateCommand("vrknob/snapshot",
                                      "VRKnob: write a diagnostics snapshot (dataref values, head pose) for bug reports");
     XPLMRegisterCommandHandler(cmd_snapshot, command_cb, 1, this);
+    cmd_xr_mark = XPLMCreateCommand("vrknob/xr_mark", "VRKnob: log where the VR controllers point (calibration)");
+    XPLMRegisterCommandHandler(cmd_xr_mark, command_cb, 1, this);
     cmd_trace = XPLMCreateCommand("vrknob/encoder_trace", "VRKnob: encoder trace on/off (logs raw turn command timing)");
     cmd_mark = XPLMCreateCommand("vrknob/encoder_mark", "VRKnob: write a numbered marker into the encoder trace");
     XPLMRegisterCommandHandler(cmd_trace, command_cb, 1, this);
@@ -564,6 +590,7 @@ Controller::Impl::Impl(XPLMMenuID m) : menu(m) {
         XPLMAppendMenuItemWithCommand(menu, "Learn axis for cw/ccw", cmd_learn[0]);
         XPLMAppendMenuItemWithCommand(menu, "Learn axis for cw2/ccw2", cmd_learn[1]);
         XPLMAppendMenuItemWithCommand(menu, "Write diagnostics snapshot", cmd_snapshot);
+        XPLMAppendMenuItemWithCommand(menu, "VR controllers: log where they point", cmd_xr_mark);
         update_menu();
     }
 
@@ -627,6 +654,10 @@ void Controller::Impl::destroy_instances() {
     if (cross_inst) XPLMDestroyInstance(cross_inst);
     if (ring_inst) XPLMDestroyInstance(ring_inst);
     hl_inst = cross_inst = ring_inst = nullptr;
+    for (Pointer& pt : pointers) {
+        if (pt.cross) XPLMDestroyInstance(pt.cross);
+        pt.cross = nullptr;
+    }
     hl_obj = nullptr;
     hl_control = ring_control = -1;
 }
@@ -647,6 +678,12 @@ void Controller::Impl::clear_aircraft() {
     load_list.clear();
     release_dynamic();
     resolver.reset();
+    for (Pointer& pt : pointers) {
+        pt.resolver.reset();
+        pt.hit = {};
+        pt.valid = false;
+        pt.logged = -2;
+    }
     cockpit.reset();
     model.reset();
     highlight_files.clear();
@@ -720,6 +757,7 @@ void Controller::Impl::finish_prepare() {
     check_profile_refs();
     setup_dynamic();
     resolver = std::make_unique<TargetResolver>(*cockpit, settings);
+    for (Pointer& pt : pointers) pt.resolver = std::make_unique<TargetResolver>(*cockpit, settings);
     if (!edit_after_build.empty()) { // a control was just added or renamed: edit it
         for (std::size_t i = 0; i < cockpit->controls.size(); ++i)
             if (cockpit->controls[i].added && cockpit->controls[i].label == edit_after_build && editor_window)
@@ -769,6 +807,16 @@ void Controller::Impl::sync_instances() {
     if (!want_cross && cross_inst) {
         XPLMDestroyInstance(cross_inst);
         cross_inst = nullptr;
+    }
+
+    for (std::size_t i = 0; i < pointers.size(); ++i) {
+        Pointer& pt = pointers[i];
+        const bool want = settings.xr_pointers && cross_obj && cockpit && pt.valid;
+        if (want && !pt.cross) pt.cross = XPLMCreateInstance(cross_obj, datarefs);
+        if (!want && pt.cross) {
+            XPLMDestroyInstance(pt.cross);
+            pt.cross = nullptr;
+        }
     }
 
     // The locked control is shown (stronger colour) even when targeting is not running, e.g.
@@ -863,7 +911,9 @@ void Controller::Impl::update() {
         if (resolver) resolver->reset();
         set_focus_logged({}, 0, 0);
     }
-    if (!cockpit || (!hl_inst && !cross_inst && !ring_inst)) return;
+    update_pointers(now);
+    const bool any_pointer = pointers[0].cross || pointers[1].cross;
+    if (!cockpit || (!hl_inst && !cross_inst && !ring_inst && !any_pointer)) return;
 
     // Position overlays: OBJ frame -> aircraft (CG) frame -> local world frame.
     const AircraftPose ap{{local_x.get(), local_y.get(), local_z.get()}, psi.get(), theta.get(), phi.get()};
@@ -901,15 +951,96 @@ void Controller::Impl::update() {
                   static_cast<float>(RingSizes::size(r) * 2 + (locked_ring ? 1 : 0)));
         }
     }
+    XPLMCameraPosition_t cam{};
+    if (cross_inst || any_pointer) XPLMReadCameraPosition(&cam);
     if (cross_inst && targeting()) {
         double d = gaze.hit ? gaze.hit_distance - settings.cross_surface_offset_m
                             : settings.cross_default_distance_m;
         d = std::max(d, 0.05);
         const Vec3 p_obj = ray.origin + ray.dir * d;
-        XPLMCameraPosition_t cam{};
-        XPLMReadCameraPosition(&cam);
         place(cross_inst, a2w.transform_point(p_obj - cockpit->cg_offset), cam.pitch, cam.heading,
               cam.roll, static_cast<float>(CrossSizes::variant(d)));
+    }
+    // Controller crosses: where each pointing ray meets the cockpit, sized for the distance to the eye.
+    const Vec3 eye = Vec3{head_x.get(), head_y.get(), head_z.get()} + cockpit->cg_offset;
+    for (const Pointer& pt : pointers) {
+        if (!pt.cross) continue;
+        double d = pt.hit.hit ? pt.hit.hit_distance - settings.cross_surface_offset_m : settings.cross_default_distance_m;
+        d = std::max(d, 0.05);
+        const Vec3 p_obj = pt.ray.origin + pt.ray.dir * d;
+        place(pt.cross, a2w.transform_point(p_obj - cockpit->cg_offset), cam.pitch, cam.heading, cam.roll,
+              static_cast<float>(CrossSizes::variant(length(p_obj - eye))));
+    }
+}
+
+void Controller::Impl::update_pointers(float now) {
+    xr_ok = xr.poll(xr_state, now);
+    if (xr_ok && (xr_state.flags != xr_logged_flags || xr_logged_status != xr_state.status)) {
+        xr_logged_flags = xr_state.flags;
+        xr_logged_status = xr_state.status;
+        log("XR layer: {}{}{}{} runtime \"{}\", profiles [{}]: {}", xr_state.flags & kXrInstance ? "instance " : "",
+            xr_state.flags & kXrAttached ? "attached " : "", xr_state.flags & kXrSessionRunning ? "running " : "",
+            xr_state.flags & kXrDisabled ? "DISABLED " : "", xr_state.runtime, xr_state.profiles, xr_state.status);
+    }
+    // Poses stay in the layer when X-Plane stops rendering VR frames: only fresh ones count.
+    if (xr_ok && xr_state.frame != xr_last_frame) {
+        xr_last_frame = xr_state.frame;
+        xr_frame_time = now;
+    }
+    xr_fresh = xr_ok && (xr_state.flags & kXrSessionRunning) && now - xr_frame_time < 0.5f;
+    static constexpr const char* hands[2] = {"left", "right"};
+    for (std::size_t i = 0; i < pointers.size(); ++i) {
+        Pointer& pt = pointers[i];
+        pt.valid = xr_fresh && settings.xr_pointers && cockpit && pt.resolver && xr_state.hand_valid[i];
+        if (!pt.valid) {
+            if (pt.logged >= 0) log("POINT {} none (no pose)", hands[i]);
+            pt.hit = {};
+            pt.logged = -1;
+            continue;
+        }
+        pt.ray = pointer_ray({head_x.get(), head_y.get(), head_z.get()}, head_psi.get(), head_the.get(), head_phi.get(),
+                             xr_state.hand_in_view[i], cockpit->cg_offset);
+        pt.hit = pt.resolver->resolve(pt.ray);
+        if (pt.hit.control != pt.logged) {
+            pt.logged = pt.hit.control;
+            if (pt.hit.control < 0) log("POINT {} none", hands[i]);
+            else
+                log("POINT {} #{} \"{}\" {} dist={:.3f}", hands[i], pt.hit.control,
+                    cockpit->controls[static_cast<std::size_t>(pt.hit.control)].label,
+                    pt.hit.direct ? "direct" : "cone", pt.hit.hit ? pt.hit.hit_distance : 0.0);
+        }
+    }
+}
+
+void Controller::Impl::log_pointers() {
+    if (!xr_ok) {
+        log("XR MARK: the OpenXR layer is not loaded ({})", xr.loaded() ? "state unavailable" : "not in VR yet, or not enabled");
+        return;
+    }
+    const Vec3 head{head_x.get(), head_y.get(), head_z.get()};
+    log("XR MARK frame {} head={:.4f} {:.4f} {:.4f} psi={:.2f} the={:.2f} phi={:.2f}", xr_state.frame, head.x, head.y,
+        head.z, head_psi.get(), head_the.get(), head_phi.get());
+    static constexpr const char* hands[2] = {"left", "right"};
+    for (std::size_t i = 0; i < 2; ++i) {
+        const XrBridgePose& p = xr_state.hand_in_view[i];
+        if (!xr_state.hand_valid[i]) {
+            log("XR MARK {}: no pose", hands[i]);
+            continue;
+        }
+        std::string where = "no cockpit";
+        if (cockpit) {
+            const Ray r = pointer_ray(head, head_psi.get(), head_the.get(), head_phi.get(), p, cockpit->cg_offset);
+            const auto h = cockpit->scene.raycast(r);
+            const GazeResult& g = pointers[i].hit;
+            where = std::format("ray o=({:.4f}, {:.4f}, {:.4f}) d=({:.4f}, {:.4f}, {:.4f}) scene hit {} target {}", r.origin.x,
+                                r.origin.y, r.origin.z, r.dir.x, r.dir.y, r.dir.z,
+                                h ? std::format("{:.3f} m", h->t) : std::string("none"),
+                                g.control >= 0 ? std::format("#{} \"{}\"", g.control,
+                                                             cockpit->controls[static_cast<std::size_t>(g.control)].label)
+                                               : std::string("none"));
+        }
+        log("XR MARK {}: in view p=({:.4f}, {:.4f}, {:.4f}) q=({:.4f}, {:.4f}, {:.4f}, {:.4f}); {}", hands[i], p.px, p.py,
+            p.pz, p.qx, p.qy, p.qz, p.qw, where);
     }
 }
 
@@ -1875,6 +2006,10 @@ int Controller::Impl::command_cb(XPLMCommandRef cmd, XPLMCommandPhase phase, voi
     }
     if (cmd == self->cmd_snapshot) {
         self->write_snapshot();
+        return 1;
+    }
+    if (cmd == self->cmd_xr_mark) {
+        self->log_pointers();
         return 1;
     }
     if (cmd == self->cmd_add) {

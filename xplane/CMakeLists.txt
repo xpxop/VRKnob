@@ -9,7 +9,8 @@ add_library(vrknob_xplane SHARED
     src/editor_window.cpp
     src/list_window.cpp
     src/ui_draw.cpp
-    src/clipboard.cpp)
+    src/clipboard.cpp
+    src/xr_input.cpp)
 
 target_link_libraries(vrknob_xplane PRIVATE vrknob::core XPLM::SDK)
 

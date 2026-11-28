@@ -112,6 +112,13 @@ struct Settings {
     bool info_window = true; ///< label / value / lock countdown window (moves into VR)
     double cross_surface_offset_m = 0.01; ///< cross hovers this far in front of the hit surface
     double cross_default_distance_m = 0.7;
+
+    // VR controllers (OpenXR layer VRKnob_xr.dll, see xrlayer/)
+    /// Load VRKnob's OpenXR layer for controller poses (read at X-Plane start only: the plugin sets
+    /// the OpenXR loader's environment before X-Plane creates its OpenXR instance).
+    bool xr_layer = true;
+    /// Show a cross where each VR controller points (and log what it points at).
+    bool xr_pointers = true;
 };
 
 /// Sets the encoder fields of `s` to the preset's values (and records the preset).

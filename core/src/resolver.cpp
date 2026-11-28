@@ -11,6 +11,14 @@ Ray gaze_ray(const Vec3& head_cg, double head_psi_deg, double head_the_deg, cons
     return {head_cg + cg_offset, dir_from_heading_pitch(head_psi_deg, head_the_deg)};
 }
 
+Ray pointer_ray(const Vec3& head_cg, double head_psi_deg, double head_the_deg, double head_phi_deg,
+                const XrBridgePose& in_view, const Vec3& cg_offset) {
+    const Mat4 head = head_rotation(head_psi_deg, head_the_deg, head_phi_deg);
+    const Mat4 hand = quat_to_mat(in_view.qx, in_view.qy, in_view.qz, in_view.qw);
+    const Vec3 offset = head.transform_dir({in_view.px, in_view.py, in_view.pz});
+    return {head_cg + cg_offset + offset, normalize(head.transform_dir(hand.transform_dir({0, 0, -1})))};
+}
+
 double TargetResolver::angle_to(const Ray& ray, const Control& c) const {
     const Vec3 to = c.bounds.center - ray.origin;
     const double d = length(to);

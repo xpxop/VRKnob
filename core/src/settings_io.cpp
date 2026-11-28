@@ -137,6 +137,8 @@ const std::vector<std::pair<const char*, Field>>& fields() {
         {"info_window", plain(&Settings::info_window)},
         {"cross_surface_offset_m", plain(&Settings::cross_surface_offset_m)},
         {"cross_default_distance_m", plain(&Settings::cross_default_distance_m)},
+        {"xr_layer", plain(&Settings::xr_layer)},
+        {"xr_pointers", plain(&Settings::xr_pointers)},
     };
     return f;
 }

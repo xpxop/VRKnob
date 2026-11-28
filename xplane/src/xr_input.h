@@ -1,0 +1,30 @@
+#pragma once
+// VRKnob's OpenXR layer from the plugin's side (Windows only; elsewhere everything reports "not
+// available"). See vrknob/xr_bridge.h and xrlayer/src/layer.cpp.
+
+#include "vrknob/xr_bridge.h"
+
+#include <filesystem>
+#include <string>
+
+namespace vrknob::xp {
+
+/// Points the OpenXR loader at <plugin>/openxr (XR_API_LAYER_PATH) and enables the layer
+/// (XR_ENABLE_API_LAYERS). Must run in XPluginStart: in the user's Log.txt, X-Plane creates its
+/// OpenXR instance after the plugins started. Returns a line for the log.
+std::string enable_xr_layer(const std::filesystem::path& plugin_dir);
+
+class XrInput {
+public:
+    /// Copies the layer's current state into `out`. False while the layer isn't loaded (no VR yet,
+    /// not enabled, or X-Plane created its OpenXR instance before the plugin could enable it).
+    /// Looks the layer up at most once per second until it's found.
+    bool poll(XrBridgeState& out, float now);
+    [[nodiscard]] bool loaded() const { return fn_ != nullptr; }
+
+private:
+    XrGetStateFn fn_ = nullptr;
+    [[maybe_unused]] float next_lookup_ = 0; // Windows only
+};
+
+} // namespace vrknob::xp
