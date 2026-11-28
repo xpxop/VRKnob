@@ -71,6 +71,8 @@ bool XrInput::poll(XrBridgeState& out, float now) {
         if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_PIN, kXrLayerDll, &m) || !m) return false;
         fn_ = reinterpret_cast<XrGetStateFn>(reinterpret_cast<void*>(GetProcAddress(m, kXrGetStateExport)));
         if (!fn_) return false;
+        configure_ = reinterpret_cast<XrConfigureFn>(reinterpret_cast<void*>(GetProcAddress(m, kXrConfigureExport)));
+        haptic_ = reinterpret_cast<XrHapticFn>(reinterpret_cast<void*>(GetProcAddress(m, kXrHapticExport)));
     }
     out = XrBridgeState{};
     return fn_(&out) != 0;

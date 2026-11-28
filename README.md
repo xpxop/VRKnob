@@ -64,8 +64,23 @@ ones you don't need.
 
 **Pointing with the controllers** (test version, branch `openxr`, Windows): VRKnob also knows where
 each controller's laser points (its own OpenXR layer in `VRKnob/openxr/`, loaded by the plugin for
-X-Plane only). That hand's commands work on the control under its laser, while your gaze keeps
-working with the normal commands:
+X-Plane only). Each hand works the control under its laser, while your gaze keeps working with
+the normal commands.
+
+**Hold the grip** and that controller's buttons and thumbstick work VRKnob instead of X-Plane:
+- thumbstick left/right: turn (ccw/cw), up/down: the inner knob (cw2/ccw2); the further you push,
+  the faster;
+- B / Y: button 1 (push), A / X: button 2 (pull), stick click: button 3, trigger: button 4.
+
+Without the grip, everything is X-Plane's as usual. A press started with the grip held stays
+VRKnob's until you let go of it. While "Controller buttons" is on for a hand, X-Plane doesn't see that
+hand's grip (no grabbing with it). The controller vibrates when it locks a control and ticks on every
+step. Change the mapping in **Settings > Left hand / Right hand**; vibration in **Settings > VR**.
+
+**Touch mode** (**Settings > VR > Controller targeting mode**: touch): instead of pointing, reach out
+and touch the control with the tip of the controller.
+
+You can also bind X-Plane buttons or axes to the hands' commands:
 - `vrknob/left/cw`, `vrknob/left/ccw`, `vrknob/left/cw2`, `vrknob/left/ccw2`, `vrknob/left/push`,
   `vrknob/left/pull`, `vrknob/left/push_left`, `vrknob/left/push_right`, and the same with `right`.
 - Thumbstick as an axis: **Plugins > VRKnob > VR controllers > Learn left/right thumbstick axis …**.

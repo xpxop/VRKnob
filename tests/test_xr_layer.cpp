@@ -9,6 +9,7 @@
 
 #include <doctest/doctest.h>
 
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <map>
@@ -33,6 +34,16 @@ struct Fake {
     bool reject_extra_bindings = false; ///< bindings beyond the app's 1 are an error
     bool reject_extra_sets = false;     ///< more than 1 action set on attach is an error
     std::uintptr_t next_handle = 100;
+    // Inputs: bindings of the last suggestion per profile, physical input values by path.
+    std::map<std::string, std::vector<XrActionSuggestedBinding>> bindings;
+    std::map<std::string, float> value;                    ///< e.g. "/user/hand/right/input/a/click"
+    std::map<std::string, std::pair<float, float>> stick;  ///< "/user/hand/right/input/thumbstick"
+    struct Haptic {
+        std::string hand;
+        float amplitude;
+        XrDuration duration;
+    };
+    std::vector<Haptic> haptics;
 };
 Fake g;
 
@@ -53,8 +64,56 @@ XrResult XRAPI_CALL f_PathToString(XrInstance, XrPath p, uint32_t cap, uint32_t*
 XrResult XRAPI_CALL f_Suggest(XrInstance, const XrInteractionProfileSuggestedBinding* s) {
     if (g.reject_extra_bindings && s->countSuggestedBindings > 1) return XR_ERROR_PATH_UNSUPPORTED;
     g.suggested[g.names[s->interactionProfile]] = s->countSuggestedBindings;
+    g.bindings[g.names[s->interactionProfile]].assign(s->suggestedBindings,
+                                                       s->suggestedBindings + s->countSuggestedBindings);
     return XR_SUCCESS;
 }
+/// Physical inputs bound to `info` (Touch profile), limited to the subaction path's hand.
+std::vector<std::string> bound_paths(const XrActionStateGetInfo* info) {
+    std::vector<std::string> out;
+    const std::string hand = info->subactionPath ? g.names[info->subactionPath] + "/" : std::string();
+    for (const auto& b : g.bindings["/interaction_profiles/oculus/touch_controller"])
+        if (b.action == info->action && g.names[b.binding].starts_with(hand)) out.push_back(g.names[b.binding]);
+    return out;
+}
+XrResult XRAPI_CALL f_GetBool(XrSession, const XrActionStateGetInfo* info, XrActionStateBoolean* st) {
+    const auto paths = bound_paths(info);
+    st->isActive = paths.empty() ? XR_FALSE : XR_TRUE;
+    st->currentState = XR_FALSE;
+    for (const auto& p : paths)
+        if (g.value[p] > 0.5f) st->currentState = XR_TRUE;
+    st->changedSinceLastSync = XR_FALSE;
+    return XR_SUCCESS;
+}
+XrResult XRAPI_CALL f_GetFloat(XrSession, const XrActionStateGetInfo* info, XrActionStateFloat* st) {
+    const auto paths = bound_paths(info);
+    st->isActive = paths.empty() ? XR_FALSE : XR_TRUE;
+    st->currentState = 0;
+    for (const auto& p : paths) st->currentState = std::max(st->currentState, g.value[p]);
+    st->changedSinceLastSync = XR_FALSE;
+    return XR_SUCCESS;
+}
+XrResult XRAPI_CALL f_GetVec2(XrSession, const XrActionStateGetInfo* info, XrActionStateVector2f* st) {
+    const auto paths = bound_paths(info);
+    st->isActive = paths.empty() ? XR_FALSE : XR_TRUE;
+    st->currentState = {0, 0};
+    for (const auto& p : paths) {
+        const auto [x, y] = g.stick[p];
+        if (std::hypot(x, y) > std::hypot(st->currentState.x, st->currentState.y)) st->currentState = {x, y};
+    }
+    st->changedSinceLastSync = XR_FALSE;
+    return XR_SUCCESS;
+}
+XrResult XRAPI_CALL f_ApplyHaptic(XrSession, const XrHapticActionInfo* info, const XrHapticBaseHeader* h) {
+    const auto* v = reinterpret_cast<const XrHapticVibration*>(h);
+    g.haptics.push_back({g.names[info->subactionPath], v->amplitude, v->duration});
+    return XR_SUCCESS;
+}
+XrResult XRAPI_CALL f_GetProfile(XrSession, XrPath, XrInteractionProfileState* st) {
+    st->interactionProfile = g.paths["/interaction_profiles/oculus/touch_controller"];
+    return XR_SUCCESS;
+}
+XrResult XRAPI_CALL f_PollEvent(XrInstance, XrEventDataBuffer*) { return XR_EVENT_UNAVAILABLE; }
 XrResult XRAPI_CALL f_Attach(XrSession, const XrSessionActionSetsAttachInfo* a) {
     if (g.reject_extra_sets && a->countActionSets > 1) return XR_ERROR_VALIDATION_FAILURE;
     g.attached_sets = a->countActionSets;
@@ -73,9 +132,7 @@ XrResult XRAPI_CALL f_CreateActionSet(XrInstance, const XrActionSetCreateInfo*, 
     *s = new_handle<XrActionSet>();
     return XR_SUCCESS;
 }
-XrResult XRAPI_CALL f_CreateAction(XrActionSet, const XrActionCreateInfo* ci, XrAction* a) {
-    CHECK(ci->actionType == XR_ACTION_TYPE_POSE_INPUT);
-    CHECK(ci->countSubactionPaths == 2);
+XrResult XRAPI_CALL f_CreateAction(XrActionSet, const XrActionCreateInfo*, XrAction* a) {
     *a = new_handle<XrAction>();
     return XR_SUCCESS;
 }
@@ -132,6 +189,12 @@ XrResult XRAPI_CALL f_gipa(XrInstance, const char* name, PFN_xrVoidFunction* fn)
         {"xrGetInstanceProperties", reinterpret_cast<PFN_xrVoidFunction>(&f_GetInstanceProperties)},
         {"xrDestroySession", reinterpret_cast<PFN_xrVoidFunction>(&f_DestroySession)},
         {"xrDestroyInstance", reinterpret_cast<PFN_xrVoidFunction>(&f_DestroyInstance)},
+        {"xrGetActionStateBoolean", reinterpret_cast<PFN_xrVoidFunction>(&f_GetBool)},
+        {"xrGetActionStateFloat", reinterpret_cast<PFN_xrVoidFunction>(&f_GetFloat)},
+        {"xrGetActionStateVector2f", reinterpret_cast<PFN_xrVoidFunction>(&f_GetVec2)},
+        {"xrApplyHapticFeedback", reinterpret_cast<PFN_xrVoidFunction>(&f_ApplyHaptic)},
+        {"xrGetCurrentInteractionProfile", reinterpret_cast<PFN_xrVoidFunction>(&f_GetProfile)},
+        {"xrPollEvent", reinterpret_cast<PFN_xrVoidFunction>(&f_PollEvent)},
     };
     const auto it = table.find(name);
     *fn = it == table.end() ? nullptr : it->second;
@@ -151,6 +214,8 @@ struct LoadedLayer {
     PFN_xrGetInstanceProcAddr gipa = nullptr;
     PFN_xrCreateApiLayerInstance create = nullptr;
     XrGetStateFn get_state = nullptr;
+    XrConfigureFn configure = nullptr;
+    XrHapticFn haptic = nullptr;
 
     LoadedLayer() {
         lib = dlopen(VRKNOB_XR_LAYER_PATH, RTLD_NOW | RTLD_LOCAL);
@@ -158,6 +223,10 @@ struct LoadedLayer {
         auto negotiate = reinterpret_cast<PFN_xrNegotiateLoaderApiLayerInterface>(
             dlsym(lib, "xrNegotiateLoaderApiLayerInterface"));
         get_state = reinterpret_cast<XrGetStateFn>(dlsym(lib, kXrGetStateExport));
+        configure = reinterpret_cast<XrConfigureFn>(dlsym(lib, kXrConfigureExport));
+        haptic = reinterpret_cast<XrHapticFn>(dlsym(lib, kXrHapticExport));
+        REQUIRE(configure);
+        REQUIRE(haptic);
         REQUIRE(negotiate);
         REQUIRE(get_state);
         XrNegotiateLoaderInfo info{};
@@ -264,7 +333,8 @@ TEST_CASE("xr layer (fake runtime): aim bindings, action set, poses in view spac
     CHECK(std::string(s.runtime) == "FakeRuntime");
 
     const XrSession session = run_app(layer, inst);
-    CHECK(g.suggested["/interaction_profiles/oculus/touch_controller"] == 3); // app's 1 + left/right aim
+    // app's 1 + left/right aim + per hand 5 buttons, thumbstick, haptic
+    CHECK(g.suggested["/interaction_profiles/oculus/touch_controller"] == 1 + 2 + 14);
     CHECK(g.attached_sets == 2);
     CHECK(g.synced_sets == 2);
     CHECK(g.spaces_created == 3); // two aim spaces + VIEW
@@ -320,6 +390,197 @@ TEST_CASE("xr layer (fake runtime): rejected additions fall back to the app's ow
         CHECK(std::string(s.status).find("disabled") != std::string::npos);
         end(layer, inst, session);
     }
+}
+
+TEST_CASE("xr layer (fake runtime): controller buttons are VRKnob's while the grip is held") {
+    setenv("VRKNOB_XR_ANY_PROCESS", "1", 1);
+    g = Fake{};
+    LoadedLayer layer;
+    const XrInstance inst = layer.create_instance();
+    auto path = [&](const char* s) {
+        XrPath p = 0;
+        f_StringToPath(inst, s, &p);
+        return p;
+    };
+    const XrPath hands[2] = {path("/user/hand/left"), path("/user/hand/right")};
+    // X-Plane-like actions, created through the layer.
+    const auto create = layer.fn<PFN_xrCreateAction>(inst, "xrCreateAction");
+    const XrActionSet app_set = new_handle<XrActionSet>();
+    auto action = [&](const char* name, XrActionType type, bool both_hands) {
+        XrActionCreateInfo ci{};
+        ci.type = XR_TYPE_ACTION_CREATE_INFO;
+        ci.actionType = type;
+        std::strcpy(ci.actionName, name);
+        ci.countSubactionPaths = both_hands ? 2 : 0;
+        ci.subactionPaths = both_hands ? hands : nullptr;
+        XrAction a = XR_NULL_HANDLE;
+        REQUIRE(create(app_set, &ci, &a) == XR_SUCCESS);
+        return a;
+    };
+    const XrAction select = action("select", XR_ACTION_TYPE_BOOLEAN_INPUT, true);
+    const XrAction a_btn = action("a_button", XR_ACTION_TYPE_BOOLEAN_INPUT, false);
+    const XrAction grab = action("grab", XR_ACTION_TYPE_FLOAT_INPUT, true);
+    const XrAction move = action("move", XR_ACTION_TYPE_VECTOR2F_INPUT, true);
+    const XrAction menu = action("menu", XR_ACTION_TYPE_BOOLEAN_INPUT, false);
+    const XrActionSuggestedBinding app_bindings[] = {
+        {select, path("/user/hand/left/input/trigger/value")}, {select, path("/user/hand/right/input/trigger/value")},
+        {a_btn, path("/user/hand/right/input/a/click")},       {grab, path("/user/hand/left/input/squeeze/value")},
+        {grab, path("/user/hand/right/input/squeeze/value")},  {move, path("/user/hand/left/input/thumbstick")},
+        {move, path("/user/hand/right/input/thumbstick")},     {menu, path("/user/hand/left/input/menu/click")}};
+    XrInteractionProfileSuggestedBinding sb{};
+    sb.type = XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING;
+    sb.interactionProfile = path("/interaction_profiles/oculus/touch_controller");
+    sb.countSuggestedBindings = 8;
+    sb.suggestedBindings = app_bindings;
+    REQUIRE(layer.fn<PFN_xrSuggestInteractionProfileBindings>(inst, "xrSuggestInteractionProfileBindings")(inst, &sb) ==
+            XR_SUCCESS);
+    CHECK(g.suggested["/interaction_profiles/oculus/touch_controller"] == 8 + 2 + 14);
+    const XrSession session = new_handle<XrSession>();
+    XrSessionActionSetsAttachInfo ai{};
+    ai.type = XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO;
+    ai.countActionSets = 1;
+    ai.actionSets = &app_set;
+    REQUIRE(layer.fn<PFN_xrAttachSessionActionSets>(inst, "xrAttachSessionActionSets")(session, &ai) == XR_SUCCESS);
+
+    const auto sync = layer.fn<PFN_xrSyncActions>(inst, "xrSyncActions");
+    const auto wait = layer.fn<PFN_xrWaitFrame>(inst, "xrWaitFrame");
+    const auto get_bool = layer.fn<PFN_xrGetActionStateBoolean>(inst, "xrGetActionStateBoolean");
+    const auto get_float = layer.fn<PFN_xrGetActionStateFloat>(inst, "xrGetActionStateFloat");
+    const auto get_vec2 = layer.fn<PFN_xrGetActionStateVector2f>(inst, "xrGetActionStateVector2f");
+    auto frame = [&] {
+        XrFrameState fs{};
+        fs.type = XR_TYPE_FRAME_STATE;
+        REQUIRE(wait(session, nullptr, &fs) == XR_SUCCESS);
+        const XrActiveActionSet active{app_set, XR_NULL_PATH};
+        XrActionsSyncInfo si{};
+        si.type = XR_TYPE_ACTIONS_SYNC_INFO;
+        si.countActiveActionSets = 1;
+        si.activeActionSets = &active;
+        REQUIRE(sync(session, &si) == XR_SUCCESS);
+    };
+    auto info = [](XrAction a, XrPath sub) {
+        XrActionStateGetInfo gi{};
+        gi.type = XR_TYPE_ACTION_STATE_GET_INFO;
+        gi.action = a;
+        gi.subactionPath = sub;
+        return gi;
+    };
+    auto app_bool = [&](XrAction a, XrPath sub, bool* changed = nullptr) {
+        const auto gi = info(a, sub);
+        XrActionStateBoolean st{};
+        st.type = XR_TYPE_ACTION_STATE_BOOLEAN;
+        REQUIRE(get_bool(session, &gi, &st) == XR_SUCCESS);
+        if (changed) *changed = st.changedSinceLastSync != XR_FALSE;
+        return st.currentState != XR_FALSE;
+    };
+    auto app_float = [&](XrAction a, XrPath sub) {
+        const auto gi = info(a, sub);
+        XrActionStateFloat st{};
+        st.type = XR_TYPE_ACTION_STATE_FLOAT;
+        REQUIRE(get_float(session, &gi, &st) == XR_SUCCESS);
+        return st.currentState;
+    };
+    auto app_vec2 = [&](XrAction a, XrPath sub) {
+        const auto gi = info(a, sub);
+        XrActionStateVector2f st{};
+        st.type = XR_TYPE_ACTION_STATE_VECTOR2F;
+        REQUIRE(get_vec2(session, &gi, &st) == XR_SUCCESS);
+        return st.currentState;
+    };
+    const char* ra = "/user/hand/right/input/a/click";
+    const char* rgrip = "/user/hand/right/input/squeeze/value";
+
+    // Not configured: the layer reads the buttons but hides nothing.
+    g.value[ra] = 1;
+    g.value[rgrip] = 1;
+    frame();
+    CHECK(app_bool(a_btn, XR_NULL_PATH));
+    CHECK(app_float(grab, hands[1]) == doctest::Approx(1.0f));
+    XrBridgeState s = layer.state();
+    CHECK((s.flags & kXrInputsReady));
+    CHECK(s.input[1].down == ((1u << kXrLower) | (1u << kXrGrip)));
+    CHECK(s.input[1].claimed == 0);
+
+    // Right hand configured: grip = modifier (always hidden), everything else mapped.
+    XrBridgeConfig cfg;
+    cfg.enabled[1] = 1;
+    cfg.mapped[1] = (1u << kXrUpper) | (1u << kXrLower) | (1u << kXrStickClick) | (1u << kXrTrigger) | (1u << kXrStick);
+    CHECK(layer.configure(&cfg) == 1);
+    frame();
+    CHECK(app_float(grab, hands[1]) == 0.0f);          // the grip is VRKnob's
+    CHECK(app_float(grab, XR_NULL_PATH) == 0.0f);      // both hands: the left grip (released)
+    CHECK(app_bool(a_btn, XR_NULL_PATH));              // pressed before the grip: still X-Plane's
+    s = layer.state();
+    CHECK(s.input[1].claimed == (1u << kXrGrip));
+    CHECK(s.input[1].presses[kXrLower] == 0);
+
+    // A released, pressed again with the grip held: VRKnob's; X-Plane sees no change.
+    g.value[ra] = 0;
+    frame();
+    CHECK_FALSE(app_bool(a_btn, XR_NULL_PATH));
+    g.value[ra] = 1;
+    frame();
+    bool changed = true;
+    CHECK_FALSE(app_bool(a_btn, XR_NULL_PATH, &changed));
+    CHECK_FALSE(changed);
+    s = layer.state();
+    CHECK(s.input[1].presses[kXrLower] == 1);
+    CHECK((s.input[1].claimed & (1u << kXrLower)));
+
+    // Stick: right claimed, a both-hands query gets the left stick.
+    g.stick["/user/hand/right/input/thumbstick"] = {0.8f, 0.0f};
+    g.stick["/user/hand/left/input/thumbstick"] = {0.0f, 0.5f};
+    frame();
+    const XrVector2f rv = app_vec2(move, hands[1]), bv = app_vec2(move, XR_NULL_PATH), lv = app_vec2(move, hands[0]);
+    CHECK(rv.x == 0.0f);
+    CHECK(bv.y == doctest::Approx(0.5f));
+    CHECK(bv.x == 0.0f);
+    CHECK(lv.y == doctest::Approx(0.5f));
+    s = layer.state();
+    CHECK(s.input[1].stick_x == doctest::Approx(0.8f));
+    CHECK((s.input[1].claimed & (1u << kXrStick)));
+
+    // Trigger with the grip: VRKnob's; X-Plane's select still works with the left trigger.
+    g.value["/user/hand/right/input/trigger/value"] = 1;
+    frame();
+    CHECK_FALSE(app_bool(select, hands[1]));
+    CHECK_FALSE(app_bool(select, XR_NULL_PATH));
+    g.value["/user/hand/left/input/trigger/value"] = 1;
+    frame();
+    CHECK(app_bool(select, XR_NULL_PATH));
+    CHECK(app_bool(menu, XR_NULL_PATH) == false); // not claimable, untouched (and not pressed)
+
+    // Grip released while the stick is still deflected: the deflection stays VRKnob's until it centres.
+    g.value[rgrip] = 0;
+    frame();
+    CHECK(app_vec2(move, hands[1]).x == 0.0f);
+    g.stick["/user/hand/right/input/thumbstick"] = {0.0f, 0.0f};
+    frame();
+    g.stick["/user/hand/right/input/thumbstick"] = {-0.9f, 0.0f}; // new deflection without grip: X-Plane's
+    frame();
+    CHECK(app_vec2(move, hands[1]).x == doctest::Approx(-0.9f));
+    s = layer.state();
+    CHECK(s.input[1].releases[kXrStick] == 1);
+    CHECK(s.input[1].presses[kXrStick] == 1);
+
+    // Vibration: sent at the next sync, on the right hand.
+    CHECK(layer.haptic(1, 0.4f, 0.01f) == 1);
+    CHECK(layer.haptic(1, 0.7f, 0.005f) == 1); // strongest / longest of both
+    frame();
+    REQUIRE(g.haptics.size() == 1);
+    CHECK(g.haptics[0].hand == "/user/hand/right");
+    CHECK(g.haptics[0].amplitude == doctest::Approx(0.7f));
+    CHECK(g.haptics[0].duration == 10000000);
+    frame();
+    CHECK(g.haptics.size() == 1);
+
+    // Disabled again: the grip is the app's again.
+    g.value[rgrip] = 1;
+    cfg.enabled[1] = 0;
+    CHECK(layer.configure(&cfg) == 1);
+    frame();
+    CHECK(app_float(grab, hands[1]) == doctest::Approx(1.0f));
+    end(layer, inst, session);
 }
 
 TEST_CASE("xr layer (fake runtime): other processes get a pure pass-through") {

@@ -103,4 +103,44 @@ GazeResult TargetResolver::resolve(const Ray& ray) {
     return res;
 }
 
+GazeResult TargetResolver::touch(const Vec3& tip, double reach) {
+    const auto& controls = cockpit_->controls;
+    auto gap = [&](const Control& c) { return length(c.bounds.center - tip) - c.bounds.radius; };
+    int best = -1;
+    double best_gap = reach;
+    for (std::size_t i = 0; i < controls.size(); ++i) {
+        if (controls[i].config.ignore || !controls[i].visible) continue;
+        if (const double d = gap(controls[i]); d <= best_gap) {
+            best = static_cast<int>(i);
+            best_gap = d;
+        }
+    }
+    if (focus_ >= 0 && focus_ < static_cast<int>(controls.size()) && best != focus_) {
+        const Control& cur = controls[static_cast<std::size_t>(focus_)];
+        const double d = gap(cur);
+        if (cur.visible && !cur.config.ignore && d <= 1.5 * reach && (best < 0 || best_gap > d - 0.5 * reach)) {
+            best = focus_;
+            best_gap = d;
+        }
+    }
+    focus_ = best;
+    GazeResult res;
+    res.control = best;
+    if (best < 0) return res;
+    res.direct = true;
+    res.hit = tip;
+    res.hit_distance = 0;
+    const Control& c = controls[static_cast<std::size_t>(best)];
+    double part_gap = 1e9;
+    for (std::size_t p = 0; p < c.parts.size(); ++p) {
+        if (!c.parts[p].visible) continue;
+        const double d = length(c.parts[p].bounds.center - tip) - c.parts[p].bounds.radius;
+        if (d < part_gap) {
+            part_gap = d;
+            res.part = static_cast<int>(p);
+        }
+    }
+    return res;
+}
+
 } // namespace vrknob

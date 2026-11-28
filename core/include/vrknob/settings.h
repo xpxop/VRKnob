@@ -37,6 +37,16 @@ struct AxisSettings {
     double expo = 0.0;         ///< 0 = linear, 1 = cubic (finer near the centre)
 };
 
+/// What a VR controller button does: VRKnob's buttons 1-4 (vrknob/push, pull, push_left, push_right).
+enum class HandButton { None, Push, Pull, PushLeft, PushRight };
+/// What a thumbstick direction drives (left/right, up/down).
+enum class StickAxis { None, Turn, Turn2 };
+/// How a VR controller picks its control.
+enum class HandTargeting {
+    Laser, ///< what its laser points at
+    Touch, ///< what its tip touches (reach out to the control)
+};
+
 enum class TargetingMode {
     Always,     ///< gaze targeting runs whenever the feature is enabled
     PushToLock, ///< targeting only while vrknob/hold is held; release locks the focused control
@@ -123,9 +133,26 @@ struct Settings {
     bool xr_pointers = true;
     /// A cross where each controller's laser meets the cockpit (X-Plane draws its own laser dot).
     bool xr_cross = false;
+    HandTargeting xr_targeting = HandTargeting::Laser;
+    double xr_touch_reach_m = 0.02; ///< touch mode: the tip may be this far outside a control
+    // Vibration of the controller that works a control (OpenXR layer).
+    bool xr_haptic_lock = true;      ///< when it locks a control
+    bool xr_haptic_ticks = true;     ///< on every step of a turn, like a detent
+    double xr_haptic_strength = 0.5; ///< amplitude 0..1
+    double xr_haptic_tick_ms = 10;
+    double xr_haptic_lock_ms = 40;
     // Per controller: highlight of its control, cross/laser colour, VRKnob's own laser (from the
     // controller to where it points), thumbstick axes (same defaults as the joystick axes).
     bool xr_left_highlight = false, xr_right_highlight = false;
+    /// The controller's own buttons and thumbstick (OpenXR layer): while the grip is held, the mapped
+    /// inputs work VRKnob and X-Plane doesn't see them (nor the grip); otherwise they're X-Plane's.
+    bool xr_left_buttons = true, xr_right_buttons = true;
+    HandButton xr_left_y = HandButton::Push, xr_left_x = HandButton::Pull;
+    HandButton xr_right_b = HandButton::Push, xr_right_a = HandButton::Pull;
+    HandButton xr_left_stick_click = HandButton::PushLeft, xr_right_stick_click = HandButton::PushLeft;
+    HandButton xr_left_trigger = HandButton::PushRight, xr_right_trigger = HandButton::PushRight;
+    StickAxis xr_left_stick_lr = StickAxis::Turn, xr_right_stick_lr = StickAxis::Turn;
+    StickAxis xr_left_stick_ud = StickAxis::Turn2, xr_right_stick_ud = StickAxis::Turn2;
     Rgba xr_left_color{0.55f, 0.80f, 1.0f, 1.0f}, xr_right_color{0.55f, 0.80f, 1.0f, 1.0f}; ///< light blue
     bool xr_left_laser = false, xr_right_laser = false;
     AxisSettings axis_left_turn, axis_left_turn2;   ///< drive vrknob/left/cw|ccw, cw2|ccw2

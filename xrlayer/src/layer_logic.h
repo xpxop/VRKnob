@@ -38,4 +38,62 @@ void copy_text(char* out, std::size_t size, std::string_view text);
 /// Adds `profile` to a ' '-separated list unless it is there already.
 void add_word(std::string& list, std::string_view word);
 
+// ---- controller inputs (button interception) -----------------------------------------------------
+
+/// Hand (0 left, 1 right, -1 other) and claimable input (XrInputId, -1 = not claimable) of a
+/// binding path such as "/user/hand/right/input/a/click". Touch sensors are not claimable.
+struct BoundInput {
+    int hand = -1;
+    int input = -1;
+};
+BoundInput bound_input(std::string_view path);
+
+/// Name of an input for the log ("upper (B/Y)", ...).
+const char* input_name(int input);
+
+/// Which inputs of one hand are VRKnob's, updated once per xrSyncActions from the raw state.
+/// A press (stick: a deflection) is VRKnob's if it starts while the modifier is down and the hand
+/// is enabled, and stays VRKnob's until it ends; everything else stays the app's. The modifier
+/// itself is hidden from the app while the hand is enabled.
+class HandClaims {
+public:
+    struct Config {
+        bool enabled = false;
+        std::uint32_t mapped = 0; ///< inputs VRKnob uses (bits of XrInputId)
+        int modifier = kXrGrip;
+    };
+    /// `down`: raw input bits of this sync. Updates out.down, out.claimed and the press/release counters.
+    void update(std::uint32_t down, const Config& c, XrBridgeHandInput& out);
+    [[nodiscard]] std::uint32_t claimed() const { return claimed_; }
+    void reset() { prev_ = claimed_ = 0; }
+
+private:
+    std::uint32_t prev_ = 0, claimed_ = 0;
+};
+
+/// How the layer answers the app's xrGetActionState* for an action.
+enum class Mask {
+    None,      ///< the runtime's state unchanged
+    All,       ///< released / zero
+    OtherHand, ///< the state of the other hand's subaction path (the claimed hand left out)
+};
+/// `sub_hand`: the query's subaction path (0, 1, or -1 = none, both hands combined); `bound[h]`:
+/// the action's claimable inputs on hand h; `claimed[h]`: the inputs VRKnob holds; `has_subactions`:
+/// the action was created with the hand subaction paths. Sets `other_hand` for Mask::OtherHand.
+Mask mask_for(int sub_hand, const std::uint32_t bound[2], const std::uint32_t claimed[2], bool has_subactions,
+              int& other_hand);
+
+/// Keeps changedSinceLastSync consistent when the layer changes what the app sees: the value
+/// reported per xrSyncActions, compared with the previous sync's.
+struct StateTrack {
+    std::uint64_t sync = 0;
+    bool seen = false;
+    float prev[2] = {0, 0}, cur[2] = {0, 0};
+    bool masked_prev = false, masked_cur = false;
+    /// Records the value reported in sync `n`; returns true if the layer is (or was at the previous
+    /// sync) changing the state, so changedSinceLastSync must come from changed().
+    bool report(std::uint64_t n, float a, float b, bool masked);
+    [[nodiscard]] bool changed() const { return cur[0] != prev[0] || cur[1] != prev[1]; }
+};
+
 } // namespace vrknob::xrlayer

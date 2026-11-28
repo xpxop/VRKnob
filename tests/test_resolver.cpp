@@ -167,3 +167,19 @@ TEST_CASE("resolver: controller rays have no near zone, eye rays ignore geometry
     REQUIRE(h.hit);
     CHECK(h.hit_distance == doctest::Approx(0.20));
 }
+
+TEST_CASE("resolver: touch targeting picks the control the tip touches") {
+    const auto cp = make_cockpit({{part(ManipType::CommandKnob, {0, 0, 0}, 0.01, "A"), square({0, 0, 0}, 0.01)},
+                                  {part(ManipType::CommandKnob, {0.05, 0, 0}, 0.01, "B"), square({0.05, 0, 0}, 0.01)}},
+                                 {});
+    Settings s;
+    TargetResolver r(cp, s, RayOrigin::Controller);
+    CHECK(r.touch({0, 0, 0.05}, 0.02).control == -1); // 4 cm in front of A: out of reach
+    const auto a = r.touch({0.005, 0, 0.02}, 0.02);   // 1 cm outside A
+    CHECK(a.control == 0);
+    CHECK(a.part == 0);
+    CHECK(a.direct);
+    CHECK(r.touch({0.026, 0, 0}, 0.02).control == 0); // between both, a bit closer to B: A kept (hysteresis)
+    CHECK(r.touch({0.045, 0, 0}, 0.02).control == 1); // inside B
+    CHECK(r.touch({0.2, 0, 0}, 0.02).control == -1);
+}

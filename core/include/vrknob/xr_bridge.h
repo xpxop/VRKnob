@@ -14,10 +14,12 @@
 
 namespace vrknob {
 
-inline constexpr std::uint32_t kXrBridgeVersion = 1;
+inline constexpr std::uint32_t kXrBridgeVersion = 2;
 inline constexpr const char* kXrLayerName = "XR_APILAYER_VRKNOB_input";
 inline constexpr const char* kXrLayerDll = "VRKnob_xr.dll";
 inline constexpr const char* kXrGetStateExport = "vrknob_xr_get_state";
+inline constexpr const char* kXrConfigureExport = "vrknob_xr_configure";
+inline constexpr const char* kXrHapticExport = "vrknob_xr_haptic";
 
 struct XrBridgePose {
     float px = 0, py = 0, pz = 0;
@@ -31,6 +33,27 @@ enum XrBridgeFlags : std::uint32_t {
     kXrAttached = 1u << 2,      ///< own action set attached to the session
     kXrSessionRunning = 1u << 3,///< a session exists and frames are coming
     kXrDisabled = 1u << 4,      ///< the layer turned itself off after a runtime error (see status)
+    kXrInputsReady = 1u << 5,   ///< the layer reads the controller buttons (Touch profile bound)
+};
+
+/// Controller inputs the layer reads per hand (bit = 1 << id). Touch: upper = B / Y, lower = A / X.
+enum XrInputId : std::uint32_t {
+    kXrUpper = 0,
+    kXrLower = 1,
+    kXrStickClick = 2,
+    kXrTrigger = 3,
+    kXrGrip = 4,
+    kXrStick = 5, ///< "down" = deflected beyond the hand's stick threshold
+    kXrInputCount = 6,
+};
+
+/// One hand's inputs. Claimed inputs are hidden from X-Plane; their presses are counted for VRKnob.
+struct XrBridgeHandInput {
+    std::uint32_t down = 0;    ///< raw: inputs pressed now (bits)
+    std::uint32_t claimed = 0; ///< inputs hidden from X-Plane now (bits)
+    std::uint32_t presses[kXrInputCount] = {};  ///< claimed presses since the session started
+    std::uint32_t releases[kXrInputCount] = {}; ///< their releases
+    float stick_x = 0, stick_y = 0;             ///< raw thumbstick, -1..1 (+x right, +y up)
 };
 
 struct XrBridgeState {
@@ -44,9 +67,24 @@ struct XrBridgeState {
     char runtime[64] = {};                ///< runtime name (e.g. "VirtualDesktopXR")
     char profiles[256] = {};              ///< interaction profiles the app suggested, ' '-separated
     char status[256] = {};                ///< last notable event or error
+    XrBridgeHandInput input[2];           ///< left, right
+};
+
+/// What the plugin tells the layer (vrknob_xr_configure). Until it's called the layer hides nothing.
+struct XrBridgeConfig {
+    std::uint32_t size = sizeof(XrBridgeConfig);
+    std::uint32_t version = kXrBridgeVersion;
+    std::uint32_t enabled[2] = {0, 0}; ///< per hand: take the mapped inputs while the modifier is held
+    std::uint32_t mapped[2] = {0, 0};  ///< inputs VRKnob uses (bits of XrInputId)
+    std::uint32_t modifier[2] = {kXrGrip, kXrGrip};
+    float stick_threshold[2] = {0.1f, 0.1f}; ///< deflection (0..1) that counts as "stick down"
 };
 
 /// The layer's export: fills `out` (out->size/version must match) and returns 1, else 0.
 using XrGetStateFn = int (*)(XrBridgeState* out);
+/// The layer's export: takes `cfg` (size/version must match) and returns 1, else 0.
+using XrConfigureFn = int (*)(const XrBridgeConfig* cfg);
+/// The layer's export: a vibration on `hand` (0 left, 1 right), applied at the next xrSyncActions.
+using XrHapticFn = int (*)(int hand, float amplitude, float seconds);
 
 } // namespace vrknob

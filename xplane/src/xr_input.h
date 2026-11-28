@@ -21,9 +21,17 @@ public:
     /// Looks the layer up at most once per second until it's found.
     bool poll(XrBridgeState& out, float now);
     [[nodiscard]] bool loaded() const { return fn_ != nullptr; }
+    /// Tells the layer which controller inputs VRKnob takes. False if the layer isn't loaded.
+    bool configure(const XrBridgeConfig& cfg) const { return configure_ && configure_(&cfg) == 1; }
+    /// A vibration on `hand` (0 left, 1 right).
+    void haptic(int hand, float amplitude, float seconds) const {
+        if (haptic_) haptic_(hand, amplitude, seconds);
+    }
 
 private:
     XrGetStateFn fn_ = nullptr;
+    XrConfigureFn configure_ = nullptr;
+    XrHapticFn haptic_ = nullptr;
     [[maybe_unused]] float next_lookup_ = 0; // Windows only
 };
 

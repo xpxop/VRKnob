@@ -191,8 +191,53 @@ std::vector<SettingRow> make_rows() {
     r.push_back(boolean("xr_cross", V, "Controller crosses",
                         "A cross where each laser meets the cockpit (X-Plane shows its own laser dot).",
                         &Settings::xr_cross));
+    r.push_back(choice("xr_targeting", V, "Controller targeting mode",
+                       "laser: what the laser points at; touch: what the controller's tip touches.",
+                       &Settings::xr_targeting, {{HandTargeting::Laser, "laser"}, {HandTargeting::Touch, "touch"}}));
+    r.push_back(number("xr_touch_reach_m", V, "Touch reach (m)",
+                       "Touch mode: how far outside a control the controller's tip may be.", &Settings::xr_touch_reach_m,
+                       0.005, 0, 0.1));
+    r.push_back(boolean("xr_haptic_lock", V, "Vibrate on lock", "Short vibration when a controller locks a control.",
+                        &Settings::xr_haptic_lock));
+    r.push_back(boolean("xr_haptic_ticks", V, "Vibrate per step", "A click-like tick on every step of a turn.",
+                        &Settings::xr_haptic_ticks));
+    r.push_back(number("xr_haptic_strength", V, "Vibration strength", "Amplitude of the vibrations (0..1).",
+                       &Settings::xr_haptic_strength, 0.1, 0, 1));
+    r.push_back(number("xr_haptic_tick_ms", V, "Tick length (ms)", "Length of the per-step tick.",
+                       &Settings::xr_haptic_tick_ms, 2, 1, 50));
+    r.push_back(number("xr_haptic_lock_ms", V, "Lock vibration (ms)", "Length of the lock vibration.",
+                       &Settings::xr_haptic_lock_ms, 10, 5, 200));
+    const std::vector<std::pair<HandButton, const char*>> buttons{{HandButton::None, "none"},
+                                                                  {HandButton::Push, "push"},
+                                                                  {HandButton::Pull, "pull"},
+                                                                  {HandButton::PushLeft, "push_left"},
+                                                                  {HandButton::PushRight, "push_right"}};
+    const std::vector<std::pair<StickAxis, const char*>> axes{
+        {StickAxis::None, "none"}, {StickAxis::Turn, "turn"}, {StickAxis::Turn2, "turn2"}};
     for (const bool left : {true, false}) {
         const char* H = left ? "Left hand" : "Right hand";
+        r.push_back(boolean(left ? "xr_left_buttons" : "xr_right_buttons", H, "Controller buttons",
+                            "While the grip is held, the buttons/stick below work VRKnob and X-Plane doesn't see them "
+                            "(nor the grip).",
+                            left ? &Settings::xr_left_buttons : &Settings::xr_right_buttons));
+        r.push_back(choice(left ? "xr_left_y" : "xr_right_b", H, left ? "  Y button" : "  B button",
+                           "VRKnob button for it (1 push, 2 pull, 3 push_left, 4 push_right).",
+                           left ? &Settings::xr_left_y : &Settings::xr_right_b, buttons));
+        r.push_back(choice(left ? "xr_left_x" : "xr_right_a", H, left ? "  X button" : "  A button",
+                           "VRKnob button for it (1 push, 2 pull, 3 push_left, 4 push_right).",
+                           left ? &Settings::xr_left_x : &Settings::xr_right_a, buttons));
+        r.push_back(choice(left ? "xr_left_stick_click" : "xr_right_stick_click", H, "  Stick click",
+                           "VRKnob button for pressing the thumbstick.",
+                           left ? &Settings::xr_left_stick_click : &Settings::xr_right_stick_click, buttons));
+        r.push_back(choice(left ? "xr_left_trigger" : "xr_right_trigger", H, "  Trigger",
+                           "VRKnob button for the trigger (only while the grip is held; else X-Plane's click).",
+                           left ? &Settings::xr_left_trigger : &Settings::xr_right_trigger, buttons));
+        r.push_back(choice(left ? "xr_left_stick_lr" : "xr_right_stick_lr", H, "  Stick left/right",
+                           "Right = cw; speed from the cw/ccw axis settings below.",
+                           left ? &Settings::xr_left_stick_lr : &Settings::xr_right_stick_lr, axes));
+        r.push_back(choice(left ? "xr_left_stick_ud" : "xr_right_stick_ud", H, "  Stick up/down",
+                           "Up = cw2; speed from the cw2/ccw2 axis settings below.",
+                           left ? &Settings::xr_left_stick_ud : &Settings::xr_right_stick_ud, axes));
         r.push_back(boolean(left ? "xr_left_highlight" : "xr_right_highlight", H, "Highlight",
                             "Highlight the control this controller points at / has locked.",
                             left ? &Settings::xr_left_highlight : &Settings::xr_right_highlight));

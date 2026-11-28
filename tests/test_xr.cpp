@@ -133,3 +133,84 @@ TEST_CASE("xr layer: text helpers and location flags") {
     CHECK(b.qz == doctest::Approx(0.3f));
     CHECK(b.pz == doctest::Approx(3.0f));
 }
+
+TEST_CASE("xr layer logic: binding paths -> claimable inputs") {
+    using namespace vrknob::xrlayer;
+    auto in = [](const char* p) { return bound_input(p); };
+    CHECK(in("/user/hand/right/input/a/click").hand == 1);
+    CHECK(in("/user/hand/right/input/a/click").input == kXrLower);
+    CHECK(in("/user/hand/left/input/x").input == kXrLower);
+    CHECK(in("/user/hand/left/input/y/click").input == kXrUpper);
+    CHECK(in("/user/hand/right/input/b/click").input == kXrUpper);
+    CHECK(in("/user/hand/left/input/thumbstick").input == kXrStick);
+    CHECK(in("/user/hand/left/input/thumbstick/y").input == kXrStick);
+    CHECK(in("/user/hand/left/input/thumbstick/click").input == kXrStickClick);
+    CHECK(in("/user/hand/right/input/trigger/value").input == kXrTrigger);
+    CHECK(in("/user/hand/right/input/squeeze/value").input == kXrGrip);
+    for (const char* no : {"/user/hand/right/input/a/touch", "/user/hand/left/input/trigger/touch",
+                           "/user/hand/left/input/menu/click", "/user/hand/left/input/thumbstick/touch",
+                           "/user/hand/left/input/aim/pose", "/user/gamepad/input/a/click"}) {
+        CHECK_MESSAGE(in(no).input == -1, no);
+        CHECK(in(no).hand == -1);
+    }
+}
+
+TEST_CASE("xr layer logic: claims start on press edges with the modifier held") {
+    using namespace vrknob::xrlayer;
+    HandClaims c;
+    XrBridgeHandInput out;
+    HandClaims::Config cfg;
+    cfg.enabled = true;
+    cfg.mapped = (1u << kXrLower) | (1u << kXrStick);
+    const std::uint32_t grip = 1u << kXrGrip, lower = 1u << kXrLower, upper = 1u << kXrUpper, stick = 1u << kXrStick;
+    c.update(lower, cfg, out); // pressed without the grip: the app's
+    CHECK(out.claimed == grip);
+    c.update(lower | grip, cfg, out); // grip later: the press stays the app's
+    CHECK(out.claimed == grip);
+    c.update(grip, cfg, out);
+    c.update(grip | lower | upper, cfg, out); // with the grip: lower is VRKnob's, upper isn't mapped
+    CHECK(out.claimed == (grip | lower));
+    CHECK(out.presses[kXrLower] == 1);
+    c.update(lower, cfg, out); // grip released during the press: still VRKnob's
+    CHECK((out.claimed & lower));
+    c.update(0, cfg, out);
+    CHECK(out.claimed == grip);
+    CHECK(out.releases[kXrLower] == 1);
+    c.update(grip | stick, cfg, out);
+    CHECK((out.claimed & stick));
+    cfg.enabled = false; // disabled mid-claim: the claim ends with its release, no new ones
+    c.update(stick, cfg, out);
+    CHECK(out.claimed == stick);
+    c.update(0, cfg, out);
+    c.update(grip | lower, cfg, out);
+    CHECK(out.claimed == 0);
+    CHECK(out.down == (grip | lower));
+}
+
+TEST_CASE("xr layer logic: masks for per-hand and both-hands queries") {
+    using namespace vrknob::xrlayer;
+    const std::uint32_t trig = 1u << kXrTrigger, a = 1u << kXrLower;
+    const std::uint32_t bound[2] = {trig, trig}, claimed_right[2] = {0, trig}, none[2] = {0, 0};
+    int other = -1;
+    CHECK(mask_for(1, bound, claimed_right, true, other) == Mask::All);
+    CHECK(mask_for(0, bound, claimed_right, true, other) == Mask::None);
+    CHECK(mask_for(-1, bound, none, true, other) == Mask::None);
+    CHECK(mask_for(-1, bound, claimed_right, true, other) == Mask::OtherHand);
+    CHECK(other == 0);
+    CHECK(mask_for(-1, bound, claimed_right, false, other) == Mask::All); // no subaction paths to split by
+    const std::uint32_t only_right[2] = {0, a}, claimed_a[2] = {0, a};
+    CHECK(mask_for(-1, only_right, claimed_a, true, other) == Mask::All);
+}
+
+TEST_CASE("xr layer logic: changedSinceLastSync follows what the app was shown") {
+    using namespace vrknob::xrlayer;
+    StateTrack t;
+    CHECK_FALSE(t.report(1, 0, 0, false));
+    CHECK(t.report(2, 0, 0, true)); // masked: the layer decides "changed"
+    CHECK_FALSE(t.changed());
+    CHECK(t.report(2, 0, 0, true)); // second query in the same sync: same answer
+    CHECK_FALSE(t.changed());
+    CHECK(t.report(3, 1, 0, false)); // unmasked, previous sync masked: still the layer's call
+    CHECK(t.changed());
+    CHECK_FALSE(t.report(4, 1, 0, false)); // runtime's own value from now on
+}

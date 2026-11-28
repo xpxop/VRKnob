@@ -34,6 +34,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstring>
 #include <cmath>
 #include <filesystem>
 #include <format>
@@ -314,6 +315,13 @@ struct Controller::Impl {
     bool xr_fresh = false;       ///< the layer's frame counter advanced within the last 0.5 s
     std::uint64_t xr_last_frame = 0;
     float xr_frame_time = 0;
+    // Controller buttons through the layer: mapping sent with vrknob_xr_configure, claimed presses
+    // seen so far (the layer counts them), the VRKnob button each claimed press started.
+    XrBridgeConfig xr_cfg_sent{};
+    float xr_cfg_at = -1;
+    bool xr_inputs_seen = false;
+    std::array<std::array<std::uint32_t, kXrInputCount>, 2> xr_seen_press{}, xr_seen_release{};
+    std::array<std::array<int, kXrInputCount>, 2> xr_held_button{};
     std::uint32_t xr_logged_flags = ~0u;
     std::string xr_logged_status;
     XPLMCommandRef cmd_add = nullptr;
@@ -515,6 +523,12 @@ struct Controller::Impl {
     /// vrknob/snapshot: writes <plugin>/diagnostics/<acf>_<time>.txt (core/snapshot.h).
     void write_snapshot();
     void update_pointers(float now);
+    /// The controller buttons: mapping to the layer, claimed presses -> handle_button().
+    void update_xr_inputs(float now);
+    [[nodiscard]] HandButton hand_button(std::size_t hand, std::uint32_t input) const;
+    [[nodiscard]] StickAxis stick_axis(std::size_t hand, bool up_down) const;
+    /// Vibration on the controller of `s` (lock = the longer lock pulse, else a step tick).
+    void haptic(const Source& s, bool lock);
     void log_pointers();
     /// vrknob/add_control: adds a control where the gaze meets the cockpit (profile "add").
     void add_control();
@@ -1009,7 +1023,8 @@ void Controller::Impl::update() {
     for (std::size_t i = kLeft; i <= kRight; ++i) {
         Source& h = src[i];
         if (!h.valid) continue;
-        h.focus = h.resolver->resolve(h.ray);
+        h.focus = settings.xr_targeting == HandTargeting::Touch ? h.resolver->touch(h.ray.origin, settings.xr_touch_reach_m)
+                                                               : h.resolver->resolve(h.ray);
         log_hand_focus(h);
     }
     if (!cockpit) return;
@@ -1061,7 +1076,11 @@ void Controller::Impl::update() {
         }
         if (so.laser_inst) {
             // From the controller along its ray, ending at (just before) what the laser hits.
-            const double len = so.focus.hit ? so.focus.hit_distance : LaserSizes::length(LaserSizes::kCount - 1);
+            double len = so.focus.hit ? so.focus.hit_distance : LaserSizes::length(LaserSizes::kCount - 1);
+            if (settings.xr_targeting == HandTargeting::Touch) { // the focus is at the tip: the laser goes on
+                const auto h = cockpit->scene.raycast(so.ray);
+                len = h ? h->t : LaserSizes::length(LaserSizes::kCount - 1);
+            }
             const Vec3 wdir = normalize(a2w.transform_dir(so.ray.dir));
             place(so.laser_inst, a2w.transform_point(so.ray.origin - cockpit->cg_offset),
                   rad_to_deg(std::asin(std::clamp(wdir.y, -1.0, 1.0))), rad_to_deg(std::atan2(wdir.x, -wdir.z)), 0.0,
@@ -1093,6 +1112,7 @@ void Controller::Impl::update_pointers(float now) {
         xr_frame_time = now;
     }
     xr_fresh = xr_ok && (xr_state.flags & kXrSessionRunning) && now - xr_frame_time < 0.5f;
+    update_xr_inputs(now);
     for (std::size_t i = kLeft; i <= kRight; ++i) {
         Source& h = src[i];
         const bool was = h.valid;
@@ -1106,6 +1126,100 @@ void Controller::Impl::update_pointers(float now) {
         }
         h.ray = pointer_ray({head_x.get(), head_y.get(), head_z.get()}, head_psi.get(), head_the.get(), head_phi.get(),
                             xr_state.hand_in_view[i - kLeft], cockpit->cg_offset);
+    }
+}
+
+HandButton Controller::Impl::hand_button(std::size_t hand, std::uint32_t input) const {
+    const bool left = hand == 0;
+    switch (input) {
+    case kXrUpper: return left ? settings.xr_left_y : settings.xr_right_b;
+    case kXrLower: return left ? settings.xr_left_x : settings.xr_right_a;
+    case kXrStickClick: return left ? settings.xr_left_stick_click : settings.xr_right_stick_click;
+    case kXrTrigger: return left ? settings.xr_left_trigger : settings.xr_right_trigger;
+    default: return HandButton::None;
+    }
+}
+
+StickAxis Controller::Impl::stick_axis(std::size_t hand, bool up_down) const {
+    if (hand == 0) return up_down ? settings.xr_left_stick_ud : settings.xr_left_stick_lr;
+    return up_down ? settings.xr_right_stick_ud : settings.xr_right_stick_lr;
+}
+
+void Controller::Impl::haptic(const Source& s, bool lock) {
+    if (!s.hand() || !xr_fresh || !(xr_state.flags & kXrInputsReady)) return;
+    if (lock ? !settings.xr_haptic_lock : !settings.xr_haptic_ticks) return;
+    const double ms = lock ? settings.xr_haptic_lock_ms : settings.xr_haptic_tick_ms;
+    xr.haptic(static_cast<int>(&s - src.data()) - 1, static_cast<float>(settings.xr_haptic_strength),
+              static_cast<float>(ms / 1000.0));
+}
+
+void Controller::Impl::update_xr_inputs(float now) {
+    if (!xr_ok) {
+        xr_inputs_seen = false;
+        return;
+    }
+    // Mapping -> layer: on change, and once a second (a new OpenXR instance starts unconfigured).
+    XrBridgeConfig c;
+    for (std::size_t h = 0; h < 2; ++h) {
+        c.enabled[h] = settings.xr_pointers && (h == 0 ? settings.xr_left_buttons : settings.xr_right_buttons) ? 1 : 0;
+        std::uint32_t m = 0;
+        for (std::uint32_t in : {kXrUpper, kXrLower, kXrStickClick, kXrTrigger})
+            if (hand_button(h, in) != HandButton::None) m |= 1u << in;
+        if (stick_axis(h, false) != StickAxis::None || stick_axis(h, true) != StickAxis::None) m |= 1u << kXrStick;
+        c.mapped[h] = m;
+        c.modifier[h] = kXrGrip;
+        const double dz = std::min(axis_settings(kLeft + h, 0).deadzone, axis_settings(kLeft + h, 1).deadzone);
+        c.stick_threshold[h] = static_cast<float>(std::clamp(dz, 0.02, 0.9));
+    }
+    if (std::memcmp(&c, &xr_cfg_sent, sizeof c) != 0 || now - xr_cfg_at > 1.0f) {
+        const bool changed = std::memcmp(&c, &xr_cfg_sent, sizeof c) != 0;
+        const bool ok = xr.configure(c);
+        if (changed)
+            log("XR buttons: left {}, right {} (grip held = VRKnob){}", c.enabled[0] ? "on" : "off",
+                c.enabled[1] ? "on" : "off", ok ? "" : "; the layer doesn't accept the configuration");
+        xr_cfg_sent = c;
+        xr_cfg_at = now;
+    }
+    const bool ready = (xr_state.flags & kXrInputsReady) != 0;
+    if (!ready || !xr_inputs_seen) {
+        // Not reading (session ended) or first state: release what VRKnob holds, start counting.
+        for (std::size_t h = 0; h < 2; ++h)
+            for (std::size_t i = 0; i < kXrInputCount; ++i) {
+                if (xr_held_button[h][i] > 0) handle_button(src[kLeft + h], xr_held_button[h][i] - 1, false);
+                xr_held_button[h][i] = 0;
+                xr_seen_press[h][i] = xr_state.input[h].presses[i];
+                xr_seen_release[h][i] = xr_state.input[h].releases[i];
+            }
+        xr_inputs_seen = ready;
+        return;
+    }
+    for (std::size_t h = 0; h < 2; ++h) {
+        Source& so = src[kLeft + h];
+        const XrBridgeHandInput& in = xr_state.input[h];
+        for (std::uint32_t i : {kXrUpper, kXrLower, kXrStickClick, kXrTrigger}) {
+            std::uint32_t& p = xr_seen_press[h][i];
+            std::uint32_t& r = xr_seen_release[h][i];
+            if (in.presses[i] < p || in.releases[i] < r) { // the layer restarted counting
+                p = in.presses[i];
+                r = in.releases[i];
+                continue;
+            }
+            // In order: press, release, press, ... (a short tap can start and end between two frames).
+            while (p != in.presses[i] || r != in.releases[i]) {
+                if (p == r && p != in.presses[i]) {
+                    ++p;
+                    const HandButton b = hand_button(h, i);
+                    xr_held_button[h][i] = static_cast<int>(b); // 1..4 = VRKnob button + 1, 0 = none
+                    if (b != HandButton::None) handle_button(so, static_cast<int>(b) - 1, true);
+                } else if (r != in.releases[i]) {
+                    ++r;
+                    if (xr_held_button[h][i] > 0) handle_button(so, xr_held_button[h][i] - 1, false);
+                    xr_held_button[h][i] = 0;
+                } else {
+                    break;
+                }
+            }
+        }
     }
 }
 
@@ -1145,9 +1259,11 @@ void Controller::Impl::log_lock_change(Source& s, const char* why) {
     if (s.lock.control() == s.logged_lock) return;
     s.logged_lock = s.lock.control();
     if (s.logged_lock < 0) log("{}UNLOCK ({})", s.prefix, why);
-    else
+    else {
         log("{}LOCK #{} \"{}\" ({})", s.prefix, s.logged_lock,
             cockpit ? cockpit->controls[static_cast<std::size_t>(s.logged_lock)].label : std::string{}, why);
+        haptic(s, true);
+    }
 }
 
 void Controller::Impl::execute(const std::vector<Action>& actions) {
@@ -1240,6 +1356,7 @@ void Controller::Impl::handle_button(Source& s, int button, bool press) {
     int part = -1;
     const auto acts = plan_button(ctl, *model, b, true, read_dataref, &part);
     execute(acts);
+    if (!acts.empty()) haptic(s, false);
     const bool profile = ctl.config.inputs[static_cast<std::size_t>(button_slot(b))].kind != InputBinding::Kind::Default;
     log("{}ACT {} #{} \"{}\" {} -> {}", s.prefix, name, c, ctl.label,
         profile ? std::string("profile binding")
@@ -1337,12 +1454,32 @@ void Controller::Impl::tick_axes(float now) {
         Source& s = src[si];
         for (std::size_t k = 0; k < 2; ++k) {
             const AxisSettings a = axis_settings(si, k);
-            if (a.index < 0 || learning == static_cast<int>(si * 2 + k)) continue;
+            if (learning == static_cast<int>(si * 2 + k)) continue;
+            // Controllers: the thumbstick through the layer while VRKnob holds it (grip held), else the
+            // learned joystick axis, if any.
+            double raw = 0.5;
+            bool stick = false;
+            if (s.hand() && xr_ok && (xr_state.flags & kXrInputsReady)) {
+                const std::size_t h = si - kLeft;
+                const StickAxis want = k == 0 ? StickAxis::Turn : StickAxis::Turn2;
+                const bool lr = stick_axis(h, false) == want, ud = stick_axis(h, true) == want;
+                const XrBridgeHandInput& in = xr_state.input[h];
+                if ((lr || ud) && (in.claimed & (1u << kXrStick))) {
+                    raw = 0.5 + 0.5 * static_cast<double>(lr ? in.stick_x : in.stick_y);
+                    stick = true;
+                } else if (lr || ud) {
+                    stick = a.index < 0; // centred: ends a stick drive
+                }
+            }
+            if (!stick) {
+                if (a.index < 0) continue;
+                raw = read_axis(a.index);
+            }
             const int target = s.target();
             double max_rate = a.max_rate_hz;
             if (cockpit && target >= 0 && static_cast<std::size_t>(target) < cockpit->controls.size())
                 max_rate = cockpit->controls[static_cast<std::size_t>(target)].config.axis_max_rate_hz.value_or(max_rate);
-            const double rate = source_enabled(s) && target >= 0 ? axis_rate(read_axis(a.index), a, max_rate) : 0.0;
+            const double rate = source_enabled(s) && target >= 0 ? axis_rate(raw, a, max_rate) : 0.0;
             const bool was = s.axis_steppers[k].active();
             const int step = s.axis_steppers[k].tick(now, rate);
             const char* name = k == 0 ? "turn" : "turn2";
@@ -1442,6 +1579,7 @@ void Controller::Impl::handle_input(Source& s, Channel channel, Input in, double
     const auto acts = plan_input(ctl, *model, channel, in, settings.concentric_primary, s.lock.gazed_part(),
                                  read_dataref, &part, scale, settings.detent_steps);
     execute(acts);
+    if (!acts.empty()) haptic(s, false); // a detent-like tick per step
     if (!quiet)
         log("{}ACT {}{}{} #{} \"{}\" {} -> {}", s.prefix, to_string(in), ch,
             scale > 1.001 ? std::format(" x{:.1f}", scale) : std::string{}, c, ctl.label,

@@ -42,6 +42,9 @@ public:
 
     /// Resolves one gaze sample and updates the hysteresis state.
     GazeResult resolve(const Ray& ray);
+    /// Touch targeting: the control whose bounds the point `tip` touches (within `reach` metres),
+    /// nearest first; the current focus is kept up to 1.5 x reach. Part = the part nearest the tip.
+    GazeResult touch(const Vec3& tip, double reach);
     /// Forgets the current focus (e.g. after the feature was switched off).
     void reset() { focus_ = -1; }
     [[nodiscard]] int focus() const { return focus_; }
