@@ -2,7 +2,7 @@
 
 > **Living document.** Claude updates the status sections whenever a step finishes, a test result comes in, or the plan changes, and tells the user each time. Working rules and build commands are in `CLAUDE.md`.
 
-## Status at a glance (last updated 2026-11-20, version 1.0.2 released, next milestone to be chosen)
+## Status at a glance (last updated 2026-11-28, version 1.0.2 released; OpenXR layer Step 1 verified on branch `openxr`)
 
 | Step | What | State |
 | --- | --- | --- |
@@ -13,12 +13,12 @@
 | 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ✅ done: M2a–M2e; Zibo 737 stress test passed (buttons, axis input, example profile, `zibo_smoke.txt` 15/15) |
 | 6 | Milestone 5: M5a settings window, M5b control editor, M5d distribution (M5c sound dropped) | ✅ M5a, M5b (editor, list, ignore/activate all, groups), M5d (release zip, version, community profiles); MIT licence; on GitHub (xpxop/VRKnob); **release v1.0.2** (tag + GitHub release; v1.0.1 before) |
 | 6b | Plugin-driven cockpits (ToLiss A321): added controls, dataref_values, scene refresh, diagnostics snapshot | ✅ done: tested in VR (added controls, rename, paste, static_datarefs for the ToLiss panels); profiles carry the aircraft identity (1.0.2) |
-| 7 | M6 VR controller pointing + M3 eye tracking via VRKnob's OpenXR layer (branch `openxr`) | ▶ Step 1 built (layer, controller crosses, `vrknob/xr_mark`); sim test pending |
+| 7 | M6 VR controller pointing + M3 eye tracking via VRKnob's OpenXR layer (branch `openxr`) | ▶ Step 1 ✅ verified in VR (layer loads, X-Plane's controllers unaffected, crosses exactly at X-Plane's laser); Step 2 (per-hand targeting) next |
 | 7+ | M4 MSFS | ⏸ |
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
-0. **User:** branch `openxr`, Step 1 sim test (status log 2026-11-28, "OpenXR layer Step 1"): does the layer load, do the controller crosses sit at the tip of X-Plane's laser, do X-Plane's controllers still work normally?
+0. **Claude:** branch `openxr`, Step 2: per-hand targeting (§8 M6, Path B step 2).
 1. **User:** check 1.0.2: `Log.txt` shows `aircraft: "…" by … / …` and the loaded profile; **Plugins > VRKnob** shows a greyed `Profile: …` line; after the first edit, your own profiles (e.g. `a321.json`) contain `"aircraft"`.
 2. **User:** rerun `sim-tests/c172_smoke.txt` and `sim-tests/zibo_smoke.txt` after larger changes (regression check).
 3. **Claude:** next milestone, to be chosen with the user. **M3 (eye tracking)** starts when the user's eye-tracking headset arrives. M6 pointing (Path B) will be decided with it. First step then: a `Log.txt` with the new headset in VR, to see whether the runtime offers `XR_EXT_eye_gaze_interaction`.
@@ -901,6 +901,12 @@
     4. Point each controller around the panel: a green cross should sit where X-Plane's laser meets the panel and follow it smoothly. The log shows `POINT right #… "label"` as it moves over controls.
     5. Calibration: aim the right laser at the heading knob, the OBS knob and a switch, and press `vrknob/xr_mark` (bind it to a joystick button) once per control. Then do the same with the left controller.
     6. Send `Log.txt` and `<plugin>/openxr/VRKnob_xr.log`. If the cross is offset from the laser, say roughly how far and in which direction.
+- **2026-11-28:** **OpenXR layer Step 1 verified** (user, VR, C172, VDXR 1.1.0; `xp12_files/Log.txt`, `VRKnob_xr.log`).
+  - X-Plane lists `2 OpenXR API layer(s) active` with `XR_APILAYER_VRKNOB_input`, so enabling it from `XPluginStart` works. Status reached `instance attached running`.
+  - X-Plane's controllers work as before. **The crosses sit exactly where X-Plane's laser points**, so the aim pose is X-Plane's laser and the `pilots_head_*` composition (incl. `phi`) is right; no calibration needed.
+  - Aim bindings went into touch, index, vive and microsoft; `ext/hand_interaction_ext`, `hp/mixed_reality_controller` and `varjo/xr-4_controller` fail with `XR_ERROR_PATH_UNSUPPORTED` for X-Plane's own bindings too (X-Plane logs "Runtime will not accept interaction profile"), so harmless.
+  - 15 `XR MARK`s: rays hit the aimed knobs (heading bug, DG, OBS1, fuel pump) at 0.25–0.42 m from the hand; "no pose" for a controller lying idle.
+  - Log cleanup: no `POINT … none` lines (≈ 700 POINT lines in 13 min, most of them the laser crossing gaps); the plugin's `XR layer:` line no longer repeats the truncated profile list; the layer says when a profile is unsupported by the runtime itself.
 ---
 
 ## 1. Goal
@@ -1244,8 +1250,8 @@ Split so that **target selection is tested in the sim before anything is actuate
     - Cost: about 2–3 weeks. It needs an installer/registry step and depends on the runtime (VDXR), and the layer runs inside X-Plane's VR session, where a bug breaks VR.
     - Recommended only together with M3.
   - **2026-11-28: Path B started on branch `openxr`** (user: start now, test with controllers, the eye-tracking headset is on its way). Steps:
-    1. ▶ **Layer + controller rays** (built, sim test pending): `VRKnob_xr.dll`; enabled by environment variables from `XPluginStart` (no registry); aim poses in VIEW space → `pointer_ray()`; one cross per controller where it points; log `POINT left/right …`; `vrknob/xr_mark` logs both rays for calibration.
-    2. ⬜ **Per-hand targeting:** the multi-pointer refactor (gaze, left, right), each with its own focus, lock and highlight (one colour per pointer); per-hand inputs (`vrknob/left/*`, `vrknob/right/*`, or the thumbstick axis of that hand); settings; smoke test.
+    1. ✅ **Layer + controller rays** (verified 2026-11-28: crosses exactly at X-Plane's laser): `VRKnob_xr.dll`; enabled by environment variables from `XPluginStart` (no registry); aim poses in VIEW space → `pointer_ray()`; one cross per controller where it points; log `POINT left/right …`; `vrknob/xr_mark` logs both rays for calibration.
+    2. ▶ **Per-hand targeting:** the multi-pointer refactor (gaze, left, right), each with its own focus, lock and highlight (one colour per pointer); per-hand inputs (`vrknob/left/*`, `vrknob/right/*`, or the thumbstick axis of that hand); settings; smoke test.
     3. ⬜ **Eye gaze (M3)** when the headset arrives: `XR_EXT_eye_gaze_interaction` (VDXR offers it, see the user's Log.txt) enabled by the layer at `xrCreateInstance`, own binding for `/interaction_profiles/ext/eye_gaze_interaction`, gaze pose in VIEW space; 1€ filter; gaze source setting (head / eyes).
   - **Path C, without a ray (fallback):** the Touch thumbsticks/buttons, if bindable, drive the gaze-selected control.
     - That's already possible today by binding them to `vrknob/*`; no new code beyond docs.

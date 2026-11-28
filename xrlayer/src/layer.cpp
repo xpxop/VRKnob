@@ -85,6 +85,7 @@ struct Layer {
     XrPath hand[2] = {XR_NULL_PATH, XR_NULL_PATH};
     XrPath aim_path[2] = {XR_NULL_PATH, XR_NULL_PATH};
     bool suggested = false; ///< the aim bindings went into at least one profile
+    int aim_profiles = 0;   ///< profiles that took the aim bindings
     std::string profiles;   ///< profiles the app suggested
 
     XrSession session = XR_NULL_HANDLE; ///< session with the own action set attached
@@ -268,11 +269,17 @@ XrResult XRAPI_CALL hook_SuggestInteractionProfileBindings(XrInstance instance,
     if (XR_SUCCEEDED(r)) {
         std::lock_guard lk(l.mu);
         l.suggested = true;
+        ++l.aim_profiles;
         note_locked(false, "aim bindings added to %s (%u app bindings)", profile.c_str(), s->countSuggestedBindings);
         return r;
     }
-    NOTE("%s rejected the aim bindings (XrResult %d); app bindings only", profile.c_str(), static_cast<int>(r));
-    return l.next_Suggest(instance, s);
+    const XrResult app = l.next_Suggest(instance, s);
+    if (XR_SUCCEEDED(app))
+        NOTE("%s rejected the aim bindings (XrResult %d); app bindings only", profile.c_str(), static_cast<int>(r));
+    else
+        NOTE("%s not supported by the runtime (XrResult %d, the app's own bindings too)", profile.c_str(),
+             static_cast<int>(app));
+    return app;
 }
 
 void destroy_spaces(XrSpace (&spaces)[3]) {
@@ -324,7 +331,8 @@ XrResult XRAPI_CALL hook_AttachSessionActionSets(XrSession session, const XrSess
     l.locate_failures = 0;
     l.state.flags |= kXrActionsReady | kXrAttached;
     l.state.frame = 0;
-    note_locked(true, "attached; profiles suggested by the app: %s", l.profiles.c_str());
+    note_locked(false, "attached; profiles suggested by the app: %s", l.profiles.c_str());
+    note_locked(true, "attached; aim poses bound in %d controller profile(s)", l.aim_profiles);
     return XR_SUCCESS;
 }
 
@@ -406,6 +414,7 @@ XrResult XRAPI_CALL hook_DestroyInstance(XrInstance instance) {
     l.aim = XR_NULL_HANDLE;
     l.suggested = false;
     l.profiles.clear();
+    l.aim_profiles = 0;
     l.state = XrBridgeState{};
     note_locked(false, "instance destroyed");
     return r;

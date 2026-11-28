@@ -978,9 +978,9 @@ void Controller::Impl::update_pointers(float now) {
     if (xr_ok && (xr_state.flags != xr_logged_flags || xr_logged_status != xr_state.status)) {
         xr_logged_flags = xr_state.flags;
         xr_logged_status = xr_state.status;
-        log("XR layer: {}{}{}{} runtime \"{}\", profiles [{}]: {}", xr_state.flags & kXrInstance ? "instance " : "",
-            xr_state.flags & kXrAttached ? "attached " : "", xr_state.flags & kXrSessionRunning ? "running " : "",
-            xr_state.flags & kXrDisabled ? "DISABLED " : "", xr_state.runtime, xr_state.profiles, xr_state.status);
+        log("XR layer: {}{}{}{}runtime \"{}\": {}", xr_state.flags & kXrInstance ? "instance, " : "",
+            xr_state.flags & kXrAttached ? "attached, " : "", xr_state.flags & kXrSessionRunning ? "running, " : "",
+            xr_state.flags & kXrDisabled ? "DISABLED, " : "", xr_state.runtime, xr_state.status);
     }
     // Poses stay in the layer when X-Plane stops rendering VR frames: only fresh ones count.
     if (xr_ok && xr_state.frame != xr_last_frame) {
@@ -993,7 +993,7 @@ void Controller::Impl::update_pointers(float now) {
         Pointer& pt = pointers[i];
         pt.valid = xr_fresh && settings.xr_pointers && cockpit && pt.resolver && xr_state.hand_valid[i];
         if (!pt.valid) {
-            if (pt.logged >= 0) log("POINT {} none (no pose)", hands[i]);
+            if (pt.logged >= 0 && !xr_state.hand_valid[i]) log("POINT {}: no pose", hands[i]);
             pt.hit = {};
             pt.logged = -1;
             continue;
@@ -1003,8 +1003,8 @@ void Controller::Impl::update_pointers(float now) {
         pt.hit = pt.resolver->resolve(pt.ray);
         if (pt.hit.control != pt.logged) {
             pt.logged = pt.hit.control;
-            if (pt.hit.control < 0) log("POINT {} none", hands[i]);
-            else
+            // "none" isn't logged: the laser crosses gaps between controls all the time.
+            if (pt.hit.control >= 0)
                 log("POINT {} #{} \"{}\" {} dist={:.3f}", hands[i], pt.hit.control,
                     cockpit->controls[static_cast<std::size_t>(pt.hit.control)].label,
                     pt.hit.direct ? "direct" : "cone", pt.hit.hit ? pt.hit.hit_distance : 0.0);
