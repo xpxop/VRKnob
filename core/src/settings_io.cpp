@@ -90,6 +90,32 @@ Field axis(AxisSettings Settings::* m) {
             }};
 }
 
+/// A controller thumbstick's response: AxisSettings without the joystick index (an old "index" is ignored).
+Field stick(AxisSettings Settings::* m) {
+    return {[m](const Settings& s) {
+                const AxisSettings& a = s.*m;
+                ordered_json j;
+                j["invert"] = a.invert;
+                j["deadzone"] = a.deadzone;
+                j["max_rate_hz"] = a.max_rate_hz;
+                j["expo"] = a.expo;
+                return j;
+            },
+            [m](const ordered_json& j, Settings& s) -> std::string {
+                if (!j.is_object()) return "must be an object {invert, deadzone, max_rate_hz, expo}";
+                AxisSettings& a = s.*m;
+                for (const auto& [k, v] : j.items()) {
+                    if (k == "index") continue; // earlier test versions: joystick axis
+                    if (k == "invert" && v.is_boolean()) a.invert = v.get<bool>();
+                    else if (k == "deadzone" && v.is_number()) a.deadzone = v.get<double>();
+                    else if (k == "max_rate_hz" && v.is_number()) a.max_rate_hz = v.get<double>();
+                    else if (k == "expo" && v.is_number()) a.expo = v.get<double>();
+                    else if (!k.starts_with("_")) return "unknown or wrong-typed key \"" + k + "\"";
+                }
+                return {};
+            }};
+}
+
 const std::vector<std::pair<const char*, Field>>& fields() {
     static const std::vector<std::pair<const char*, Field>> f{
         {"enabled", plain(&Settings::enabled)},
@@ -141,6 +167,10 @@ const std::vector<std::pair<const char*, Field>>& fields() {
         {"xr_layer", plain(&Settings::xr_layer)},
         {"xr_pointers", plain(&Settings::xr_pointers)},
         {"xr_cross", plain(&Settings::xr_cross)},
+        {"xr_laser", plain(&Settings::xr_laser)},
+        {"xr_show_on_grip", plain(&Settings::xr_show_on_grip)},
+        {"xr_lock_timeout_s", plain(&Settings::xr_lock_timeout_s)},
+        {"xr_unlock_on_grip_release", plain(&Settings::xr_unlock_on_grip_release)},
         {"xr_targeting", choice(&Settings::xr_targeting, {{HandTargeting::Laser, "laser"}, {HandTargeting::Touch, "touch"}})},
         {"xr_touch_reach_m", plain(&Settings::xr_touch_reach_m)},
         {"xr_haptic_lock", plain(&Settings::xr_haptic_lock)},
@@ -157,9 +187,8 @@ const std::vector<std::pair<const char*, Field>>& fields() {
         {"xr_left_stick_lr", choice(&Settings::xr_left_stick_lr, {{StickAxis::None, "none"}, {StickAxis::Turn, "turn"}, {StickAxis::Turn2, "turn2"}})},
         {"xr_left_stick_ud", choice(&Settings::xr_left_stick_ud, {{StickAxis::None, "none"}, {StickAxis::Turn, "turn"}, {StickAxis::Turn2, "turn2"}})},
         {"xr_left_color", color(&Settings::xr_left_color)},
-        {"xr_left_laser", plain(&Settings::xr_left_laser)},
-        {"axis_left_turn", axis(&Settings::axis_left_turn)},
-        {"axis_left_turn2", axis(&Settings::axis_left_turn2)},
+        {"axis_left_turn", stick(&Settings::axis_left_turn)},
+        {"axis_left_turn2", stick(&Settings::axis_left_turn2)},
         {"xr_right_highlight", plain(&Settings::xr_right_highlight)},
         {"xr_right_buttons", plain(&Settings::xr_right_buttons)},
         {"xr_right_b", choice(&Settings::xr_right_b, {{HandButton::None, "none"}, {HandButton::Push, "push"}, {HandButton::Pull, "pull"}, {HandButton::PushLeft, "push_left"}, {HandButton::PushRight, "push_right"}})},
@@ -169,9 +198,8 @@ const std::vector<std::pair<const char*, Field>>& fields() {
         {"xr_right_stick_lr", choice(&Settings::xr_right_stick_lr, {{StickAxis::None, "none"}, {StickAxis::Turn, "turn"}, {StickAxis::Turn2, "turn2"}})},
         {"xr_right_stick_ud", choice(&Settings::xr_right_stick_ud, {{StickAxis::None, "none"}, {StickAxis::Turn, "turn"}, {StickAxis::Turn2, "turn2"}})},
         {"xr_right_color", color(&Settings::xr_right_color)},
-        {"xr_right_laser", plain(&Settings::xr_right_laser)},
-        {"axis_right_turn", axis(&Settings::axis_right_turn)},
-        {"axis_right_turn2", axis(&Settings::axis_right_turn2)},
+        {"axis_right_turn", stick(&Settings::axis_right_turn)},
+        {"axis_right_turn2", stick(&Settings::axis_right_turn2)},
     };
     return f;
 }

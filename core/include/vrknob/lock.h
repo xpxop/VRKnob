@@ -11,7 +11,8 @@
 //   holding vrknob/hold drops any lock and targets with the gaze; releasing locks the focused
 //   control. Input while holding locks the focus at once. Input without a lock is ignored.
 // VR controller pointers (LockKind::Controller) always work like always-on mode and follow
-// `xr_pointers` instead of `enabled` / `mode`: pointing with a laser is deliberate.
+// `xr_pointers` instead of `enabled` / `mode` (pointing with a laser is deliberate), with their own
+// timeout `xr_lock_timeout_s`. hold_open() suspends the timeout (the grip is held).
 
 #include "vrknob/settings.h"
 
@@ -29,6 +30,9 @@ public:
     int input(double now, int focus, int focus_part, bool holding);
     /// A push input started/ended on the locked control (keeps the lock alive while held).
     void push_held(double now, bool held);
+    /// While open, the lock doesn't time out (a controller's grip is held). Closing restarts the timeout.
+    void hold_open(double now, bool open);
+    [[nodiscard]] bool held_open() const { return hold_open_; }
     /// vrknob/hold pressed (push-to-lock mode): drop the lock, start targeting.
     void hold_pressed();
     /// vrknob/hold released (push-to-lock mode): lock the focused control, if any.
@@ -48,6 +52,7 @@ private:
     void lock(double now, int control, int part);
     [[nodiscard]] bool enabled() const;
     [[nodiscard]] bool push_to_lock() const;
+    [[nodiscard]] double timeout() const;
 
     const Settings* settings_;
     LockKind kind_;
@@ -55,6 +60,7 @@ private:
     int gazed_part_ = -1;
     double last_input_ = 0;
     bool push_held_ = false;
+    bool hold_open_ = false;
 };
 
 } // namespace vrknob

@@ -75,21 +75,18 @@ the normal commands.
 Without the grip, everything is X-Plane's as usual. A press started with the grip held stays
 VRKnob's until you let go of it. While "Controller buttons" is on for a hand, X-Plane doesn't see that
 hand's grip (no grabbing with it). The controller vibrates when it locks a control and ticks on every
-step. Change the mapping in **Settings > Left hand / Right hand**; vibration in **Settings > VR**.
+step. Letting go of the grip ends the lock at once (or, if you switch that off, after the controller
+lock timeout). Change the mapping and the stick response (deadzone, speed, expo) in **Settings >
+Left hand / Right hand**; vibration, lock timeout, crosses and lasers (shown only while the grip is
+held, if you like) in **Settings > VR**. Works with the Oculus/Meta Touch controllers (also what
+Virtual Desktop reports for Quest controllers); other controllers point and touch, but their buttons
+aren't read yet.
 
 **Touch mode** (**Settings > VR > Controller targeting mode**: touch): instead of pointing, reach out
 and touch the control with the tip of the controller.
 
-You can also bind X-Plane buttons or axes to the hands' commands:
-- `vrknob/left/cw`, `vrknob/left/ccw`, `vrknob/left/cw2`, `vrknob/left/ccw2`, `vrknob/left/push`,
-  `vrknob/left/pull`, `vrknob/left/push_left`, `vrknob/left/push_right`, and the same with `right`.
-- Thumbstick as an axis: **Plugins > VRKnob > VR controllers > Learn left/right thumbstick axis …**.
-  Deadzone, speed and expo: **Settings > Left hand / Right hand**.
-- Each hand locks its control like the gaze does: once you turn, it stays on that control until the
-  lock timeout, even if the laser moves away.
-- **Settings > VR**: controller targeting on/off, an optional cross at each laser's tip.
-  **Settings > Left hand / Right hand**: highlight of that hand's control (off by default), colour of
-  its cross and laser (light blue), VRKnob's own laser (off by default), the thumbstick axes.
+The hands also have commands, for other buttons X-Plane knows: `vrknob/left/cw`, `ccw`, `cw2`,
+`ccw2`, `push`, `pull`, `push_left`, `push_right`, and the same with `right`.
 
 Everything else is in the **Plugins > VRKnob** menu and the settings window: highlight colours and
 size, lock timeout, gaze cone, encoder acceleration, joystick axis instead of an encoder.

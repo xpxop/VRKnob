@@ -133,6 +133,12 @@ struct Settings {
     bool xr_pointers = true;
     /// A cross where each controller's laser meets the cockpit (X-Plane draws its own laser dot).
     bool xr_cross = false;
+    bool xr_laser = false;        ///< VRKnob's own laser from each controller to where it points
+    bool xr_show_on_grip = true;  ///< crosses and lasers only while that controller's grip is held
+    double xr_lock_timeout_s = 1.5; ///< lock timeout of the controllers (the gaze: lock_timeout_s)
+    /// Releasing the grip ends that controller's lock at once (after any press still held); while
+    /// the grip is held the lock doesn't time out.
+    bool xr_unlock_on_grip_release = true;
     HandTargeting xr_targeting = HandTargeting::Laser;
     double xr_touch_reach_m = 0.02; ///< touch mode: the tip may be this far outside a control
     // Vibration of the controller that works a control (OpenXR layer).
@@ -154,9 +160,10 @@ struct Settings {
     StickAxis xr_left_stick_lr = StickAxis::Turn, xr_right_stick_lr = StickAxis::Turn;
     StickAxis xr_left_stick_ud = StickAxis::Turn2, xr_right_stick_ud = StickAxis::Turn2;
     Rgba xr_left_color{0.55f, 0.80f, 1.0f, 1.0f}, xr_right_color{0.55f, 0.80f, 1.0f, 1.0f}; ///< light blue
-    bool xr_left_laser = false, xr_right_laser = false;
-    AxisSettings axis_left_turn, axis_left_turn2;   ///< drive vrknob/left/cw|ccw, cw2|ccw2
-    AxisSettings axis_right_turn, axis_right_turn2; ///< drive vrknob/right/cw|ccw, cw2|ccw2
+    /// Thumbstick response per hand and direction (stick_lr / stick_ud -> turn / turn2); `index`
+    /// is not used (the stick comes from the OpenXR layer).
+    AxisSettings axis_left_turn, axis_left_turn2;
+    AxisSettings axis_right_turn, axis_right_turn2;
 };
 
 /// Sets the encoder fields of `s` to the preset's values (and records the preset).

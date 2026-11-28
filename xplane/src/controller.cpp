@@ -322,6 +322,8 @@ struct Controller::Impl {
     bool xr_inputs_seen = false;
     std::array<std::array<std::uint32_t, kXrInputCount>, 2> xr_seen_press{}, xr_seen_release{};
     std::array<std::array<int, kXrInputCount>, 2> xr_held_button{};
+    std::array<bool, 2> xr_grip_was{};        ///< grip held at the last frame (buttons enabled)
+    std::array<bool, 2> xr_unlock_pending{};  ///< grip released: unlock when nothing is held any more
     std::uint32_t xr_logged_flags = ~0u;
     std::string xr_logged_status;
     XPLMCommandRef cmd_add = nullptr;
@@ -340,8 +342,7 @@ struct Controller::Impl {
     double profile_save_due = -1;
     bool profile_rebuild = false;
     XPLMCommandRef cmd_trace = nullptr, cmd_mark = nullptr;
-    /// vrknob/axis_learn_turn, _turn2, then left/..., right/...: index = source * 2 + channel.
-    std::array<XPLMCommandRef, 6> cmd_learn{};
+    std::array<XPLMCommandRef, 2> cmd_learn{}; ///< vrknob/axis_learn_turn, _turn2 (gaze joystick axes)
     XPLMMenuID xr_menu = nullptr; ///< Plugins > VRKnob > VR controllers
     // Joystick axes driving cw/ccw (axis_turn) and cw2/ccw2 (axis_turn2), per source.
     XPLMDataRef axis_values = nullptr; ///< sim/joystick/joystick_axis_values
@@ -527,6 +528,12 @@ struct Controller::Impl {
     void update_xr_inputs(float now);
     [[nodiscard]] HandButton hand_button(std::size_t hand, std::uint32_t input) const;
     [[nodiscard]] StickAxis stick_axis(std::size_t hand, bool up_down) const;
+    /// The controller's grip is held now (raw, from the layer).
+    [[nodiscard]] bool grip_down(std::size_t hand) const {
+        return xr_ok && (xr_state.flags & kXrInputsReady) && (xr_state.input[hand].down & (1u << kXrGrip));
+    }
+    /// Grip held -> no lock timeout; grip released -> unlock once nothing is held (xr_unlock_on_grip_release).
+    void grip_lock(std::size_t hand, bool enabled, float now);
     /// Vibration on the controller of `s` (lock = the longer lock pulse, else a step tick).
     void haptic(const Source& s, bool lock);
     void log_pointers();
@@ -590,15 +597,6 @@ Controller::Impl::Impl(XPLMMenuID m) : menu(m) {
     XPLMRegisterCommandHandler(cmd_mark, command_cb, 1, this);
     cmd_learn[0] = XPLMCreateCommand("vrknob/axis_learn_turn", "VRKnob: learn the joystick axis for cw/ccw (move it now)");
     cmd_learn[1] = XPLMCreateCommand("vrknob/axis_learn_turn2", "VRKnob: learn the joystick axis for cw2/ccw2 (move it now)");
-    for (std::size_t h = 1; h < 3; ++h)
-        for (std::size_t k = 0; k < 2; ++k) {
-            const std::string hand = src[h].name;
-            cmd_learn[h * 2 + k] = XPLMCreateCommand(
-                std::format("vrknob/{}/axis_learn_turn{}", hand, k ? "2" : "").c_str(),
-                std::format("VRKnob: learn the {} controller's thumbstick axis for cw{}/ccw{} (move it now)", hand,
-                            k ? "2" : "", k ? "2" : "")
-                    .c_str());
-        }
     for (auto* c : cmd_learn) XPLMRegisterCommandHandler(c, command_cb, 1, this);
     axis_values = XPLMFindDataRef("sim/joystick/joystick_axis_values");
     cmd_toggle = XPLMCreateCommand("vrknob/toggle", "VRKnob: gaze targeting on/off");
@@ -656,10 +654,6 @@ Controller::Impl::Impl(XPLMMenuID m) : menu(m) {
         const int xr_item = XPLMAppendMenuItem(menu, "VR controllers", nullptr, 0);
         xr_menu = XPLMCreateMenu("VR controllers", menu, xr_item, nullptr, nullptr);
         if (xr_menu) {
-            XPLMAppendMenuItemWithCommand(xr_menu, "Learn left thumbstick axis for cw/ccw", cmd_learn[2]);
-            XPLMAppendMenuItemWithCommand(xr_menu, "Learn left thumbstick axis for cw2/ccw2", cmd_learn[3]);
-            XPLMAppendMenuItemWithCommand(xr_menu, "Learn right thumbstick axis for cw/ccw", cmd_learn[4]);
-            XPLMAppendMenuItemWithCommand(xr_menu, "Learn right thumbstick axis for cw2/ccw2", cmd_learn[5]);
             XPLMAppendMenuItemWithCommand(xr_menu, "Log where they point", cmd_xr_mark);
         }
         update_menu();
@@ -887,10 +881,9 @@ void Controller::Impl::sync_instances() {
     want_inst(gz().cross_inst, active && settings.cross && gz().cross_obj, gz().cross_obj);
     for (std::size_t i = kLeft; i <= kRight; ++i) {
         Source& h = src[i];
-        const bool on = cockpit && h.valid;
+        const bool on = cockpit && h.valid && (!settings.xr_show_on_grip || grip_down(i - kLeft));
         want_inst(h.cross_inst, on && settings.xr_cross && h.cross_obj, h.cross_obj);
-        want_inst(h.laser_inst, on && (i == kLeft ? settings.xr_left_laser : settings.xr_right_laser) && h.laser_obj,
-                  h.laser_obj);
+        want_inst(h.laser_inst, on && settings.xr_laser && h.laser_obj, h.laser_obj);
     }
 
     // Per source, the locked control is shown (stronger colour) even when its targeting isn't
@@ -1153,9 +1146,40 @@ void Controller::Impl::haptic(const Source& s, bool lock) {
               static_cast<float>(ms / 1000.0));
 }
 
+void Controller::Impl::grip_lock(std::size_t hand, bool enabled, float now) {
+    Source& so = src[kLeft + hand];
+    const bool grip = enabled && grip_down(hand);
+    if (!settings.xr_unlock_on_grip_release) {
+        so.lock.hold_open(now, false);
+        xr_unlock_pending[hand] = false;
+        xr_grip_was[hand] = grip;
+        return;
+    }
+    so.lock.hold_open(now, grip);
+    if (xr_grip_was[hand] && !grip) xr_unlock_pending[hand] = true;
+    if (grip) xr_unlock_pending[hand] = false;
+    xr_grip_was[hand] = grip;
+    if (!xr_unlock_pending[hand]) return;
+    // Wait for presses / a stick deflection that started under the grip to end.
+    const bool busy =
+        std::any_of(xr_held_button[hand].begin(), xr_held_button[hand].end(), [](int b) { return b > 0; }) ||
+        (xr_ok && (xr_state.input[hand].claimed & (1u << kXrStick))) ||
+        std::any_of(so.pressed.begin(), so.pressed.end(), [](int c) { return c >= 0; }) ||
+        std::any_of(so.pressed_buttons.begin(), so.pressed_buttons.end(), [](int c) { return c >= 0; }) ||
+        std::any_of(so.held_turns.begin(), so.held_turns.end(), [](const std::string& t) { return !t.empty(); }) ||
+        so.axis_steppers[0].active() || so.axis_steppers[1].active();
+    if (busy) return;
+    xr_unlock_pending[hand] = false;
+    if (so.lock.locked()) {
+        so.lock.unlock();
+        log_lock_change(so, "grip released");
+    }
+}
+
 void Controller::Impl::update_xr_inputs(float now) {
     if (!xr_ok) {
         xr_inputs_seen = false;
+        for (std::size_t h = 0; h < 2; ++h) grip_lock(h, false, now);
         return;
     }
     // Mapping -> layer: on change, and once a second (a new OpenXR instance starts unconfigured).
@@ -1181,6 +1205,7 @@ void Controller::Impl::update_xr_inputs(float now) {
         xr_cfg_at = now;
     }
     const bool ready = (xr_state.flags & kXrInputsReady) != 0;
+    for (std::size_t h = 0; h < 2; ++h) grip_lock(h, ready && xr_inputs_seen && c.enabled[h], now);
     if (!ready || !xr_inputs_seen) {
         // Not reading (session ended) or first state: release what VRKnob holds, start counting.
         for (std::size_t h = 0; h < 2; ++h)
@@ -1419,9 +1444,8 @@ double Controller::Impl::read_axis(int index) const {
 }
 
 namespace {
-/// settings.json keys of the axes, by cmd_learn index (source * 2 + channel).
-constexpr std::array<const char*, 6> kAxisKeys{"axis_turn",       "axis_turn2",       "axis_left_turn",
-                                               "axis_left_turn2", "axis_right_turn", "axis_right_turn2"};
+/// settings.json keys of the learnable joystick axes, by cmd_learn index.
+constexpr std::array<const char*, 2> kAxisKeys{"axis_turn", "axis_turn2"};
 } // namespace
 
 AxisSettings Controller::Impl::axis_settings(std::size_t source, std::size_t channel) const {
@@ -1454,25 +1478,19 @@ void Controller::Impl::tick_axes(float now) {
         Source& s = src[si];
         for (std::size_t k = 0; k < 2; ++k) {
             const AxisSettings a = axis_settings(si, k);
-            if (learning == static_cast<int>(si * 2 + k)) continue;
-            // Controllers: the thumbstick through the layer while VRKnob holds it (grip held), else the
-            // learned joystick axis, if any.
             double raw = 0.5;
-            bool stick = false;
-            if (s.hand() && xr_ok && (xr_state.flags & kXrInputsReady)) {
+            if (s.hand()) {
+                // Controllers: the thumbstick through the layer while VRKnob holds it (grip held);
+                // otherwise centred, which ends a drive.
                 const std::size_t h = si - kLeft;
                 const StickAxis want = k == 0 ? StickAxis::Turn : StickAxis::Turn2;
                 const bool lr = stick_axis(h, false) == want, ud = stick_axis(h, true) == want;
+                if (!lr && !ud) continue;
                 const XrBridgeHandInput& in = xr_state.input[h];
-                if ((lr || ud) && (in.claimed & (1u << kXrStick))) {
+                if (xr_ok && (xr_state.flags & kXrInputsReady) && (in.claimed & (1u << kXrStick)))
                     raw = 0.5 + 0.5 * static_cast<double>(lr ? in.stick_x : in.stick_y);
-                    stick = true;
-                } else if (lr || ud) {
-                    stick = a.index < 0; // centred: ends a stick drive
-                }
-            }
-            if (!stick) {
-                if (a.index < 0) continue;
+            } else {
+                if (a.index < 0 || learning == static_cast<int>(k)) continue;
                 raw = read_axis(a.index);
             }
             const int target = s.target();
@@ -1502,10 +1520,7 @@ void Controller::Impl::finish_learning(int index) {
     const auto k = static_cast<std::size_t>(learning);
     learning = -1;
     const char* key = kAxisKeys[k];
-    const std::size_t si = k / 2, ch = k % 2;
-    if (si == kGaze) (ch == 0 ? settings.axis_turn : settings.axis_turn2).index = index;
-    else if (si == kLeft) (ch == 0 ? settings.axis_left_turn : settings.axis_left_turn2).index = index;
-    else (ch == 0 ? settings.axis_right_turn : settings.axis_right_turn2).index = index;
+    (k == 0 ? settings.axis_turn : settings.axis_turn2).index = index;
     const double rest = static_cast<std::size_t>(index) < learn_base.size() ? learn_base[static_cast<std::size_t>(index)] : 0.5;
     log("AXIS learn {}: axis {} (it rested at {:.2f}){}", key, index, rest,
         std::abs(rest - 0.5) > 0.15 ? " - WARNING: not centred; use a self-centring stick axis" : "");
@@ -2271,9 +2286,9 @@ int Controller::Impl::command_cb(XPLMCommandRef cmd, XPLMCommandPhase phase, voi
             if (n > 0) XPLMGetDatavf(self->axis_values, self->learn_base.data(), 0, n);
             self->learning = k;
             self->learn_until = XPLMGetElapsedTime() + 10.0f;
-            self->src[static_cast<std::size_t>(k / 2)].axis_steppers[static_cast<std::size_t>(k % 2)].reset();
-            log("AXIS learn {}: move the {} for {} now (fully to one side)", kAxisKeys[static_cast<std::size_t>(k)],
-                k < 2 ? "stick" : k < 4 ? "left thumbstick" : "right thumbstick", k % 2 ? "cw2/ccw2" : "cw/ccw");
+            self->gz().axis_steppers[static_cast<std::size_t>(k)].reset();
+            log("AXIS learn {}: move the stick for {} now (fully to one side)", kAxisKeys[static_cast<std::size_t>(k)],
+                k ? "cw2/ccw2" : "cw/ccw");
             return 1;
         }
     if (cmd == self->cmd_mark) {

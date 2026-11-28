@@ -107,6 +107,32 @@ void axis(std::vector<SettingRow>& rows, const char* key, const char* group, con
         &AxisSettings::expo);
 }
 
+/// A controller thumbstick's response (the stick comes from the OpenXR layer: no axis number).
+void stick_rows(std::vector<SettingRow>& rows, const char* key, const char* group, const char* what,
+                AxisSettings Settings::* m) {
+    const std::string k = key, w = what;
+    auto sub = [&](const char* name, const std::string& label, const std::string& help, RowKind kind, double step,
+                   double lo, double hi, auto field) {
+        SettingRow r;
+        r.key = k + "." + name, r.group = group, r.label = label, r.help = help, r.kind = kind;
+        r.step = step, r.min = lo, r.max = hi;
+        r.get = [m, field](const Settings& s) { return static_cast<double>((s.*m).*field); };
+        r.set = [m, field](Settings& s, double v) {
+            using T = std::remove_reference_t<decltype((s.*m).*field)>;
+            if constexpr (std::is_same_v<T, bool>) (s.*m).*field = v != 0;
+            else (s.*m).*field = static_cast<T>(v);
+        };
+        rows.push_back(std::move(r));
+    };
+    sub("invert", w + ": invert", "Swap the directions.", RowKind::Bool, 1, 0, 1, &AxisSettings::invert);
+    sub("deadzone", "  deadzone", "Deflection (fraction of the travel) that does nothing.", RowKind::Number, 0.02, 0,
+        0.5, &AxisSettings::deadzone);
+    sub("max_rate_hz", "  max steps/s", "Steps per second at full deflection (at most one per frame).",
+        RowKind::Number, 5, 1, 100, &AxisSettings::max_rate_hz);
+    sub("expo", "  expo", "0 = linear, 1 = cubic: finer control near the centre.", RowKind::Number, 0.1, 0, 1,
+        &AxisSettings::expo);
+}
+
 std::vector<SettingRow> make_rows() {
     std::vector<SettingRow> r;
     const char* T = "Targeting";
@@ -186,11 +212,23 @@ std::vector<SettingRow> make_rows() {
                         "Loads VRKnob's OpenXR layer for the controller poses; takes effect at the next X-Plane start.",
                         &Settings::xr_layer));
     r.push_back(boolean("xr_pointers", V, "Controller targeting",
-                        "Each controller's laser picks a control for that hand's inputs (vrknob/left/*, right/*).",
+                        "Each controller works the control it points at (hold the grip and use its buttons / stick).",
                         &Settings::xr_pointers));
     r.push_back(boolean("xr_cross", V, "Controller crosses",
                         "A cross where each laser meets the cockpit (X-Plane shows its own laser dot).",
                         &Settings::xr_cross));
+    r.push_back(boolean("xr_laser", V, "Controller lasers",
+                        "VRKnob's own laser from each controller to where it points (in the hand's colour).",
+                        &Settings::xr_laser));
+    r.push_back(boolean("xr_show_on_grip", V, "  only while grip held",
+                        "Crosses and lasers appear only while that controller's grip is held.",
+                        &Settings::xr_show_on_grip));
+    r.push_back(number("xr_lock_timeout_s", V, "Controller lock timeout (s)",
+                       "A controller's lock ends this long after its last input.", &Settings::xr_lock_timeout_s, 0.25,
+                       0.25, 10));
+    r.push_back(boolean("xr_unlock_on_grip_release", V, "Unlock on grip release",
+                        "Letting go of the grip ends the lock at once; while it's held the lock doesn't time out.",
+                        &Settings::xr_unlock_on_grip_release));
     r.push_back(choice("xr_targeting", V, "Controller targeting mode",
                        "laser: what the laser points at; touch: what the controller's tip touches.",
                        &Settings::xr_targeting, {{HandTargeting::Laser, "laser"}, {HandTargeting::Touch, "touch"}}));
@@ -243,15 +281,10 @@ std::vector<SettingRow> make_rows() {
                             left ? &Settings::xr_left_highlight : &Settings::xr_right_highlight));
         color(r, left ? "xr_left_color" : "xr_right_color", H, "Cross / laser colour",
               "Colour of this controller's cross and laser.", left ? &Settings::xr_left_color : &Settings::xr_right_color);
-        r.push_back(boolean(left ? "xr_left_laser" : "xr_right_laser", H, "Laser",
-                            "VRKnob's own laser from the controller to where it points.",
-                            left ? &Settings::xr_left_laser : &Settings::xr_right_laser));
-        axis(r, left ? "axis_left_turn" : "axis_right_turn", H, "cw/ccw",
-             left ? &Settings::axis_left_turn : &Settings::axis_right_turn,
-             left ? "vrknob/left/axis_learn_turn" : "vrknob/right/axis_learn_turn");
-        axis(r, left ? "axis_left_turn2" : "axis_right_turn2", H, "cw2/ccw2",
-             left ? &Settings::axis_left_turn2 : &Settings::axis_right_turn2,
-             left ? "vrknob/left/axis_learn_turn2" : "vrknob/right/axis_learn_turn2");
+        stick_rows(r, left ? "axis_left_turn" : "axis_right_turn", H, "Stick cw/ccw",
+                   left ? &Settings::axis_left_turn : &Settings::axis_right_turn);
+        stick_rows(r, left ? "axis_left_turn2" : "axis_right_turn2", H, "Stick cw2/ccw2",
+                   left ? &Settings::axis_left_turn2 : &Settings::axis_right_turn2);
     }
 
     const char* E = "Encoder";

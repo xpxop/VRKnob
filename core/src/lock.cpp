@@ -15,6 +15,15 @@ bool LockStateMachine::enabled() const {
     return kind_ == LockKind::Controller ? settings_->xr_pointers : settings_->enabled;
 }
 
+double LockStateMachine::timeout() const {
+    return kind_ == LockKind::Controller ? settings_->xr_lock_timeout_s : settings_->lock_timeout_s;
+}
+
+void LockStateMachine::hold_open(double now, bool open) {
+    if (hold_open_ && !open) last_input_ = now;
+    hold_open_ = open;
+}
+
 bool LockStateMachine::push_to_lock() const {
     return kind_ == LockKind::Gaze && settings_->mode == TargetingMode::PushToLock;
 }
@@ -50,8 +59,9 @@ bool LockStateMachine::hold_released(double now, int focus, int focus_part) {
 }
 
 bool LockStateMachine::tick(double now) {
-    if (control_ < 0 || push_held_) return false;
-    if (!enabled() || now - last_input_ >= settings_->lock_timeout_s) {
+    if (control_ < 0) return false;
+    if (enabled() && (push_held_ || hold_open_)) return false;
+    if (!enabled() || now - last_input_ >= timeout()) {
         unlock();
         return true;
     }
@@ -66,8 +76,8 @@ void LockStateMachine::unlock() {
 
 double LockStateMachine::remaining(double now) const {
     if (control_ < 0) return 0;
-    if (push_held_) return settings_->lock_timeout_s;
-    return std::max(0.0, settings_->lock_timeout_s - (now - last_input_));
+    if (push_held_ || hold_open_) return timeout();
+    return std::max(0.0, timeout() - (now - last_input_));
 }
 
 } // namespace vrknob
