@@ -31,10 +31,14 @@ struct GazeResult {
     double hit_distance = 0;     ///< metres along the ray, valid when `hit` is set
 };
 
+/// Where rays start: at the eye (geometry within `occlusion_near_m` is ignored: own seat,
+/// armrest) or at a VR controller (no near zone: the hand can be close to the panel).
+enum class RayOrigin { Eye, Controller };
+
 class TargetResolver {
 public:
-    TargetResolver(const Cockpit& cockpit, const Settings& settings)
-        : cockpit_(&cockpit), settings_(&settings) {}
+    TargetResolver(const Cockpit& cockpit, const Settings& settings, RayOrigin origin = RayOrigin::Eye)
+        : cockpit_(&cockpit), settings_(&settings), origin_(origin) {}
 
     /// Resolves one gaze sample and updates the hysteresis state.
     GazeResult resolve(const Ray& ray);
@@ -48,8 +52,11 @@ public:
     [[nodiscard]] bool occluded(const Vec3& origin, const Control& c) const;
 
 private:
+    [[nodiscard]] double near_zone() const { return origin_ == RayOrigin::Eye ? settings_->occlusion_near_m : 0.0; }
+
     const Cockpit* cockpit_;
     const Settings* settings_;
+    RayOrigin origin_;
     int focus_ = -1;
 };
 

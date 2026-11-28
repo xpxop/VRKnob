@@ -64,15 +64,17 @@ ones you don't need.
 
 **Pointing with the controllers** (test version, branch `openxr`, Windows): VRKnob also knows where
 each controller's laser points (its own OpenXR layer in `VRKnob/openxr/`, loaded by the plugin for
-X-Plane only). The control under a laser lights up, and that hand's commands work on it, while your
-gaze keeps working with the normal commands:
+X-Plane only). That hand's commands work on the control under its laser, while your gaze keeps
+working with the normal commands:
 - `vrknob/left/cw`, `vrknob/left/ccw`, `vrknob/left/cw2`, `vrknob/left/ccw2`, `vrknob/left/push`,
   `vrknob/left/pull`, `vrknob/left/push_left`, `vrknob/left/push_right`, and the same with `right`.
 - Thumbstick as an axis: **Plugins > VRKnob > VR controllers > Learn left/right thumbstick axis …**.
-  Deadzone, speed and expo are those of the joystick axes (**Settings > Axis**).
+  Deadzone, speed and expo: **Settings > Left hand / Right hand**.
 - Each hand locks its control like the gaze does: once you turn, it stays on that control until the
   lock timeout, even if the laser moves away.
 - **Settings > VR**: controller targeting on/off, an optional cross at each laser's tip.
+  **Settings > Left hand / Right hand**: highlight of that hand's control (off by default), colour of
+  its cross and laser (light blue), VRKnob's own laser (off by default), the thumbstick axes.
 
 Everything else is in the **Plugins > VRKnob** menu and the settings window: highlight colours and
 size, lock timeout, gaze cone, encoder acceleration, joystick axis instead of an encoder.

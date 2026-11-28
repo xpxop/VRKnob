@@ -33,7 +33,7 @@ bool TargetResolver::occluded(const Vec3& origin, const Control& c) const {
     if (d <= 0) return false;
     const Vec3 dir = to / d;
     // Anything visible between the near limit and the control's front (minus tolerance) blocks it.
-    const double near = settings_->occlusion_near_m;
+    const double near = near_zone();
     const double limit = d - c.bounds.radius - settings_->occlusion_tolerance_m;
     return limit > near && cockpit_->scene.raycast(Ray{origin + dir * near, dir}, limit - near).has_value();
 }
@@ -42,7 +42,7 @@ GazeResult TargetResolver::resolve(const Ray& ray) {
     GazeResult res;
     // Visible geometry right next to the head (own seat, armrest, HUD unit) is ignored: in VR one
     // looks past it by moving the head a little.
-    const double near = settings_->occlusion_near_m;
+    const double near = near_zone();
     auto scene_hit = cockpit_->scene.raycast(Ray{ray.origin + ray.dir * near, ray.dir});
     if (scene_hit) scene_hit->t += near;
     auto hot_hit = cockpit_->hotspots.raycast(ray);

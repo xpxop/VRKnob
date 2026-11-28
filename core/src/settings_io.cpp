@@ -90,25 +90,6 @@ Field axis(AxisSettings Settings::* m) {
             }};
 }
 
-Field hand_axis(HandAxis Settings::* m) {
-    return {[m](const Settings& s) {
-                ordered_json j;
-                j["index"] = (s.*m).index;
-                j["invert"] = (s.*m).invert;
-                return j;
-            },
-            [m](const ordered_json& j, Settings& s) -> std::string {
-                if (!j.is_object()) return "must be an object {index, invert}";
-                HandAxis& a = s.*m;
-                for (const auto& [k, v] : j.items()) {
-                    if (k == "index" && v.is_number_integer()) a.index = v.get<int>();
-                    else if (k == "invert" && v.is_boolean()) a.invert = v.get<bool>();
-                    else if (!k.starts_with("_")) return "unknown or wrong-typed key \"" + k + "\"";
-                }
-                return {};
-            }};
-}
-
 const std::vector<std::pair<const char*, Field>>& fields() {
     static const std::vector<std::pair<const char*, Field>> f{
         {"enabled", plain(&Settings::enabled)},
@@ -153,16 +134,23 @@ const std::vector<std::pair<const char*, Field>>& fields() {
         {"focus_color", color(&Settings::focus_color)},
         {"locked_color", color(&Settings::locked_color)},
         {"cross", plain(&Settings::cross)},
+        {"cross_color", color(&Settings::cross_color)},
         {"info_window", plain(&Settings::info_window)},
         {"cross_surface_offset_m", plain(&Settings::cross_surface_offset_m)},
         {"cross_default_distance_m", plain(&Settings::cross_default_distance_m)},
         {"xr_layer", plain(&Settings::xr_layer)},
         {"xr_pointers", plain(&Settings::xr_pointers)},
         {"xr_cross", plain(&Settings::xr_cross)},
-        {"axis_left_turn", hand_axis(&Settings::axis_left_turn)},
-        {"axis_left_turn2", hand_axis(&Settings::axis_left_turn2)},
-        {"axis_right_turn", hand_axis(&Settings::axis_right_turn)},
-        {"axis_right_turn2", hand_axis(&Settings::axis_right_turn2)},
+        {"xr_left_highlight", plain(&Settings::xr_left_highlight)},
+        {"xr_left_color", color(&Settings::xr_left_color)},
+        {"xr_left_laser", plain(&Settings::xr_left_laser)},
+        {"axis_left_turn", axis(&Settings::axis_left_turn)},
+        {"axis_left_turn2", axis(&Settings::axis_left_turn2)},
+        {"xr_right_highlight", plain(&Settings::xr_right_highlight)},
+        {"xr_right_color", color(&Settings::xr_right_color)},
+        {"xr_right_laser", plain(&Settings::xr_right_laser)},
+        {"axis_right_turn", axis(&Settings::axis_right_turn)},
+        {"axis_right_turn2", axis(&Settings::axis_right_turn2)},
     };
     return f;
 }

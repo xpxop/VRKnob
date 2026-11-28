@@ -104,6 +104,22 @@ struct RingSizes {
     static std::vector<ObjVariant> make(UV focus, UV locked);
 };
 
+/// A thin beam along -z from the origin to z = -length: two crossed quads (visible from any side).
+std::vector<Triangle> make_beam(double length, double width);
+
+/// Laser of a VR controller, one length per variant: kMinLength * kStep^k. The instance sits at
+/// the controller, its -z axis along the pointing ray; `variant()` picks the longest beam that
+/// doesn't reach past `length`, so it ends at (just before) the surface the laser hits.
+struct LaserSizes {
+    static constexpr double kMinLength = 0.05;
+    static constexpr double kStep = 1.04;
+    static constexpr int kCount = 105; ///< up to about 3 m
+    static constexpr double kWidth = 0.002;
+    static int variant(double length);
+    static double length(int variant);
+    static std::vector<ObjVariant> make(UV uv);
+};
+
 /// Grid texture for see-through "mesh" highlights: 64x64, opaque lines of `color` (its alpha is
 /// ignored) along the top and left edge, transparent elsewhere; repeats seamlessly.
 std::vector<std::uint8_t> mesh_png(Rgba color, int line_px = 12);

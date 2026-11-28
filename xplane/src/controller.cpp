@@ -54,7 +54,8 @@ namespace fs = std::filesystem;
 
 /// Instance dataref selecting the variant of an overlay object (cross size, highlight colour).
 constexpr const char* kVariantRef = "vrknob/overlay/variant";
-constexpr std::size_t kCrossCell = 0, kFocusCell = 1, kLockedCell = 2; // palette cells
+// Palette cells: gaze cross, highlight focus/locked, left and right controller (cross + laser).
+constexpr std::size_t kCrossCell = 0, kFocusCell = 1, kLockedCell = 2, kLeftCell = 3, kRightCell = 4;
 constexpr float kFocusVariant = 0.0f, kLockedVariant = 1.0f;          // highlight colours
 constexpr int kObjectsLoadedPerFrame = 12;
 constexpr float kStatsInterval = 30.0f;
@@ -131,8 +132,9 @@ struct Prepared {
     std::shared_ptr<Cockpit> cockpit;
     std::string dir_rel;                  ///< relative to the X-Plane folder
     std::vector<std::array<std::string, 2>> highlight_files; ///< per control: focus, locked ("" = same)
-    std::string cross_file;
-    std::string ring_file;                                  ///< ring style only
+    std::array<std::string, 3> cross_files; ///< per source (gaze, left, right)
+    std::array<std::string, 3> laser_files; ///< per source ("" for the gaze)
+    std::string ring_file;                  ///< ring style only
     std::string error;
     std::vector<std::string> profile_messages; ///< profile file status + parse warnings
     std::string profile_name;                  ///< loaded profile file ("" = none)
@@ -197,11 +199,20 @@ Prepared prepare(int generation, std::shared_ptr<const AircraftModel> model,
         f.write(static_cast<const char*>(data), static_cast<std::streamsize>(size));
         return f.good();
     };
-    const Rgba cross_color{0.16f, 1.0f, 0.16f, 1.0f};
-    const auto png = palette_png({cross_color, settings.focus_color, settings.locked_color});
-    const std::string cross = make_obj8_variants(CrossSizes::make(palette_uv(kCrossCell)),
-                                                 "palette.png", kVariantRef);
-    bool ok = write("palette.png", png.data(), png.size()) && write("cross.obj", cross.data(), cross.size());
+    const auto png = palette_png({settings.cross_color, settings.focus_color, settings.locked_color,
+                                  settings.xr_left_color, settings.xr_right_color});
+    bool ok = write("palette.png", png.data(), png.size());
+    static constexpr std::array<std::size_t, 3> cells{kCrossCell, kLeftCell, kRightCell};
+    static constexpr std::array<const char*, 3> names{"", "_left", "_right"};
+    for (std::size_t i = 0; i < 3 && ok; ++i) {
+        const std::string cross = make_obj8_variants(CrossSizes::make(palette_uv(cells[i])), "palette.png", kVariantRef);
+        p.cross_files[i] = std::format("cross{}.obj", names[i]);
+        ok = write(p.cross_files[i], cross.data(), cross.size());
+        if (i == 0 || !ok) continue;
+        const std::string laser = make_obj8_variants(LaserSizes::make(palette_uv(cells[i])), "palette.png", kVariantRef);
+        p.laser_files[i] = std::format("laser{}.obj", names[i]);
+        ok = write(p.laser_files[i], laser.data(), laser.size());
+    }
 
     // Highlights. Shell and mesh copy each part's animation chain, so X-Plane moves/hides them with
     // the original; the ring is one shared object placed every frame.
@@ -238,7 +249,6 @@ Prepared prepare(int generation, std::shared_ptr<const AircraftModel> model,
         }
     }
     if (!ok) p.error = "cannot write overlay files to " + dir.string();
-    p.cross_file = "cross.obj";
     p.dir_rel = std::move(dir_rel);
     p.cockpit = std::move(cp);
     p.model = std::move(model);
@@ -370,8 +380,8 @@ struct Controller::Impl {
     std::string dir_rel;
     std::vector<std::array<std::string, 2>> highlight_files;
     std::vector<std::array<XPLMObjectRef, 2>> highlight_objs; ///< focus, locked (nullptr = use focus)
-    std::string cross_file, ring_file;
-    XPLMObjectRef cross_obj = nullptr, ring_obj = nullptr;
+    std::string ring_file;
+    XPLMObjectRef ring_obj = nullptr;
     std::vector<std::pair<std::string, XPLMObjectRef*>> load_list; ///< file -> where to store it
     std::size_t load_cursor = 0; ///< next entry of load_list
     bool objects_loaded = false;
@@ -404,7 +414,8 @@ struct Controller::Impl {
         std::array<int, 2> axis_steps{};
         std::array<double, 4> trace_press{-1, -1, -1, -1}; ///< press time per turn command
         std::array<int, 4> trace_press_frame{};
-        XPLMInstanceRef hl_inst = nullptr, ring_inst = nullptr, cross_inst = nullptr;
+        XPLMInstanceRef hl_inst = nullptr, ring_inst = nullptr, cross_inst = nullptr, laser_inst = nullptr;
+        XPLMObjectRef cross_obj = nullptr, laser_obj = nullptr; ///< this source's colour
         XPLMObjectRef hl_obj = nullptr; ///< object of hl_inst
         int hl_control = -1, ring_control = -1;
         [[nodiscard]] bool hand() const { return prefix[0] != '\0'; }
@@ -481,7 +492,7 @@ struct Controller::Impl {
     void handle_button(Source& s, int button, bool press);
     void tick_axes(float now);
     [[nodiscard]] double read_axis(int index) const;
-    /// Axis settings of `source` and `channel` (controllers: deadzone/rate/expo of the joystick axes).
+    /// Axis settings of `source` and `channel`.
     [[nodiscard]] AxisSettings axis_settings(std::size_t source, std::size_t channel) const;
     void finish_learning(int index);
     bool held_turn(Source& s, Channel channel, Input turn, XPLMCommandPhase phase);
@@ -700,7 +711,7 @@ void Controller::Impl::update_menu() {
 
 void Controller::Impl::destroy_instances() {
     for (Source& s : src) {
-        for (XPLMInstanceRef* i : {&s.hl_inst, &s.cross_inst, &s.ring_inst}) {
+        for (XPLMInstanceRef* i : {&s.hl_inst, &s.cross_inst, &s.ring_inst, &s.laser_inst}) {
             if (*i) XPLMDestroyInstance(*i);
             *i = nullptr;
         }
@@ -720,7 +731,8 @@ void Controller::Impl::clear_aircraft() {
         for (auto& o : pair)
             if (o) XPLMUnloadObject(o);
     highlight_objs.clear();
-    for (XPLMObjectRef* o : {&cross_obj, &ring_obj}) {
+    for (XPLMObjectRef* o : {&ring_obj, &src[0].cross_obj, &src[1].cross_obj, &src[2].cross_obj, &src[1].laser_obj,
+                             &src[2].laser_obj}) {
         if (*o) XPLMUnloadObject(*o);
         *o = nullptr;
     }
@@ -802,7 +814,9 @@ void Controller::Impl::finish_prepare() {
     model = p.model;
     check_profile_refs();
     setup_dynamic();
-    for (Source& s : src) s.resolver = std::make_unique<TargetResolver>(*cockpit, settings);
+    for (Source& s : src)
+        s.resolver = std::make_unique<TargetResolver>(*cockpit, settings,
+                                                      s.hand() ? RayOrigin::Controller : RayOrigin::Eye);
     if (!edit_after_build.empty()) { // a control was just added or renamed: edit it
         for (std::size_t i = 0; i < cockpit->controls.size(); ++i)
             if (cockpit->controls[i].added && cockpit->controls[i].label == edit_after_build && editor_window)
@@ -812,10 +826,13 @@ void Controller::Impl::finish_prepare() {
     dir_rel = p.dir_rel;
     highlight_files = std::move(p.highlight_files);
     highlight_objs.assign(highlight_files.size(), {nullptr, nullptr});
-    cross_file = p.error.empty() ? p.cross_file : std::string{};
     ring_file = p.error.empty() ? p.ring_file : std::string{};
     load_list.clear();
-    if (!cross_file.empty()) load_list.emplace_back(cross_file, &cross_obj);
+    if (p.error.empty())
+        for (std::size_t i = 0; i < src.size(); ++i) {
+            if (!p.cross_files[i].empty()) load_list.emplace_back(p.cross_files[i], &src[i].cross_obj);
+            if (!p.laser_files[i].empty()) load_list.emplace_back(p.laser_files[i], &src[i].laser_obj);
+        }
     if (!ring_file.empty()) load_list.emplace_back(ring_file, &ring_obj);
     for (std::size_t i = 0; i < highlight_files.size(); ++i)
         for (std::size_t k = 0; k < 2; ++k)
@@ -839,7 +856,7 @@ void Controller::Impl::load_some_objects() {
                                           [](const auto& e) { return *e.second != nullptr; });
         static constexpr const char* styles[] = {"ring", "mesh", "shell"};
         log("overlay objects loaded: {} of {} (highlight style {}, cross {})", loaded, load_list.size(),
-            styles[static_cast<int>(settings.highlight_style)], cross_obj ? "ok" : "FAILED");
+            styles[static_cast<int>(settings.highlight_style)], gz().cross_obj ? "ok" : "FAILED");
     }
 }
 
@@ -853,9 +870,14 @@ void Controller::Impl::sync_instances() {
         }
     };
     const bool active = targeting();
-    want_inst(gz().cross_inst, active && settings.cross && cross_obj, cross_obj);
-    for (std::size_t i = kLeft; i <= kRight; ++i)
-        want_inst(src[i].cross_inst, settings.xr_cross && cross_obj && cockpit && src[i].valid, cross_obj);
+    want_inst(gz().cross_inst, active && settings.cross && gz().cross_obj, gz().cross_obj);
+    for (std::size_t i = kLeft; i <= kRight; ++i) {
+        Source& h = src[i];
+        const bool on = cockpit && h.valid;
+        want_inst(h.cross_inst, on && settings.xr_cross && h.cross_obj, h.cross_obj);
+        want_inst(h.laser_inst, on && (i == kLeft ? settings.xr_left_laser : settings.xr_right_laser) && h.laser_obj,
+                  h.laser_obj);
+    }
 
     // Per source, the locked control is shown (stronger colour) even when its targeting isn't
     // running (e.g. after releasing vrknob/hold, or the controller lost tracking); else the focus.
@@ -864,7 +886,8 @@ void Controller::Impl::sync_instances() {
     for (std::size_t i = 0; i < src.size(); ++i) {
         const Source& so = src[i];
         const bool focus_on = i == kGaze ? active : so.valid;
-        shown[i] = settings.highlight ? (so.lock.locked() ? so.lock.control() : (focus_on ? so.focus.control : -1)) : -1;
+        const bool hl = i == kGaze ? settings.highlight : i == kLeft ? settings.xr_left_highlight : settings.xr_right_highlight;
+        shown[i] = hl ? (so.lock.locked() ? so.lock.control() : (focus_on ? so.focus.control : -1)) : -1;
         locked_shown[i] = so.lock.locked() && shown[i] == so.lock.control();
     }
     // A control shown by two sources gets one highlight (the locked one wins).
@@ -991,7 +1014,7 @@ void Controller::Impl::update() {
     }
     if (!cockpit) return;
     const bool any_inst = std::any_of(src.begin(), src.end(), [](const Source& so) {
-        return so.hl_inst || so.cross_inst || so.ring_inst;
+        return so.hl_inst || so.cross_inst || so.ring_inst || so.laser_inst;
     });
     if (!any_inst) return;
 
@@ -1035,6 +1058,14 @@ void Controller::Impl::update() {
                 place(so.ring_inst, a2w.transform_point(p_obj - cockpit->cg_offset), pitch, heading, 0.0,
                       static_cast<float>(RingSizes::size(r) * 2 + (locked_ring ? 1 : 0)));
             }
+        }
+        if (so.laser_inst) {
+            // From the controller along its ray, ending at (just before) what the laser hits.
+            const double len = so.focus.hit ? so.focus.hit_distance : LaserSizes::length(LaserSizes::kCount - 1);
+            const Vec3 wdir = normalize(a2w.transform_dir(so.ray.dir));
+            place(so.laser_inst, a2w.transform_point(so.ray.origin - cockpit->cg_offset),
+                  rad_to_deg(std::asin(std::clamp(wdir.y, -1.0, 1.0))), rad_to_deg(std::atan2(wdir.x, -wdir.z)), 0.0,
+                  static_cast<float>(LaserSizes::variant(len)));
         }
         if (!so.cross_inst || (i == kGaze && !targeting())) continue;
         // The cross sits where the ray meets the cockpit, sized for its distance to the eye.
@@ -1277,13 +1308,9 @@ constexpr std::array<const char*, 6> kAxisKeys{"axis_turn",       "axis_turn2", 
 } // namespace
 
 AxisSettings Controller::Impl::axis_settings(std::size_t source, std::size_t channel) const {
-    AxisSettings a = channel == 0 ? settings.axis_turn : settings.axis_turn2;
-    if (source == kGaze) return a;
-    const HandAxis& h = source == kLeft ? (channel == 0 ? settings.axis_left_turn : settings.axis_left_turn2)
-                                        : (channel == 0 ? settings.axis_right_turn : settings.axis_right_turn2);
-    a.index = h.index;
-    a.invert = h.invert;
-    return a;
+    if (source == kGaze) return channel == 0 ? settings.axis_turn : settings.axis_turn2;
+    if (source == kLeft) return channel == 0 ? settings.axis_left_turn : settings.axis_left_turn2;
+    return channel == 0 ? settings.axis_right_turn : settings.axis_right_turn2;
 }
 
 void Controller::Impl::tick_axes(float now) {

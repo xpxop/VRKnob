@@ -308,6 +308,26 @@ std::vector<ObjVariant> RingSizes::make(UV focus, UV locked) {
     return v;
 }
 
+std::vector<Triangle> make_beam(double length, double width) {
+    const double h = width / 2, z = -length;
+    return {{{-h, 0, 0}, {h, 0, 0}, {h, 0, z}}, {{-h, 0, 0}, {h, 0, z}, {-h, 0, z}},  // horizontal
+            {{0, -h, 0}, {0, h, 0}, {0, h, z}}, {{0, -h, 0}, {0, h, z}, {0, -h, z}}}; // vertical
+}
+
+int LaserSizes::variant(double len) {
+    if (len <= kMinLength) return 0;
+    const int k = static_cast<int>(std::floor(std::log(len / kMinLength) / std::log(kStep) + 1e-9));
+    return std::clamp(k, 0, kCount - 1); // round down: the beam never pokes through the surface
+}
+
+double LaserSizes::length(int k) { return kMinLength * std::pow(kStep, k); }
+
+std::vector<ObjVariant> LaserSizes::make(UV uv) {
+    std::vector<ObjVariant> v;
+    for (int k = 0; k < kCount; ++k) v.push_back({make_beam(length(k), kWidth), uv});
+    return v;
+}
+
 std::vector<std::uint8_t> mesh_png(Rgba color, int line_px) {
     constexpr int n = 64;
     std::vector<std::uint8_t> rgba(static_cast<std::size_t>(n * n * 4), 0);

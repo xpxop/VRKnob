@@ -151,3 +151,19 @@ TEST_CASE("resolver: direct hit, occlusion, cone fallback and hysteresis") {
         CHECK(r.resolve(look_at({0.031, -0.03, 0})).control == 1);
     }
 }
+
+TEST_CASE("resolver: controller rays have no near zone, eye rays ignore geometry right in front") {
+    // A knob 0.30 m in front of the ray origin, behind a cover plate at 0.20 m.
+    const auto cp = make_cockpit({{part(ManipType::CommandKnob, {0, 0, -0.30}, 0.01, "knob"), square({0, 0, -0.30}, 0.01)}},
+                                 square({0, 0, -0.20}, 0.05));
+    Settings s; // occlusion_near_m = 0.35
+    const Ray ray{{0, 0, 0}, {0, 0, -1}};
+    TargetResolver eye(cp, s);
+    const auto e = eye.resolve(ray);
+    CHECK(e.control == 0); // the plate is inside the eye's near zone
+    TargetResolver hand(cp, s, RayOrigin::Controller);
+    const auto h = hand.resolve(ray);
+    CHECK(h.control == -1); // the plate hides the knob from the controller
+    REQUIRE(h.hit);
+    CHECK(h.hit_distance == doctest::Approx(0.20));
+}

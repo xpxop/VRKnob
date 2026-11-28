@@ -56,7 +56,7 @@ TEST_CASE("settings ui: every settings.json key has a row") {
             CHECK_MESSAGE((d >= r.min && d <= r.max), r.key);
         }
     }
-    CHECK(setting_groups().size() == 6); // Targeting, Gaze, Display, VR, Encoder, Axis
+    CHECK(setting_groups().size() == 8); // Targeting, Gaze, Display, VR, Left hand, Right hand, Encoder, Axis
 }
 
 TEST_CASE("settings ui: adjusting values") {

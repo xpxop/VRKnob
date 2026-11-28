@@ -13,12 +13,12 @@
 | 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ✅ done: M2a–M2e; Zibo 737 stress test passed (buttons, axis input, example profile, `zibo_smoke.txt` 15/15) |
 | 6 | Milestone 5: M5a settings window, M5b control editor, M5d distribution (M5c sound dropped) | ✅ M5a, M5b (editor, list, ignore/activate all, groups), M5d (release zip, version, community profiles); MIT licence; on GitHub (xpxop/VRKnob); **release v1.0.2** (tag + GitHub release; v1.0.1 before) |
 | 6b | Plugin-driven cockpits (ToLiss A321): added controls, dataref_values, scene refresh, diagnostics snapshot | ✅ done: tested in VR (added controls, rename, paste, static_datarefs for the ToLiss panels); profiles carry the aircraft identity (1.0.2) |
-| 7 | M6 VR controller pointing + M3 eye tracking via VRKnob's OpenXR layer (branch `openxr`) | ▶ Step 1 ✅ verified in VR (layer loads, X-Plane's controllers unaffected, crosses exactly at X-Plane's laser); Step 2 (per-hand targeting) built, sim test pending |
+| 7 | M6 VR controller pointing + M3 eye tracking via VRKnob's OpenXR layer (branch `openxr`) | ▶ Step 1 ✅ verified in VR (layer loads, X-Plane's controllers unaffected, crosses exactly at X-Plane's laser); Step 2 ✅ per-hand targeting verified; Step 2b (colours, lasers, per-hand settings) built, sim test pending; button interception being discussed |
 | 7+ | M4 MSFS | ⏸ |
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
-0. **User:** branch `openxr`, Step 2 sim test (status log 2026-11-28, "OpenXR layer Step 2"): per-hand targeting with the Touch controllers.
+0. **User:** branch `openxr`, Step 2b sim test (status log 2026-11-28, "Step 2b"); decide how VR controller buttons are taken from X-Plane (§8 M6, "Button interception").
 1. **User:** check 1.0.2: `Log.txt` shows `aircraft: "…" by … / …` and the loaded profile; **Plugins > VRKnob** shows a greyed `Profile: …` line; after the first edit, your own profiles (e.g. `a321.json`) contain `"aircraft"`.
 2. **User:** rerun `sim-tests/c172_smoke.txt` and `sim-tests/zibo_smoke.txt` after larger changes (regression check).
 3. **Claude:** next milestone, to be chosen with the user. **M3 (eye tracking)** starts when the user's eye-tracking headset arrives. M6 pointing (Path B) will be decided with it. First step then: a `Log.txt` with the new headset in VR, to see whether the runtime offers `XR_EXT_eye_gaze_interaction`.
@@ -922,6 +922,15 @@
     4. Both hands on different knobs at the same time; a push button with `vrknob/right/push`.
     5. X-Plane's own laser clicks / twist still work; gaze targeting off (`vrknob/toggle`) leaves the hands working.
     6. Send `Log.txt`; say whether the hand highlights while sweeping the laser are helpful or distracting (they decide the defaults before merging).
+- **2026-11-28:** **Step 2 verified** (user, VR, C172; `xp12_files/Log.txt`): gaze and controllers work at the same time; right thumbstick learned as an axis for cw/cw2 (axis 127, ~1,900 axis steps); buttons bound to `vrknob/right/push…` work; the only ignored inputs were "points at no control". The learn warning "not centred (rested at 0.09 / 0.27)" was harmless: the axis drove both directions.
+- **2026-11-28:** **Step 2b** (user requests; 120 tests pass, `./build.sh all` clean; sim test pending).
+  - Cross colours per source: `cross_color` (gaze, green as before, was hard-coded), `xr_left_color`, `xr_right_color` (light blue); palette cells 3/4; files `cross_left.obj`, `cross_right.obj`.
+  - Highlight per source: `highlight` (gaze), `xr_left_highlight`, `xr_right_highlight` (default **off**).
+  - Laser per controller: `xr_left_laser`, `xr_right_laser` (default off), in the hand's colour; `LaserSizes` (105 lengths 0.05–3 m, 4 % steps, rounded down so it ends at the surface), `laser_left/right.obj`, placed at the controller along the ray every frame.
+  - Hand axes are full `AxisSettings` (deadzone, rate, expo; same defaults as the joystick axes). Your `axis_right_turn: {index: 127}` stays valid.
+  - Settings window: new tabs **Left hand** / **Right hand** (highlight, colour, laser, both axes); 8 tabs.
+  - **Fix:** controller rays ignored scene geometry within `occlusion_near_m` (0.35 m) of the hand: that zone is for the pilot's seat/armrest, but the hand is often 0.25–0.4 m from the panel (Step 1 marks), so the laser could see through the panel. Hand resolvers now use `RayOrigin::Controller` (no near zone; unit test).
+  - **Test (user):** Settings > Left/Right hand: laser on → a light-blue beam from the controller to the panel (ends at the surface, follows smoothly); change the colours; crosses on (Settings > VR) → light blue; highlight on/off per hand and for the gaze (Display tab).
 ---
 
 ## 1. Goal
@@ -1268,6 +1277,14 @@ Split so that **target selection is tested in the sim before anything is actuate
     1. ✅ **Layer + controller rays** (verified 2026-11-28: crosses exactly at X-Plane's laser): `VRKnob_xr.dll`; enabled by environment variables from `XPluginStart` (no registry); aim poses in VIEW space → `pointer_ray()`; one cross per controller where it points; log `POINT left/right …`; `vrknob/xr_mark` logs both rays for calibration.
     2. ▶ **Per-hand targeting** (built 2026-11-28, sim test pending): the multi-pointer refactor (gaze, left, right), each with its own focus, lock and highlight (one colour per pointer); per-hand inputs (`vrknob/left/*`, `vrknob/right/*`, or the thumbstick axis of that hand); settings; smoke test.
     3. ⬜ **Eye gaze (M3)** when the headset arrives: `XR_EXT_eye_gaze_interaction` (VDXR offers it, see the user's Log.txt) enabled by the layer at `xrCreateInstance`, own binding for `/interaction_profiles/ext/eye_gaze_interaction`, gaze pose in VIEW space; 1€ filter; gaze source setting (head / eyes).
+    - **Button interception (proposal 2026-11-28, not decided):** VRKnob reads the controller buttons and thumbsticks itself and hides the ones it uses from X-Plane, so no X-Plane joystick bindings are needed and X-Plane keeps everything VRKnob doesn't claim.
+      - **How:** X-Plane gets controller input only through OpenXR actions: `xrSyncActions`, then `xrGetActionStateBoolean/Float/Vector2f` per action. The layer (a) reads the raw inputs with its own actions (A/B/X/Y, trigger, grip, thumbstick, stick click), (b) knows which X-Plane action reads which input from X-Plane's `xrSuggestInteractionProfileBindings` (better: `xrEnumerateBoundSourcesForAction`), and (c) hooks `xrGetActionState*` to report "released / centred" for inputs VRKnob claims. The plugin publishes per hand "points at a control" + the claim mapping through a new layer export; the layer decides on press edges by itself (no frame lag), latching each press as a whole (X-Plane never sees half a click).
+      - **Modes per hand:** *modifier* (hold a button, default grip: the mapped inputs go to VRKnob while it's held, else to X-Plane) and *auto* (a press goes to VRKnob if the laser is on a VRKnob control when it starts, else to X-Plane). Risk of auto: seated, the laser rests on the panel most of the time, so a press meant for X-Plane (menu, teleport, snap turn) would often be eaten. Auto only for buttons; thumbstick axes only with the modifier.
+      - **The modifier itself:** if X-Plane also saw the grip it would grab what the laser points at. So the grip is hidden from X-Plane when it's pressed with the laser on a VRKnob control, else passed through (X-Plane's grab of yoke/levers keeps working when not aimed at a VRKnob control).
+      - **Mapping (settings, per hand):** each physical input → none / push / pull / push_left / push_right / turn axis / turn2 axis (thumbstick X/Y with the hand's axis settings) + mode + modifier button. Never the trigger by default (X-Plane's click).
+      - **Extra:** haptic tick on lock / per step (`xrApplyHapticFeedback`), only possible through the layer.
+      - **Unknowns (probe first):** whether X-Plane queries actions without a subaction path (both hands combined: the layer then has to recombine), whether it uses `XR_EXT_active_action_set_priority` (could suppress our action set), how VDXR reports bound sources.
+      - **Steps:** 3a probe (log X-Plane's actions, bindings, `xrGetActionState*` calls and our raw inputs; nothing hidden), 1 sim round; 3b interception with the modifier mode + mapping settings + fake-runtime tests (every state hook, edge latching, "never break the app"); 3c auto mode for buttons; optional haptics. Estimate: about 1 week incl. 2–3 sim rounds.
     - **Before merging into master:** decide the defaults of `xr_layer` and `xr_pointers` (with `xr_pointers` on, a hand's highlight follows its laser over the panel even for users who never bind `vrknob/left|right/*`); README text without "test version"; release.
   - **Path C, without a ray (fallback):** the Touch thumbsticks/buttons, if bindable, drive the gaze-selected control.
     - That's already possible today by binding them to `vrknob/*`; no new code beyond docs.

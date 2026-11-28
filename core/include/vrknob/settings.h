@@ -37,12 +37,6 @@ struct AxisSettings {
     double expo = 0.0;         ///< 0 = linear, 1 = cubic (finer near the centre)
 };
 
-/// A VR controller thumbstick axis. Deadzone, rate and expo come from `axis_turn` / `axis_turn2`.
-struct HandAxis {
-    int index = -1; ///< index into sim/joystick/joystick_axis_values, -1 = off
-    bool invert = false;
-};
-
 enum class TargetingMode {
     Always,     ///< gaze targeting runs whenever the feature is enabled
     PushToLock, ///< targeting only while vrknob/hold is held; release locks the focused control
@@ -105,7 +99,7 @@ struct Settings {
     bool encoder_trace = false;      ///< log every turn command press/release with timestamps
 
     // Visual feedback
-    bool highlight = true;
+    bool highlight = true; ///< gaze highlight (controllers: xr_left_highlight / xr_right_highlight)
     HighlightStyle highlight_style = HighlightStyle::Ring;
     double mesh_period_m = 0.006; ///< grid spacing of the mesh highlight
     HighlightBlend highlight_blend = HighlightBlend::Plain;
@@ -115,6 +109,7 @@ struct Settings {
     Rgba focus_color{0.55f, 0.80f, 1.0f, 0.15f};  ///< faint light blue
     Rgba locked_color{0.70f, 0.90f, 1.0f, 0.22f}; ///< a little brighter and whiter than focus
     bool cross = true;
+    Rgba cross_color{0.16f, 1.0f, 0.16f, 1.0f}; ///< gaze cross
     bool info_window = true; ///< label / value / lock countdown window (moves into VR)
     double cross_surface_offset_m = 0.01; ///< cross hovers this far in front of the hit surface
     double cross_default_distance_m = 0.7;
@@ -128,8 +123,13 @@ struct Settings {
     bool xr_pointers = true;
     /// A cross where each controller's laser meets the cockpit (X-Plane draws its own laser dot).
     bool xr_cross = false;
-    HandAxis axis_left_turn, axis_left_turn2;   ///< drive vrknob/left/cw|ccw, cw2|ccw2
-    HandAxis axis_right_turn, axis_right_turn2; ///< drive vrknob/right/cw|ccw, cw2|ccw2
+    // Per controller: highlight of its control, cross/laser colour, VRKnob's own laser (from the
+    // controller to where it points), thumbstick axes (same defaults as the joystick axes).
+    bool xr_left_highlight = false, xr_right_highlight = false;
+    Rgba xr_left_color{0.55f, 0.80f, 1.0f, 1.0f}, xr_right_color{0.55f, 0.80f, 1.0f, 1.0f}; ///< light blue
+    bool xr_left_laser = false, xr_right_laser = false;
+    AxisSettings axis_left_turn, axis_left_turn2;   ///< drive vrknob/left/cw|ccw, cw2|ccw2
+    AxisSettings axis_right_turn, axis_right_turn2; ///< drive vrknob/right/cw|ccw, cw2|ccw2
 };
 
 /// Sets the encoder fields of `s` to the preset's values (and records the preset).

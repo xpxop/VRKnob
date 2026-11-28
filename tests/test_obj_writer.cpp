@@ -4,6 +4,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <cmath>
 
 using namespace vrknob;
 
@@ -116,4 +117,27 @@ TEST_CASE("mesh highlight: grid texture and per-triangle grid UVs") {
     auto err = parse_obj8(text, o);
     REQUIRE_MESSAGE(!err, (err ? err->message : ""));
     CHECK(text.find("0.012000 0.000000 0.000000 0.0000 0.0000 1.0000 2.0000 0.0000") != std::string::npos);
+}
+
+TEST_CASE("laser: length variants end at or just before the hit, beam along -z") {
+    CHECK(LaserSizes::variant(0.01) == 0);
+    CHECK(LaserSizes::variant(100.0) == LaserSizes::kCount - 1);
+    CHECK(LaserSizes::length(LaserSizes::kCount - 1) > 2.9);
+    for (int k = 0; k < LaserSizes::kCount; ++k) CHECK(LaserSizes::variant(LaserSizes::length(k)) == k);
+    for (double d : {0.07, 0.33, 0.61, 1.7}) {
+        const double len = LaserSizes::length(LaserSizes::variant(d));
+        CHECK(len <= d + 1e-9);
+        CHECK(len > d / LaserSizes::kStep);
+    }
+    const auto beam = make_beam(0.5, 0.002);
+    REQUIRE(beam.size() == 4);
+    for (const auto& t : beam)
+        for (const Vec3& p : {t.a, t.b, t.c}) {
+            CHECK(p.z <= 0.0);
+            CHECK(p.z >= -0.5);
+            CHECK(std::abs(p.x) <= 0.001 + 1e-12);
+            CHECK(std::abs(p.y) <= 0.001 + 1e-12);
+        }
+    const std::string obj = make_obj8_variants(LaserSizes::make(palette_uv(3)), "palette.png", "vrknob/overlay/variant");
+    CHECK(obj.find("e-0") == std::string::npos); // fixed-point numbers only
 }
