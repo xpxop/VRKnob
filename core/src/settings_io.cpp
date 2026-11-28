@@ -90,6 +90,25 @@ Field axis(AxisSettings Settings::* m) {
             }};
 }
 
+Field hand_axis(HandAxis Settings::* m) {
+    return {[m](const Settings& s) {
+                ordered_json j;
+                j["index"] = (s.*m).index;
+                j["invert"] = (s.*m).invert;
+                return j;
+            },
+            [m](const ordered_json& j, Settings& s) -> std::string {
+                if (!j.is_object()) return "must be an object {index, invert}";
+                HandAxis& a = s.*m;
+                for (const auto& [k, v] : j.items()) {
+                    if (k == "index" && v.is_number_integer()) a.index = v.get<int>();
+                    else if (k == "invert" && v.is_boolean()) a.invert = v.get<bool>();
+                    else if (!k.starts_with("_")) return "unknown or wrong-typed key \"" + k + "\"";
+                }
+                return {};
+            }};
+}
+
 const std::vector<std::pair<const char*, Field>>& fields() {
     static const std::vector<std::pair<const char*, Field>> f{
         {"enabled", plain(&Settings::enabled)},
@@ -139,6 +158,11 @@ const std::vector<std::pair<const char*, Field>>& fields() {
         {"cross_default_distance_m", plain(&Settings::cross_default_distance_m)},
         {"xr_layer", plain(&Settings::xr_layer)},
         {"xr_pointers", plain(&Settings::xr_pointers)},
+        {"xr_cross", plain(&Settings::xr_cross)},
+        {"axis_left_turn", hand_axis(&Settings::axis_left_turn)},
+        {"axis_left_turn2", hand_axis(&Settings::axis_left_turn2)},
+        {"axis_right_turn", hand_axis(&Settings::axis_right_turn)},
+        {"axis_right_turn2", hand_axis(&Settings::axis_right_turn2)},
     };
     return f;
 }

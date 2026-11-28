@@ -107,6 +107,30 @@ void axis(std::vector<SettingRow>& rows, const char* key, const char* group, con
         &AxisSettings::expo);
 }
 
+/// A controller thumbstick axis: learn, number, invert (deadzone, rate, expo: the Axis page).
+void hand_axis(std::vector<SettingRow>& rows, const char* key, const char* group, const char* what,
+               HandAxis Settings::* m, const char* learn_command) {
+    const std::string k = key, w = what;
+    SettingRow learn;
+    learn.key = k + ".learn", learn.group = group, learn.label = "Stick axis " + w;
+    learn.help = "Click, then push the thumbstick fully to one side within 10 s (deadzone, speed: Axis page).";
+    learn.kind = RowKind::Command, learn.command = learn_command;
+    rows.push_back(std::move(learn));
+    SettingRow index;
+    index.key = k + ".index", index.group = group, index.label = "  axis number";
+    index.help = "Index into sim/joystick/joystick_axis_values; -1 = off.";
+    index.kind = RowKind::Number, index.step = 1, index.min = -1, index.max = 199;
+    index.get = [m](const Settings& s) { return static_cast<double>((s.*m).index); };
+    index.set = [m](Settings& s, double v) { (s.*m).index = static_cast<int>(v); };
+    rows.push_back(std::move(index));
+    SettingRow inv;
+    inv.key = k + ".invert", inv.group = group, inv.label = "  invert", inv.help = "Swap the directions of the axis.";
+    inv.kind = RowKind::Bool, inv.step = 1, inv.min = 0, inv.max = 1;
+    inv.get = [m](const Settings& s) { return (s.*m).invert ? 1.0 : 0.0; };
+    inv.set = [m](Settings& s, double v) { (s.*m).invert = v != 0; };
+    rows.push_back(std::move(inv));
+}
+
 std::vector<SettingRow> make_rows() {
     std::vector<SettingRow> r;
     const char* T = "Targeting";
@@ -184,9 +208,17 @@ std::vector<SettingRow> make_rows() {
     r.push_back(boolean("xr_layer", V, "OpenXR layer (restart)",
                         "Loads VRKnob's OpenXR layer for the controller poses; takes effect at the next X-Plane start.",
                         &Settings::xr_layer));
-    r.push_back(boolean("xr_pointers", V, "Controller pointers",
-                        "A cross where each VR controller points; the log names what it points at.",
+    r.push_back(boolean("xr_pointers", V, "Controller targeting",
+                        "Each controller's laser picks a control for that hand's inputs (vrknob/left/*, right/*).",
                         &Settings::xr_pointers));
+    r.push_back(boolean("xr_cross", V, "Controller crosses",
+                        "A cross where each laser meets the cockpit (X-Plane shows its own laser dot).",
+                        &Settings::xr_cross));
+    hand_axis(r, "axis_left_turn", V, "left cw/ccw", &Settings::axis_left_turn, "vrknob/left/axis_learn_turn");
+    hand_axis(r, "axis_left_turn2", V, "left cw2/ccw2", &Settings::axis_left_turn2, "vrknob/left/axis_learn_turn2");
+    hand_axis(r, "axis_right_turn", V, "right cw/ccw", &Settings::axis_right_turn, "vrknob/right/axis_learn_turn");
+    hand_axis(r, "axis_right_turn2", V, "right cw2/ccw2", &Settings::axis_right_turn2,
+              "vrknob/right/axis_learn_turn2");
 
     const char* E = "Encoder";
     r.push_back(choice("encoder_preset", E, "Preset", "Sets all values below; default or the TCA Boeing AP knob.",

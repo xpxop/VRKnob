@@ -11,9 +11,17 @@ void LockStateMachine::lock(double now, int control, int part) {
     push_held_ = false;
 }
 
+bool LockStateMachine::enabled() const {
+    return kind_ == LockKind::Controller ? settings_->xr_pointers : settings_->enabled;
+}
+
+bool LockStateMachine::push_to_lock() const {
+    return kind_ == LockKind::Gaze && settings_->mode == TargetingMode::PushToLock;
+}
+
 int LockStateMachine::input(double now, int focus, int focus_part, bool holding) {
-    if (!settings_->enabled) return -1;
-    const bool push_to_lock = settings_->mode == TargetingMode::PushToLock;
+    if (!enabled()) return -1;
+    const bool push_to_lock = this->push_to_lock();
     if (push_to_lock && holding) {
         // Targeting is running: the input goes to what the user looks at right now.
         if (focus < 0) return -1;
@@ -35,7 +43,7 @@ void LockStateMachine::push_held(double now, bool held) {
 void LockStateMachine::hold_pressed() { unlock(); }
 
 bool LockStateMachine::hold_released(double now, int focus, int focus_part) {
-    if (!settings_->enabled || settings_->mode != TargetingMode::PushToLock || focus < 0) return false;
+    if (!enabled() || !push_to_lock() || focus < 0) return false;
     if (control_ != focus) lock(now, focus, focus_part);
     last_input_ = now;
     return true;
@@ -43,7 +51,7 @@ bool LockStateMachine::hold_released(double now, int focus, int focus_part) {
 
 bool LockStateMachine::tick(double now) {
     if (control_ < 0 || push_held_) return false;
-    if (!settings_->enabled || now - last_input_ >= settings_->lock_timeout_s) {
+    if (!enabled() || now - last_input_ >= settings_->lock_timeout_s) {
         unlock();
         return true;
     }

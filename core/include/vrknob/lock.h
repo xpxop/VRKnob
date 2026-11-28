@@ -10,14 +10,19 @@
 // Push-to-lock mode:
 //   holding vrknob/hold drops any lock and targets with the gaze; releasing locks the focused
 //   control. Input while holding locks the focus at once. Input without a lock is ignored.
+// VR controller pointers (LockKind::Controller) always work like always-on mode and follow
+// `xr_pointers` instead of `enabled` / `mode`: pointing with a laser is deliberate.
 
 #include "vrknob/settings.h"
 
 namespace vrknob {
 
+enum class LockKind { Gaze, Controller };
+
 class LockStateMachine {
 public:
-    explicit LockStateMachine(const Settings& settings) : settings_(&settings) {}
+    explicit LockStateMachine(const Settings& settings, LockKind kind = LockKind::Gaze)
+        : settings_(&settings), kind_(kind) {}
 
     /// An input arrives. `focus`/`focus_part` = current gaze result (-1 = nothing) and
     /// `holding` = vrknob/hold is down. Returns the control that receives the input, or -1.
@@ -41,8 +46,11 @@ public:
 
 private:
     void lock(double now, int control, int part);
+    [[nodiscard]] bool enabled() const;
+    [[nodiscard]] bool push_to_lock() const;
 
     const Settings* settings_;
+    LockKind kind_;
     int control_ = -1;
     int gazed_part_ = -1;
     double last_input_ = 0;

@@ -13,12 +13,12 @@
 | 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ✅ done: M2a–M2e; Zibo 737 stress test passed (buttons, axis input, example profile, `zibo_smoke.txt` 15/15) |
 | 6 | Milestone 5: M5a settings window, M5b control editor, M5d distribution (M5c sound dropped) | ✅ M5a, M5b (editor, list, ignore/activate all, groups), M5d (release zip, version, community profiles); MIT licence; on GitHub (xpxop/VRKnob); **release v1.0.2** (tag + GitHub release; v1.0.1 before) |
 | 6b | Plugin-driven cockpits (ToLiss A321): added controls, dataref_values, scene refresh, diagnostics snapshot | ✅ done: tested in VR (added controls, rename, paste, static_datarefs for the ToLiss panels); profiles carry the aircraft identity (1.0.2) |
-| 7 | M6 VR controller pointing + M3 eye tracking via VRKnob's OpenXR layer (branch `openxr`) | ▶ Step 1 ✅ verified in VR (layer loads, X-Plane's controllers unaffected, crosses exactly at X-Plane's laser); Step 2 (per-hand targeting) next |
+| 7 | M6 VR controller pointing + M3 eye tracking via VRKnob's OpenXR layer (branch `openxr`) | ▶ Step 1 ✅ verified in VR (layer loads, X-Plane's controllers unaffected, crosses exactly at X-Plane's laser); Step 2 (per-hand targeting) built, sim test pending |
 | 7+ | M4 MSFS | ⏸ |
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
-0. **Claude:** branch `openxr`, Step 2: per-hand targeting (§8 M6, Path B step 2).
+0. **User:** branch `openxr`, Step 2 sim test (status log 2026-11-28, "OpenXR layer Step 2"): per-hand targeting with the Touch controllers.
 1. **User:** check 1.0.2: `Log.txt` shows `aircraft: "…" by … / …` and the loaded profile; **Plugins > VRKnob** shows a greyed `Profile: …` line; after the first edit, your own profiles (e.g. `a321.json`) contain `"aircraft"`.
 2. **User:** rerun `sim-tests/c172_smoke.txt` and `sim-tests/zibo_smoke.txt` after larger changes (regression check).
 3. **Claude:** next milestone, to be chosen with the user. **M3 (eye tracking)** starts when the user's eye-tracking headset arrives. M6 pointing (Path B) will be decided with it. First step then: a `Log.txt` with the new headset in VR, to see whether the runtime offers `XR_EXT_eye_gaze_interaction`.
@@ -907,6 +907,21 @@
   - Aim bindings went into touch, index, vive and microsoft; `ext/hand_interaction_ext`, `hp/mixed_reality_controller` and `varjo/xr-4_controller` fail with `XR_ERROR_PATH_UNSUPPORTED` for X-Plane's own bindings too (X-Plane logs "Runtime will not accept interaction profile"), so harmless.
   - 15 `XR MARK`s: rays hit the aimed knobs (heading bug, DG, OBS1, fuel pump) at 0.25–0.42 m from the hand; "no pose" for a controller lying idle.
   - Log cleanup: no `POINT … none` lines (≈ 700 POINT lines in 13 min, most of them the laser crossing gaps); the plugin's `XR layer:` line no longer repeats the truncated profile list; the layer says when a profile is unsupported by the runtime itself.
+- **2026-11-28:** **OpenXR layer Step 2: per-hand targeting** (branch `openxr`; 118 tests pass, `./build.sh all` clean; sim test pending).
+  - **Sources:** `Controller::Impl::Source` holds everything that was gaze-only: focus, ray, resolver, lock, encoder filters, held turns, pressed pushes/buttons, axis steppers, highlight/ring/cross instances. Three sources: gaze, left, right; each works on its own control at the same time. A control shown by two sources gets one highlight (the locked one wins).
+  - **Hands:** focus = what the laser points at (resolved after the moving parts are posed); `LockKind::Controller` locks are always-on (no `vrknob/hold`) and follow `xr_pointers` instead of `enabled`, so gaze targeting can be off while the hands work. A hand that loses tracking keeps its lock until the timeout.
+  - **Commands:** `vrknob/left/{cw,ccw,cw2,ccw2,push,pull,push_left,push_right}` and the same for `right` (no menu items, like the gaze inputs). Learn commands `vrknob/{left,right}/axis_learn_turn(2)` in the new submenu **Plugins > VRKnob > VR controllers** (with "Log where they point").
+  - **Settings** (VR tab): `xr_pointers` = controller targeting (default on); `xr_cross` = cross at the laser tip (new, default **off**: X-Plane draws its own laser dot); `axis_left_turn`, `axis_left_turn2`, `axis_right_turn`, `axis_right_turn2` = `{index, invert}` (`HandAxis`), deadzone/rate/expo from `axis_turn` / `axis_turn2`.
+  - **Info window:** shows the source that got the last input (else a locked one, else the gaze focus, else a hand's), e.g. `right controller: LOCKED 1.2 s`. `vrknob/edit` edits the last-used source's control.
+  - **Log:** hand lines carry the prefix `left ` / `right ` (`right FOCUS #109 …`, `right LOCK …`, `right ACT cw …`, `left AXIS turn …`); hand FOCUS lines only for controls, not gaps.
+  - **Tests:** controller lock kind (`test_lock.cpp`); settings rows/round trip cover the new keys. The per-source glue is X-Plane-only (no hand poses in sim-test scripts).
+  - **Test (user, Windows, VR, C172):**
+    1. Copy `dist/VRKnob/`. In X-Plane's joystick settings bind, e.g., right Touch A/B → `vrknob/right/cw` / `vrknob/right/ccw` (or learn the right thumbstick: **Plugins > VRKnob > VR controllers > Learn right thumbstick axis for cw/ccw**, after setting that axis to "none" in X-Plane), and a button → `vrknob/right/push`. The same for the left hand if you like.
+    2. Point the right laser at the heading bug: it lights up (focus colour). Turn: it locks (stronger colour), the heading changes, the info window says `right controller: LOCKED …`. Move the laser away while turning: it stays on the heading bug until the timeout.
+    3. Meanwhile look at the OBS knob and turn the joystick encoder (`vrknob/cw`): the gaze locks OBS while the hand keeps the heading bug.
+    4. Both hands on different knobs at the same time; a push button with `vrknob/right/push`.
+    5. X-Plane's own laser clicks / twist still work; gaze targeting off (`vrknob/toggle`) leaves the hands working.
+    6. Send `Log.txt`; say whether the hand highlights while sweeping the laser are helpful or distracting (they decide the defaults before merging).
 ---
 
 ## 1. Goal
@@ -1251,8 +1266,9 @@ Split so that **target selection is tested in the sim before anything is actuate
     - Recommended only together with M3.
   - **2026-11-28: Path B started on branch `openxr`** (user: start now, test with controllers, the eye-tracking headset is on its way). Steps:
     1. ✅ **Layer + controller rays** (verified 2026-11-28: crosses exactly at X-Plane's laser): `VRKnob_xr.dll`; enabled by environment variables from `XPluginStart` (no registry); aim poses in VIEW space → `pointer_ray()`; one cross per controller where it points; log `POINT left/right …`; `vrknob/xr_mark` logs both rays for calibration.
-    2. ▶ **Per-hand targeting:** the multi-pointer refactor (gaze, left, right), each with its own focus, lock and highlight (one colour per pointer); per-hand inputs (`vrknob/left/*`, `vrknob/right/*`, or the thumbstick axis of that hand); settings; smoke test.
+    2. ▶ **Per-hand targeting** (built 2026-11-28, sim test pending): the multi-pointer refactor (gaze, left, right), each with its own focus, lock and highlight (one colour per pointer); per-hand inputs (`vrknob/left/*`, `vrknob/right/*`, or the thumbstick axis of that hand); settings; smoke test.
     3. ⬜ **Eye gaze (M3)** when the headset arrives: `XR_EXT_eye_gaze_interaction` (VDXR offers it, see the user's Log.txt) enabled by the layer at `xrCreateInstance`, own binding for `/interaction_profiles/ext/eye_gaze_interaction`, gaze pose in VIEW space; 1€ filter; gaze source setting (head / eyes).
+    - **Before merging into master:** decide the defaults of `xr_layer` and `xr_pointers` (with `xr_pointers` on, a hand's highlight follows its laser over the panel even for users who never bind `vrknob/left|right/*`); README text without "test version"; release.
   - **Path C, without a ray (fallback):** the Touch thumbsticks/buttons, if bindable, drive the gaze-selected control.
     - That's already possible today by binding them to `vrknob/*`; no new code beyond docs.
 - **M5, polish** (plan 2026-11-15 in the status log; M5a ✅, M5b ✅ + control list ▶ built): a settings file + UI for everything in `vrknob::Settings` (enable, mode, timeout, colours, highlight/cross on-off, concentric primary, moving parts occlude, cone, global smoothing/acceleration/repeat defaults, …), a profile editor (perhaps in the VR window: "invert this knob", "ignore this control"), sounds, community profiles, CI, macOS build.

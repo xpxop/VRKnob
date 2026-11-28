@@ -66,3 +66,23 @@ TEST_CASE("lock: disabled ignores input and drops a lock") {
     CHECK(m.tick(0.2));
     CHECK_FALSE(m.locked());
 }
+
+TEST_CASE("lock, controller kind: always-on, follows xr_pointers instead of enabled/mode") {
+    Settings s;
+    s.mode = TargetingMode::PushToLock;
+    s.enabled = false; // gaze targeting off: the controllers still work
+    LockStateMachine m(s, LockKind::Controller);
+    CHECK(m.input(0.0, 4, 1, false) == 4); // locks without vrknob/hold
+    CHECK(m.gazed_part() == 1);
+    CHECK_FALSE(m.hold_released(0.5, 6, -1)); // hold is a gaze thing
+    CHECK(m.control() == 4);
+    CHECK(m.tick(1.5));
+
+    s.xr_pointers = false;
+    CHECK(m.input(2.0, 4, -1, false) == -1);
+    s.xr_pointers = true;
+    CHECK(m.input(2.1, 4, -1, false) == 4);
+    s.xr_pointers = false;
+    CHECK(m.tick(2.2)); // switched off: the lock is dropped
+    CHECK_FALSE(m.locked());
+}

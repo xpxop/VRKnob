@@ -37,6 +37,12 @@ struct AxisSettings {
     double expo = 0.0;         ///< 0 = linear, 1 = cubic (finer near the centre)
 };
 
+/// A VR controller thumbstick axis. Deadzone, rate and expo come from `axis_turn` / `axis_turn2`.
+struct HandAxis {
+    int index = -1; ///< index into sim/joystick/joystick_axis_values, -1 = off
+    bool invert = false;
+};
+
 enum class TargetingMode {
     Always,     ///< gaze targeting runs whenever the feature is enabled
     PushToLock, ///< targeting only while vrknob/hold is held; release locks the focused control
@@ -117,8 +123,13 @@ struct Settings {
     /// Load VRKnob's OpenXR layer for controller poses (read at X-Plane start only: the plugin sets
     /// the OpenXR loader's environment before X-Plane creates its OpenXR instance).
     bool xr_layer = true;
-    /// Show a cross where each VR controller points (and log what it points at).
+    /// Controller targeting: the control each VR controller points at gets a highlight and takes
+    /// that hand's inputs (vrknob/left/*, vrknob/right/*, the hand axes below).
     bool xr_pointers = true;
+    /// A cross where each controller's laser meets the cockpit (X-Plane draws its own laser dot).
+    bool xr_cross = false;
+    HandAxis axis_left_turn, axis_left_turn2;   ///< drive vrknob/left/cw|ccw, cw2|ccw2
+    HandAxis axis_right_turn, axis_right_turn2; ///< drive vrknob/right/cw|ccw, cw2|ccw2
 };
 
 /// Sets the encoder fields of `s` to the preset's values (and records the preset).
