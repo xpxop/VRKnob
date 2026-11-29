@@ -13,7 +13,7 @@ Look at a cockpit control in VR, turn a joystick encoder, and the plugin drives 
 
 ## Test setup
 - **Dev:** Linux (Ubuntu 24.04). Claude can't run X-Plane.
-- **Test:** the user runs Windows 11 with X-Plane 12.4.3 (Vulkan) at `C:\X-Plane 12`. VR goes through Virtual Desktop (VDXR OpenXR runtime) with Oculus Touch controllers. Input comes from the existing joysticks; their encoders show up as button presses and get bound to `vrknob/*` commands.
+- **Test:** the user runs Windows 11 with X-Plane 12.4.4 (Vulkan; 12.4.3 before) at `C:\X-Plane 12`. VR goes through Virtual Desktop (VDXR OpenXR runtime) with Oculus Touch controllers. Input comes from the existing joysticks; their encoders show up as button presses and get bound to `vrknob/*` commands.
 - **Install:** copy `dist/VRKnob/` to `C:\X-Plane 12\Resources\plugins\VRKnob\`.
 - **Test aircraft:** Laminar Cessna 172 SP (a copy is in `xp12_files/Cessna 172 SP/`). Stress test in M2e: the Zibo mod 737-800 (files will arrive in `xp12_files/`).
 - **Runtime files in the plugin folder:**

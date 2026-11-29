@@ -17,7 +17,7 @@ elsewhere while turning.
 
 ## Requirements
 
-- X-Plane 12 (tested with 12.4.3, Vulkan), Windows or Linux x64.
+- X-Plane 12 (tested with 12.4.3 and 12.4.4, Vulkan), Windows or Linux x64.
 - Something that sends button presses when turned: encoders on a joystick, throttle or button box
   (a joystick axis also works), and/or VR controllers.
 - VR controllers: Windows and an OpenXR runtime. Tested with Meta Quest Touch controllers through
