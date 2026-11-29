@@ -28,7 +28,7 @@ if [[ -d dist/VRKnob ]]; then
   mkdir -p dist/VRKnob/profiles/community
   cp profiles/README.md dist/VRKnob/profiles/
   cp profiles/community/*.json profiles/community/README.md dist/VRKnob/profiles/community/
-  cp README.md THIRD_PARTY_NOTICES.txt LICENSE dist/VRKnob/
+  cp README.md CHANGELOG.md THIRD_PARTY_NOTICES.txt LICENSE dist/VRKnob/
   echo
   echo "Staged plugin (copy this folder to X-Plane 12/Resources/plugins/):"
   find dist/VRKnob -type f | sort
@@ -49,7 +49,7 @@ if [[ "$what" == release ]]; then
   cp dist/VRKnob/openxr/VRKnob_xr.dll dist/VRKnob/openxr/XR_APILAYER_VRKNOB_input.json "$stage/openxr/"
   cp profiles/README.md "$stage/profiles/"
   cp profiles/community/*.json profiles/community/README.md "$stage/profiles/community/"
-  cp README.md THIRD_PARTY_NOTICES.txt "$stage/"
+  cp README.md CHANGELOG.md THIRD_PARTY_NOTICES.txt "$stage/"
   [[ -f LICENSE ]] && cp LICENSE "$stage/"
   zip="VRKnob-$version.zip"
   rm -f "dist/$zip" "dist/VRKnob-$version-symbols.zip"

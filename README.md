@@ -11,21 +11,28 @@ elsewhere while turning.
   manipulators, so no per-aircraft setup is needed.
 - Optional per-aircraft profiles fix the details: swap inner/outer knobs, invert, step sizes, custom
   commands, controls to ignore. Edit them in the sim with the VR laser or the mouse.
+- VR controllers (Windows): point at a knob, hold the grip, and turn it with the thumbstick; the
+  controller ticks like a detent. Each hand and your gaze can work different controls at once.
 - Works in VR and on the desktop (there the view direction takes the place of the head).
 
 ## Requirements
 
 - X-Plane 12 (tested with 12.4.3, Vulkan), Windows or Linux x64.
 - Something that sends button presses when turned: encoders on a joystick, throttle or button box
-  (a joystick axis also works).
+  (a joystick axis also works), and/or VR controllers.
+- VR controllers: Windows and an OpenXR runtime. Tested with Meta Quest Touch controllers through
+  Virtual Desktop.
 
 ## Installation
 
-1. Unzip and copy the `VRKnob` folder to `X-Plane 12/Resources/plugins/`.
+1. Unzip and copy the `VRKnob` folder to `X-Plane 12/Resources/plugins/`. Keep its subfolders
+   together: `openxr/` holds VRKnob's OpenXR layer for the VR controllers.
 2. Start X-Plane. **Plugins > VRKnob** appears; the bottom line of that menu shows the version.
 
 **Updating:** copy the new `VRKnob` folder over the old one. Your settings (`settings.json`) and your
-own profiles (`profiles/<aircraft>.json`) are not part of the download and stay as they are.
+own profiles (`profiles/<aircraft>.json`) are not part of the download and stay as they are. New
+settings start with their defaults; settings you already have keep your values
+(`settings.defaults.json` lists every setting with its default). What changed: `CHANGELOG.md`.
 
 ## First steps
 
@@ -47,13 +54,14 @@ In **Settings > Joystick**, bind your encoders and buttons to the VRKnob command
 | `vrknob/snapshot` | write a diagnostics snapshot for a bug report |
 
 Then look at a knob: a light blue highlight shows what VRKnob would drive, and a small green cross
-shows where you look. Turn your encoder.
+shows where you look. Turn your encoder. An info window with the control's name, values and the lock
+countdown can be switched on in **Settings > Display**.
 
 ### VR controllers
 
 VRKnob knows where each VR controller points (Windows; its own OpenXR layer in `VRKnob/openxr/`,
-loaded by the plugin for X-Plane only). Each hand works the control it points at, while your gaze
-keeps working with your joystick encoders.
+loaded by the plugin for X-Plane only; **Settings > VR > OpenXR layer** switches it off). Each hand
+works the control it points at, while your gaze keeps working with your joystick encoders.
 
 **Hold the grip**, and that controller's buttons and thumbstick work VRKnob instead of X-Plane:
 

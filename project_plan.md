@@ -2,7 +2,7 @@
 
 > **Living document.** Claude updates the status sections whenever a step finishes, a test result comes in, or the plan changes, and tells the user each time. Working rules and build commands are in `CLAUDE.md`.
 
-## Status at a glance (last updated 2026-11-29, version 1.0.2 released; VR controllers via the OpenXR layer on branch `openxr`)
+## Status at a glance (last updated 2026-11-29, **version 1.1.0 released**: VR controllers via the OpenXR layer)
 
 | Step | What | State |
 | --- | --- | --- |
@@ -13,12 +13,12 @@
 | 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ✅ done: M2a–M2e; Zibo 737 stress test passed (buttons, axis input, example profile, `zibo_smoke.txt` 15/15) |
 | 6 | Milestone 5: M5a settings window, M5b control editor, M5d distribution (M5c sound dropped) | ✅ M5a, M5b (editor, list, ignore/activate all, groups), M5d (release zip, version, community profiles); MIT licence; on GitHub (xpxop/VRKnob); **release v1.0.2** (tag + GitHub release; v1.0.1 before) |
 | 6b | Plugin-driven cockpits (ToLiss A321): added controls, dataref_values, scene refresh, diagnostics snapshot | ✅ done: tested in VR (added controls, rename, paste, static_datarefs for the ToLiss panels); profiles carry the aircraft identity (1.0.2) |
-| 7 | M6 VR controllers + M3 eye tracking via VRKnob's OpenXR layer (branch `openxr`) | ✅ M6 controllers verified in VR (pointing, per-hand locks, buttons/stick via the layer while the grip is held, vibration, touch mode); cleanup and VR re-entry fix verified; ⬜ M3 eye gaze when the headset arrives |
+| 7 | M6 VR controllers + M3 eye tracking via VRKnob's OpenXR layer | ✅ M6 controllers verified in VR (pointing, per-hand locks, buttons/stick via the layer while the grip is held, vibration, touch mode); cleanup and VR re-entry fix verified; merged into master, **release v1.1.0**; ⬜ M3 eye gaze when the headset arrives |
 | 7+ | M4 MSFS | ⏸ |
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
-0. **User:** donation service and link (README, `FUNDING.yml`); then, on request, merge `openxr` into master with version bump, changelog and release.
+0. **User:** donation service and link (README "Support" section, `.github/FUNDING.yml`; recommended: GitHub Sponsors, Ko-fi for people without a GitHub account).
 1. **Later:** M3 eye tracking when the headset arrives (X-Plane already enables `XR_EXT_eye_gaze_interaction`); other controller types' buttons (§8 M6, "Other controllers") before a public release, if wanted.
 
 ### Status log
@@ -894,6 +894,7 @@
 - **2026-11-29:** **Cleanup round** (pure refactor, no behaviour change; 130 tests pass, `./build.sh all` clean; sim regression test pending): `XrHands` (`xplane/src/xr_hands.*`) holds the layer state, mapping upload, claimed presses and vibration; `Source` in `xplane/src/source.h`; mapping helpers and `ClaimedPresses` in core (`xr_mapping.h`, tests); the layer split into `layer_state.h` / `layer.cpp` (poses, loader) / `layer_input.cpp` (buttons); settings helpers for joystick axes and stick directions share one implementation; README VR section rewritten as one feature; this status log condensed.
 - **2026-11-29:** **Cleanup verified in VR** (user: everything works) and **smoke test 12/12** (`xp12_files/Log_smoke.txt`). **Bug found: VR can't be entered a second time** without X-Plane's "reinit OpenXR" (`Log.txt`: `OpenXR error -47 - XR_ERROR_ACTIONSETS_ALREADY_ATTACHED`, "Could not initialize HMD"). Cause: X-Plane keeps its instance on VR exit and re-suggests its bindings for the next session; the layer's action set, attached to the old session, was still alive, and VDXR refuses bindings while an attached set exists. **Fix:** the layer destroys its action set after each session and creates a fresh one (`renew_action_set()`); it logs `app action set … created/destroyed (n alive)` to confirm X-Plane's side. Fake runtime now enforces the rule; new test with two sessions in one instance (fails without the fix). `XR buttons:` log line only when a hand is switched on/off. 131 tests pass, `./build.sh all` clean. **Test (user):** enter VR, exit, enter again (no reinit), controllers work; exit/enter a third time; send `VRKnob_xr.log`.
 - **2026-11-29:** **VR re-entry fix verified** (user; `xp12_files/VRKnob_xr.log`, `Log.txt`): VR entered four times in one X-Plane run without "reinit", controllers working. The layer log confirms the cause: on every VR exit X-Plane destroys its action set (`app action set destroyed (0 alive)`) and creates a new one for the next session; the layer's set is renewed in between. On the fourth, very quick re-entry X-Plane logged three `XR_ERROR_TIME_INVALID` (its `vr_hardware_openxr.cpp:1503`, during `rebuild_teleport_matrix`, before `xrBeginSession`), then the session started normally; the layer doesn't touch that call path (it only adds to `xrWaitFrame` once frames run), so this is X-Plane's own and harmless.
+- **2026-11-29:** **Release 1.1.0** (user request): README (VR controllers in intro, requirements, installation with `openxr/`, updating note, info window), new `CHANGELOG.md` (also in the release zip), branch `openxr` merged into master, version 1.1.0, tag `v1.1.0`, GitHub release with both zips.
 
 ---
 
