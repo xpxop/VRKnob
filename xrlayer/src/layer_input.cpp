@@ -72,6 +72,28 @@ XrResult XRAPI_CALL hook_CreateAction(XrActionSet set, const XrActionCreateInfo*
     return r;
 }
 
+XrResult XRAPI_CALL hook_CreateActionSet(XrInstance instance, const XrActionSetCreateInfo* ci, XrActionSet* set) {
+    Layer& l = L();
+    const XrResult r = l.next_CreateActionSet(instance, ci, set);
+    if (XR_SUCCEEDED(r)) {
+        std::lock_guard lk(l.mu);
+        ++l.app_sets;
+        note_locked(false, "app action set %s created (%d alive)", ci ? ci->actionSetName : "?", l.app_sets);
+    }
+    return r;
+}
+
+XrResult XRAPI_CALL hook_DestroyActionSet(XrActionSet set) {
+    Layer& l = L();
+    const XrResult r = l.next_DestroyActionSet(set);
+    if (XR_SUCCEEDED(r)) {
+        std::lock_guard lk(l.mu);
+        l.app_sets = std::max(0, l.app_sets - 1);
+        note_locked(false, "app action set destroyed (%d alive)", l.app_sets);
+    }
+    return r;
+}
+
 XrResult XRAPI_CALL hook_PollEvent(XrInstance instance, XrEventDataBuffer* ev) {
     Layer& l = L();
     const XrResult r = l.next_PollEvent(instance, ev);

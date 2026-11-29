@@ -46,6 +46,9 @@ struct Fake {
         XrDuration duration;
     };
     std::vector<Haptic> haptics;
+    // Like VDXR: bindings can't be suggested while an action set that was attached is still alive.
+    std::vector<XrActionSet> attached;
+    int sets_destroyed = 0;
 };
 Fake g;
 
@@ -64,6 +67,7 @@ XrResult XRAPI_CALL f_PathToString(XrInstance, XrPath p, uint32_t cap, uint32_t*
     return XR_SUCCESS;
 }
 XrResult XRAPI_CALL f_Suggest(XrInstance, const XrInteractionProfileSuggestedBinding* s) {
+    if (!g.attached.empty()) return XR_ERROR_ACTIONSETS_ALREADY_ATTACHED;
     if (g.reject_extra_bindings && s->countSuggestedBindings > 1) return XR_ERROR_PATH_UNSUPPORTED;
     g.suggested[g.names[s->interactionProfile]] = s->countSuggestedBindings;
     g.bindings[g.names[s->interactionProfile]].assign(s->suggestedBindings,
@@ -119,6 +123,12 @@ XrResult XRAPI_CALL f_PollEvent(XrInstance, XrEventDataBuffer*) { return XR_EVEN
 XrResult XRAPI_CALL f_Attach(XrSession, const XrSessionActionSetsAttachInfo* a) {
     if (g.reject_extra_sets && a->countActionSets > 1) return XR_ERROR_VALIDATION_FAILURE;
     g.attached_sets = a->countActionSets;
+    g.attached.insert(g.attached.end(), a->actionSets, a->actionSets + a->countActionSets);
+    return XR_SUCCESS;
+}
+XrResult XRAPI_CALL f_DestroyActionSet(XrActionSet set) {
+    ++g.sets_destroyed;
+    std::erase(g.attached, set);
     return XR_SUCCESS;
 }
 XrResult XRAPI_CALL f_Sync(XrSession, const XrActionsSyncInfo* s) {
@@ -183,6 +193,7 @@ XrResult XRAPI_CALL f_gipa(XrInstance, const char* name, PFN_xrVoidFunction* fn)
         {"xrSyncActions", reinterpret_cast<PFN_xrVoidFunction>(&f_Sync)},
         {"xrWaitFrame", reinterpret_cast<PFN_xrVoidFunction>(&f_WaitFrame)},
         {"xrCreateActionSet", reinterpret_cast<PFN_xrVoidFunction>(&f_CreateActionSet)},
+        {"xrDestroyActionSet", reinterpret_cast<PFN_xrVoidFunction>(&f_DestroyActionSet)},
         {"xrCreateAction", reinterpret_cast<PFN_xrVoidFunction>(&f_CreateAction)},
         {"xrCreateActionSpace", reinterpret_cast<PFN_xrVoidFunction>(&f_CreateActionSpace)},
         {"xrCreateReferenceSpace", reinterpret_cast<PFN_xrVoidFunction>(&f_CreateReferenceSpace)},
@@ -583,6 +594,53 @@ TEST_CASE("xr layer (fake runtime): controller buttons are VRKnob's while the gr
     frame();
     CHECK(app_float(grab, hands[1]) == doctest::Approx(1.0f));
     end(layer, inst, session);
+}
+
+TEST_CASE("xr layer (fake runtime): VR left and entered again in the same instance") {
+    // X-Plane keeps its OpenXR instance when VR is left: new action set, new bindings, new session.
+    setenv("VRKNOB_XR_ANY_PROCESS", "1", 1);
+    g = Fake{};
+    LoadedLayer layer;
+    const XrInstance inst = layer.create_instance();
+    const auto create_set = layer.fn<PFN_xrCreateActionSet>(inst, "xrCreateActionSet");
+    const auto destroy_set = layer.fn<PFN_xrDestroyActionSet>(inst, "xrDestroyActionSet");
+    const auto suggest = layer.fn<PFN_xrSuggestInteractionProfileBindings>(inst, "xrSuggestInteractionProfileBindings");
+    const auto attach = layer.fn<PFN_xrAttachSessionActionSets>(inst, "xrAttachSessionActionSets");
+    const auto destroy_session = layer.fn<PFN_xrDestroySession>(inst, "xrDestroySession");
+    XrPath profile = 0, binding = 0;
+    f_StringToPath(inst, "/interaction_profiles/oculus/touch_controller", &profile);
+    f_StringToPath(inst, "/user/hand/right/input/trigger/value", &binding);
+    for (int round = 0; round < 2; ++round) {
+        CAPTURE(round);
+        XrActionSetCreateInfo ci{};
+        ci.type = XR_TYPE_ACTION_SET_CREATE_INFO;
+        std::strcpy(ci.actionSetName, "xplane");
+        XrActionSet app_set = XR_NULL_HANDLE;
+        REQUIRE(create_set(inst, &ci, &app_set) == XR_SUCCESS);
+        const XrActionSuggestedBinding b{new_handle<XrAction>(), binding};
+        XrInteractionProfileSuggestedBinding sb{};
+        sb.type = XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING;
+        sb.interactionProfile = profile;
+        sb.countSuggestedBindings = 1;
+        sb.suggestedBindings = &b;
+        CHECK(suggest(inst, &sb) == XR_SUCCESS); // round 1 failed with ALREADY_ATTACHED before the fix
+        CHECK(g.suggested["/interaction_profiles/oculus/touch_controller"] == 1 + 2 + 14);
+        const XrSession session = new_handle<XrSession>();
+        XrSessionActionSetsAttachInfo ai{};
+        ai.type = XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO;
+        ai.countActionSets = 1;
+        ai.actionSets = &app_set;
+        CHECK(attach(session, &ai) == XR_SUCCESS);
+        CHECK(g.attached_sets == 2);
+        CHECK((layer.state().flags & kXrAttached));
+        // VR left: X-Plane ends the session and destroys its action set.
+        CHECK(destroy_session(session) == XR_SUCCESS);
+        CHECK(destroy_set(app_set) == XR_SUCCESS);
+        CHECK(g.attached.empty()); // the layer's old set is gone too
+        CHECK_FALSE((layer.state().flags & kXrDisabled));
+    }
+    CHECK(g.sets_destroyed == 4); // two of X-Plane's, two of the layer's
+    CHECK(layer.fn<PFN_xrDestroyInstance>(inst, "xrDestroyInstance")(inst) == XR_SUCCESS);
 }
 
 TEST_CASE("xr layer (fake runtime): other processes get a pure pass-through") {

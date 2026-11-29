@@ -109,6 +109,68 @@ void disable(const char* why, XrResult r) {
                 static_cast<int>(r));
 }
 
+/// The own action set with the aim pose action and the controller input actions. Created at
+/// instance creation and again after every session: an action set that was attached to a session
+/// stays "attached" for the runtime, and VDXR then refuses the app's bindings for its next session
+/// (XR_ERROR_ACTIONSETS_ALREADY_ATTACHED; X-Plane keeps its instance when VR is left and entered again).
+bool create_action_set(XrInstance instance) {
+    Layer& l = L();
+    XrActionSetCreateInfo ci{};
+    ci.type = XR_TYPE_ACTION_SET_CREATE_INFO;
+    copy_text(ci.actionSetName, sizeof ci.actionSetName, "vrknob_input");
+    copy_text(ci.localizedActionSetName, sizeof ci.localizedActionSetName, "VRKnob input");
+    XrActionSet set = XR_NULL_HANDLE;
+    if (XR_FAILED(l.next_CreateActionSet(instance, &ci, &set))) return false;
+    XrActionCreateInfo ai{};
+    ai.type = XR_TYPE_ACTION_CREATE_INFO;
+    ai.actionType = XR_ACTION_TYPE_POSE_INPUT;
+    copy_text(ai.actionName, sizeof ai.actionName, "aim_pose");
+    copy_text(ai.localizedActionName, sizeof ai.localizedActionName, "VRKnob pointer");
+    ai.countSubactionPaths = 2;
+    ai.subactionPaths = l.hand;
+    XrAction aim = XR_NULL_HANDLE;
+    if (XR_FAILED(l.next_CreateAction(set, &ai, &aim))) {
+        l.next_DestroyActionSet(set);
+        return false;
+    }
+    {
+        std::lock_guard lk(l.mu);
+        l.set = set;
+        l.aim = aim;
+    }
+    setup_inputs(instance, l.input_fns);
+    return true;
+}
+
+/// After a session: the old action set (and its actions) go, a fresh one for the next session.
+void renew_action_set() {
+    Layer& l = L();
+    XrActionSet old;
+    {
+        std::lock_guard lk(l.mu);
+        old = l.set;
+        l.set = XR_NULL_HANDLE;
+        l.aim = l.in_stick = l.haptic = XR_NULL_HANDLE;
+        for (auto& a : l.in_bool) a = XR_NULL_HANDLE;
+        l.suggested = l.inputs_bound = false;
+        l.aim_profiles = 0;
+        l.profiles.clear();
+        l.state.profiles[0] = '\0';
+        l.state.flags &= ~kXrActionsReady;
+    }
+    if (old != XR_NULL_HANDLE) l.next_DestroyActionSet(old);
+    if (l.instance != XR_NULL_HANDLE && create_action_set(l.instance)) {
+        std::lock_guard lk(l.mu);
+        note_locked(false, "own action set renewed for the next session (%d app action set(s) alive)", l.app_sets);
+        return;
+    }
+    std::lock_guard lk(l.mu);
+    l.active = false;
+    l.state.flags |= kXrDisabled;
+    note_locked(true, "disabled: cannot create a new action set after the session; X-Plane continues without "
+                      "VRKnob's controller input");
+}
+
 /// After the instance exists: next functions, own action set, action and paths.
 bool setup(const XrInstance instance, PFN_xrGetInstanceProcAddr gipa) {
     Layer& l = L();
@@ -121,6 +183,7 @@ bool setup(const XrInstance instance, PFN_xrGetInstanceProcAddr gipa) {
                      resolve(l.next_WaitFrame, "xrWaitFrame") && resolve(l.next_StringToPath, "xrStringToPath") &&
                      resolve(l.next_PathToString, "xrPathToString") &&
                      resolve(l.next_CreateActionSet, "xrCreateActionSet") &&
+                     resolve(l.next_DestroyActionSet, "xrDestroyActionSet") &&
                      resolve(l.next_CreateAction, "xrCreateAction") &&
                      resolve(l.next_CreateActionSpace, "xrCreateActionSpace") &&
                      resolve(l.next_CreateReferenceSpace, "xrCreateReferenceSpace") &&
@@ -130,7 +193,7 @@ bool setup(const XrInstance instance, PFN_xrGetInstanceProcAddr gipa) {
         NOTE("setup: the runtime is missing a core OpenXR function; layer inactive");
         return false;
     }
-    const bool input_fns = resolve(l.next_GetBool, "xrGetActionStateBoolean") &&
+    l.input_fns = resolve(l.next_GetBool, "xrGetActionStateBoolean") &&
                            resolve(l.next_GetFloat, "xrGetActionStateFloat") &&
                            resolve(l.next_GetVec2, "xrGetActionStateVector2f") &&
                            resolve(l.next_ApplyHaptic, "xrApplyHapticFeedback") &&
@@ -149,28 +212,10 @@ bool setup(const XrInstance instance, PFN_xrGetInstanceProcAddr gipa) {
                             "/user/hand/right/input/aim/pose"};
     XrPath* outs[4] = {&l.hand[0], &l.hand[1], &l.aim_path[0], &l.aim_path[1]};
     for (int i = 0; i < 4 && XR_SUCCEEDED(r); ++i) r = l.next_StringToPath(instance, paths[i], outs[i]);
-    if (XR_SUCCEEDED(r)) {
-        XrActionSetCreateInfo ci{};
-        ci.type = XR_TYPE_ACTION_SET_CREATE_INFO;
-        copy_text(ci.actionSetName, sizeof ci.actionSetName, "vrknob_input");
-        copy_text(ci.localizedActionSetName, sizeof ci.localizedActionSetName, "VRKnob input");
-        r = l.next_CreateActionSet(instance, &ci, &l.set);
-    }
-    if (XR_SUCCEEDED(r)) {
-        XrActionCreateInfo ai{};
-        ai.type = XR_TYPE_ACTION_CREATE_INFO;
-        ai.actionType = XR_ACTION_TYPE_POSE_INPUT;
-        copy_text(ai.actionName, sizeof ai.actionName, "aim_pose");
-        copy_text(ai.localizedActionName, sizeof ai.localizedActionName, "VRKnob pointer");
-        ai.countSubactionPaths = 2;
-        ai.subactionPaths = l.hand;
-        r = l.next_CreateAction(l.set, &ai, &l.aim);
-    }
-    if (XR_FAILED(r)) {
+    if (XR_FAILED(r) || !create_action_set(instance)) {
         NOTE("setup: cannot create the action set (XrResult %d); layer inactive", static_cast<int>(r));
         return false;
     }
-    setup_inputs(instance, input_fns);
     std::lock_guard lk(l.mu);
     l.state.flags |= kXrInstance;
     note_locked(true, "ready in %s; waiting for the app's controller bindings", exe_name().c_str());
@@ -393,7 +438,15 @@ XrResult XRAPI_CALL hook_DestroySession(XrSession session) {
         }
     }
     destroy_spaces(spaces);
-    return l.next_DestroySession(session);
+    const bool ours = spaces[2] != XR_NULL_HANDLE || spaces[0] != XR_NULL_HANDLE;
+    const XrResult r = l.next_DestroySession(session);
+    if (ours || l.suggested) {
+        try {
+            renew_action_set();
+        } catch (...) {
+        }
+    }
+    return r;
 }
 
 XrResult XRAPI_CALL hook_DestroyInstance(XrInstance instance) {
@@ -412,6 +465,7 @@ XrResult XRAPI_CALL hook_DestroyInstance(XrInstance instance) {
     for (auto& a : l.in_bool) a = XR_NULL_HANDLE;
     l.app_actions.clear();
     l.app_bindings.clear();
+    l.app_sets = 0;
     l.tracks.clear();
     l.cfg = XrBridgeConfig{};
     l.claims[0].reset();
@@ -487,6 +541,8 @@ XrResult XRAPI_CALL layer_GetInstanceProcAddr(XrInstance instance, const char* n
         VRKNOB_HOOK(DestroySession)
         VRKNOB_HOOK(DestroyInstance)
         VRKNOB_HOOK(CreateAction)
+        VRKNOB_HOOK(CreateActionSet)
+        VRKNOB_HOOK(DestroyActionSet)
         if (l.next_GetBool && l.next_GetFloat && l.next_GetVec2 && l.next_PollEvent && l.next_GetProfile &&
             l.next_ApplyHaptic) {
             VRKNOB_HOOK(GetActionStateBoolean)

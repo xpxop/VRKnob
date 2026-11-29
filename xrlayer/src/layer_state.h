@@ -68,6 +68,7 @@ struct Layer {
     PFN_xrStringToPath next_StringToPath = nullptr;
     PFN_xrPathToString next_PathToString = nullptr;
     PFN_xrCreateActionSet next_CreateActionSet = nullptr;
+    PFN_xrDestroyActionSet next_DestroyActionSet = nullptr;
     PFN_xrCreateAction next_CreateAction = nullptr;
     PFN_xrCreateActionSpace next_CreateActionSpace = nullptr;
     PFN_xrCreateReferenceSpace next_CreateReferenceSpace = nullptr;
@@ -88,6 +89,8 @@ struct Layer {
     bool suggested = false; ///< the aim bindings went into at least one profile
     int aim_profiles = 0;   ///< profiles that took the aim bindings
     std::string profiles;   ///< profiles the app suggested
+    bool input_fns = false; ///< the runtime has the state / haptic functions for the controller buttons
+    int app_sets = 0;       ///< action sets of the app alive (xrCreateActionSet - xrDestroyActionSet)
 
     // Controller inputs (Touch).
     XrAction in_bool[5] = {}; ///< upper, lower, stick click, trigger, grip (= XrInputId 0..4)
@@ -155,6 +158,8 @@ void setup_inputs(XrInstance instance, bool functions);
 /// After a successful xrSyncActions: raw inputs -> claims; pending vibrations.
 void after_sync(XrSession session);
 XrResult XRAPI_CALL hook_CreateAction(XrActionSet set, const XrActionCreateInfo* ci, XrAction* action);
+XrResult XRAPI_CALL hook_CreateActionSet(XrInstance instance, const XrActionSetCreateInfo* ci, XrActionSet* set);
+XrResult XRAPI_CALL hook_DestroyActionSet(XrActionSet set);
 XrResult XRAPI_CALL hook_PollEvent(XrInstance instance, XrEventDataBuffer* ev);
 XrResult XRAPI_CALL hook_GetActionStateBoolean(XrSession session, const XrActionStateGetInfo* info,
                                                XrActionStateBoolean* st);

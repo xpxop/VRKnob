@@ -36,7 +36,8 @@ void XrHands::update(const Settings& s, float now, std::vector<Press>& out) {
     const bool changed = std::memcmp(&c, &sent_, sizeof c) != 0;
     if (changed || now - sent_at_ > 1.0f) {
         const bool accepted = layer_.configure(c);
-        if (changed)
+        const bool switched = c.enabled[0] != sent_.enabled[0] || c.enabled[1] != sent_.enabled[1] || sent_at_ < 0;
+        if (switched || !accepted)
             log("XR buttons: left {}, right {} (grip held = VRKnob){}", c.enabled[0] ? "on" : "off",
                 c.enabled[1] ? "on" : "off", accepted ? "" : "; the layer doesn't accept the configuration");
         sent_ = c;

@@ -18,7 +18,7 @@
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
-0. **User:** branch `openxr`, regression test of the cleanup round (status log 2026-11-29): the Step 3b feedback (grip lock choice, stick left/right and up/down settings, laser while the grip is held, info window off), then a quick check of gaze + both hands, buttons, vibration; `sim-tests/c172_smoke.txt`. Existing `settings.json` files keep their old values (new defaults only for missing keys).
+0. **User:** branch `openxr`: VR exit/re-entry without reinit (status log 2026-11-29, "VR can't be entered a second time"), send `VRKnob_xr.log`.
 1. **User:** donation service and link (README, `FUNDING.yml`).
 2. **Claude, before merging `openxr` into master:** version bump, changelog, release (when the user asks).
 3. **Later:** M3 eye tracking when the headset arrives (X-Plane already enables `XR_EXT_eye_gaze_interaction`); other controller types' buttons (§8 M6, "Other controllers") before a public release, if wanted.
@@ -894,6 +894,7 @@
 - **2026-11-29:** **Name stays VRKnob** (user): the core is still efficient, ergonomic turning of knobs in VR; controllers and eye tracking are new ways to do that.
 - **2026-11-29:** **Licence: MIT stays, donationware** (user). README: name note (forks shouldn't be published as "VRKnob"). Copyright headers `SPDX-License-Identifier: MIT` + `Copyright (c) 2026 xpxop` in all own source, CMake and script files; copyright in the PluginAdmin description and the README. To do: donation link (README "Support" section, `.github/FUNDING.yml`, x-plane.org listing) once the user gives the service and link.
 - **2026-11-29:** **Cleanup round** (pure refactor, no behaviour change; 130 tests pass, `./build.sh all` clean; sim regression test pending): `XrHands` (`xplane/src/xr_hands.*`) holds the layer state, mapping upload, claimed presses and vibration; `Source` in `xplane/src/source.h`; mapping helpers and `ClaimedPresses` in core (`xr_mapping.h`, tests); the layer split into `layer_state.h` / `layer.cpp` (poses, loader) / `layer_input.cpp` (buttons); settings helpers for joystick axes and stick directions share one implementation; README VR section rewritten as one feature; this status log condensed.
+- **2026-11-29:** **Cleanup verified in VR** (user: everything works) and **smoke test 12/12** (`xp12_files/Log_smoke.txt`). **Bug found: VR can't be entered a second time** without X-Plane's "reinit OpenXR" (`Log.txt`: `OpenXR error -47 - XR_ERROR_ACTIONSETS_ALREADY_ATTACHED`, "Could not initialize HMD"). Cause: X-Plane keeps its instance on VR exit and re-suggests its bindings for the next session; the layer's action set, attached to the old session, was still alive, and VDXR refuses bindings while an attached set exists. **Fix:** the layer destroys its action set after each session and creates a fresh one (`renew_action_set()`); it logs `app action set … created/destroyed (n alive)` to confirm X-Plane's side. Fake runtime now enforces the rule; new test with two sessions in one instance (fails without the fix). `XR buttons:` log line only when a hand is switched on/off. 131 tests pass, `./build.sh all` clean. **Test (user):** enter VR, exit, enter again (no reinit), controllers work; exit/enter a third time; send `VRKnob_xr.log`.
 
 ---
 
