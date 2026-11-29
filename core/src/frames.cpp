@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
+
 #include "vrknob/frames.h"
 
 #include <algorithm>
@@ -20,6 +23,28 @@ double angle_between_deg(const Vec3& a, const Vec3& b) {
 Mat4 aircraft_to_world(const AircraftPose& p) {
     return Mat4::translation(p.local) * Mat4::rotation({0, 1, 0}, -p.psi) *
            Mat4::rotation({1, 0, 0}, p.theta) * Mat4::rotation({0, 0, 1}, -p.phi);
+}
+
+Mat4 quat_to_mat(double x, double y, double z, double w) {
+    const double n = std::sqrt(x * x + y * y + z * z + w * w);
+    if (n <= 0) return Mat4::identity();
+    x /= n, y /= n, z /= n, w /= n;
+    Mat4 r;
+    r.m[0] = 1 - 2 * (y * y + z * z);
+    r.m[1] = 2 * (x * y + z * w);
+    r.m[2] = 2 * (x * z - y * w);
+    r.m[4] = 2 * (x * y - z * w);
+    r.m[5] = 1 - 2 * (x * x + z * z);
+    r.m[6] = 2 * (y * z + x * w);
+    r.m[8] = 2 * (x * z + y * w);
+    r.m[9] = 2 * (y * z - x * w);
+    r.m[10] = 1 - 2 * (x * x + y * y);
+    return r;
+}
+
+Mat4 head_rotation(double psi_deg, double the_deg, double phi_deg) {
+    return Mat4::rotation({0, 1, 0}, -psi_deg) * Mat4::rotation({1, 0, 0}, the_deg) *
+           Mat4::rotation({0, 0, 1}, -phi_deg);
 }
 
 Mat4 rigid_inverse(const Mat4& m) {

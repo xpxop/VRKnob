@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 xpxop
 # Sim-independent core. Must never include XPLM headers so it stays unit-testable on the host.
 include(FetchContent)
 # JSON for settings and per-aircraft profiles (header-only; used only inside core .cpp files).
@@ -32,7 +34,8 @@ add_library(vrknob_core STATIC
     src/encoder.cpp
     src/vrconfig.cpp
     src/axis.cpp
-    src/snapshot.cpp)
+    src/snapshot.cpp
+    src/xr_mapping.cpp)
 add_library(vrknob::core ALIAS vrknob_core)
 
 target_include_directories(vrknob_core PUBLIC

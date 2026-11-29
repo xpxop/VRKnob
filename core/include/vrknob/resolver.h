@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
+
 #pragma once
 // Picks the control the user is looking at from a gaze ray in the OBJ frame.
 //
@@ -8,6 +11,7 @@
 //     focus against slightly better cone candidates.
 
 #include "vrknob/cockpit.h"
+#include "vrknob/xr_bridge.h"
 
 #include <optional>
 
@@ -15,6 +19,11 @@ namespace vrknob {
 
 /// Gaze ray in the OBJ frame from sim/graphics/view/pilots_head_* (CG-relative aircraft frame).
 Ray gaze_ray(const Vec3& head_cg, double head_psi_deg, double head_the_deg, const Vec3& cg_offset);
+
+/// Pointing ray of a VR controller in the OBJ frame: its aim pose relative to the HMD (OpenXR VIEW
+/// space, from the VRKnob OpenXR layer) attached to X-Plane's head pose (pilots_head_*, with roll).
+Ray pointer_ray(const Vec3& head_cg, double head_psi_deg, double head_the_deg, double head_phi_deg,
+                const XrBridgePose& in_view, const Vec3& cg_offset);
 
 struct GazeResult {
     int control = -1;            ///< index into Cockpit::controls, -1 = nothing in focus
@@ -25,13 +34,20 @@ struct GazeResult {
     double hit_distance = 0;     ///< metres along the ray, valid when `hit` is set
 };
 
+/// Where rays start: at the eye (geometry within `occlusion_near_m` is ignored: own seat,
+/// armrest) or at a VR controller (no near zone: the hand can be close to the panel).
+enum class RayOrigin { Eye, Controller };
+
 class TargetResolver {
 public:
-    TargetResolver(const Cockpit& cockpit, const Settings& settings)
-        : cockpit_(&cockpit), settings_(&settings) {}
+    TargetResolver(const Cockpit& cockpit, const Settings& settings, RayOrigin origin = RayOrigin::Eye)
+        : cockpit_(&cockpit), settings_(&settings), origin_(origin) {}
 
     /// Resolves one gaze sample and updates the hysteresis state.
     GazeResult resolve(const Ray& ray);
+    /// Touch targeting: the control whose bounds the point `tip` touches (within `reach` metres),
+    /// nearest first; the current focus is kept up to 1.5 x reach. Part = the part nearest the tip.
+    GazeResult touch(const Vec3& tip, double reach);
     /// Forgets the current focus (e.g. after the feature was switched off).
     void reset() { focus_ = -1; }
     [[nodiscard]] int focus() const { return focus_; }
@@ -42,8 +58,11 @@ public:
     [[nodiscard]] bool occluded(const Vec3& origin, const Control& c) const;
 
 private:
+    [[nodiscard]] double near_zone() const { return origin_ == RayOrigin::Eye ? settings_->occlusion_near_m : 0.0; }
+
     const Cockpit* cockpit_;
     const Settings* settings_;
+    RayOrigin origin_;
     int focus_ = -1;
 };
 

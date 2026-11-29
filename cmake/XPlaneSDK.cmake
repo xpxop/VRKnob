@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 xpxop
 # Imported target XPLM::SDK for the X-Plane plugin SDK.
 #
 # We only use APIs up to SDK 4.0 so the plugin loads on every X-Plane 12 build,

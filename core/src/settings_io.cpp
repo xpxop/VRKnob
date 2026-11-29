@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
+
 #include "vrknob/settings_io.h"
 
 #include <nlohmann/json.hpp>
@@ -90,6 +93,40 @@ Field axis(AxisSettings Settings::* m) {
             }};
 }
 
+/// A controller thumbstick direction: what it drives and its response.
+Field stick(StickSettings Settings::* m) {
+    static const std::vector<std::pair<StickAxis, const char*>> names{
+        {StickAxis::None, "none"}, {StickAxis::Turn, "turn"}, {StickAxis::Turn2, "turn2"}};
+    return {[m](const Settings& s) {
+                const StickSettings& a = s.*m;
+                ordered_json j;
+                for (const auto& [e, n] : names)
+                    if (e == a.drives) j["drives"] = n;
+                j["invert"] = a.invert;
+                j["deadzone"] = a.deadzone;
+                j["max_rate_hz"] = a.max_rate_hz;
+                j["expo"] = a.expo;
+                return j;
+            },
+            [m](const ordered_json& j, Settings& s) -> std::string {
+                if (!j.is_object()) return "must be an object {drives, invert, deadzone, max_rate_hz, expo}";
+                StickSettings& a = s.*m;
+                for (const auto& [k, v] : j.items()) {
+                    if (k == "drives" && v.is_string()) {
+                        bool found = false;
+                        for (const auto& [e, n] : names)
+                            if (v.get<std::string>() == n) a.drives = e, found = true;
+                        if (!found) return "\"drives\" must be \"none\", \"turn\" or \"turn2\"";
+                    } else if (k == "invert" && v.is_boolean()) a.invert = v.get<bool>();
+                    else if (k == "deadzone" && v.is_number()) a.deadzone = v.get<double>();
+                    else if (k == "max_rate_hz" && v.is_number()) a.max_rate_hz = v.get<double>();
+                    else if (k == "expo" && v.is_number()) a.expo = v.get<double>();
+                    else if (!k.starts_with("_")) return "unknown or wrong-typed key \"" + k + "\"";
+                }
+                return {};
+            }};
+}
+
 const std::vector<std::pair<const char*, Field>>& fields() {
     static const std::vector<std::pair<const char*, Field>> f{
         {"enabled", plain(&Settings::enabled)},
@@ -134,9 +171,44 @@ const std::vector<std::pair<const char*, Field>>& fields() {
         {"focus_color", color(&Settings::focus_color)},
         {"locked_color", color(&Settings::locked_color)},
         {"cross", plain(&Settings::cross)},
+        {"cross_color", color(&Settings::cross_color)},
         {"info_window", plain(&Settings::info_window)},
         {"cross_surface_offset_m", plain(&Settings::cross_surface_offset_m)},
         {"cross_default_distance_m", plain(&Settings::cross_default_distance_m)},
+        {"xr_layer", plain(&Settings::xr_layer)},
+        {"xr_pointers", plain(&Settings::xr_pointers)},
+        {"xr_cross", plain(&Settings::xr_cross)},
+        {"xr_laser", plain(&Settings::xr_laser)},
+        {"xr_show_on_grip", plain(&Settings::xr_show_on_grip)},
+        {"xr_lock_timeout_s", plain(&Settings::xr_lock_timeout_s)},
+        {"xr_grip_lock", choice(&Settings::xr_grip_lock, {{GripLock::Off, "off"}, {GripLock::Hold, "hold"},
+                                                           {GripLock::Release, "release"}})},
+        {"xr_verbose_log", plain(&Settings::xr_verbose_log)},
+        {"xr_targeting", choice(&Settings::xr_targeting, {{HandTargeting::Laser, "laser"}, {HandTargeting::Touch, "touch"}})},
+        {"xr_touch_reach_m", plain(&Settings::xr_touch_reach_m)},
+        {"xr_haptic_lock", plain(&Settings::xr_haptic_lock)},
+        {"xr_haptic_ticks", plain(&Settings::xr_haptic_ticks)},
+        {"xr_haptic_strength", plain(&Settings::xr_haptic_strength)},
+        {"xr_haptic_tick_ms", plain(&Settings::xr_haptic_tick_ms)},
+        {"xr_haptic_lock_ms", plain(&Settings::xr_haptic_lock_ms)},
+        {"xr_left_highlight", plain(&Settings::xr_left_highlight)},
+        {"xr_left_buttons", plain(&Settings::xr_left_buttons)},
+        {"xr_left_y", choice(&Settings::xr_left_y, {{HandButton::None, "none"}, {HandButton::Push, "push"}, {HandButton::Pull, "pull"}, {HandButton::PushLeft, "push_left"}, {HandButton::PushRight, "push_right"}})},
+        {"xr_left_x", choice(&Settings::xr_left_x, {{HandButton::None, "none"}, {HandButton::Push, "push"}, {HandButton::Pull, "pull"}, {HandButton::PushLeft, "push_left"}, {HandButton::PushRight, "push_right"}})},
+        {"xr_left_stick_click", choice(&Settings::xr_left_stick_click, {{HandButton::None, "none"}, {HandButton::Push, "push"}, {HandButton::Pull, "pull"}, {HandButton::PushLeft, "push_left"}, {HandButton::PushRight, "push_right"}})},
+        {"xr_left_trigger", choice(&Settings::xr_left_trigger, {{HandButton::None, "none"}, {HandButton::Push, "push"}, {HandButton::Pull, "pull"}, {HandButton::PushLeft, "push_left"}, {HandButton::PushRight, "push_right"}})},
+        {"xr_left_stick_lr", stick(&Settings::xr_left_stick_lr)},
+        {"xr_left_stick_ud", stick(&Settings::xr_left_stick_ud)},
+        {"xr_left_color", color(&Settings::xr_left_color)},
+        {"xr_right_highlight", plain(&Settings::xr_right_highlight)},
+        {"xr_right_buttons", plain(&Settings::xr_right_buttons)},
+        {"xr_right_b", choice(&Settings::xr_right_b, {{HandButton::None, "none"}, {HandButton::Push, "push"}, {HandButton::Pull, "pull"}, {HandButton::PushLeft, "push_left"}, {HandButton::PushRight, "push_right"}})},
+        {"xr_right_a", choice(&Settings::xr_right_a, {{HandButton::None, "none"}, {HandButton::Push, "push"}, {HandButton::Pull, "pull"}, {HandButton::PushLeft, "push_left"}, {HandButton::PushRight, "push_right"}})},
+        {"xr_right_stick_click", choice(&Settings::xr_right_stick_click, {{HandButton::None, "none"}, {HandButton::Push, "push"}, {HandButton::Pull, "pull"}, {HandButton::PushLeft, "push_left"}, {HandButton::PushRight, "push_right"}})},
+        {"xr_right_trigger", choice(&Settings::xr_right_trigger, {{HandButton::None, "none"}, {HandButton::Push, "push"}, {HandButton::Pull, "pull"}, {HandButton::PushLeft, "push_left"}, {HandButton::PushRight, "push_right"}})},
+        {"xr_right_stick_lr", stick(&Settings::xr_right_stick_lr)},
+        {"xr_right_stick_ud", stick(&Settings::xr_right_stick_ud)},
+        {"xr_right_color", color(&Settings::xr_right_color)},
     };
     return f;
 }

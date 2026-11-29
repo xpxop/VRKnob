@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
+
 #pragma once
 // Parser for the parts of an X-Plane .acf (text "P key value" properties) VRKnob needs:
 // the attached-object list (_obja), the pilot eye point and the CG reference.

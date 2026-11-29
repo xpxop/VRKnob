@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
+
 #include "log.h"
 #include "vrknob/version.h"
 #include "vrknob_git.h"

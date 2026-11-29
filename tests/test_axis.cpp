@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
 // Joystick axis as cw/ccw input; template defaults for all inputs.
 
 #include "vrknob/actuator.h"

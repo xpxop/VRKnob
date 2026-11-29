@@ -2,7 +2,7 @@
 
 > **Living document.** Claude updates the status sections whenever a step finishes, a test result comes in, or the plan changes, and tells the user each time. Working rules and build commands are in `CLAUDE.md`.
 
-## Status at a glance (last updated 2026-11-20, version 1.0.2 released, next milestone to be chosen)
+## Status at a glance (last updated 2026-11-29, **version 1.1.0 released**: VR controllers via the OpenXR layer)
 
 | Step | What | State |
 | --- | --- | --- |
@@ -13,13 +13,13 @@
 | 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ✅ done: M2a–M2e; Zibo 737 stress test passed (buttons, axis input, example profile, `zibo_smoke.txt` 15/15) |
 | 6 | Milestone 5: M5a settings window, M5b control editor, M5d distribution (M5c sound dropped) | ✅ M5a, M5b (editor, list, ignore/activate all, groups), M5d (release zip, version, community profiles); MIT licence; on GitHub (xpxop/VRKnob); **release v1.0.2** (tag + GitHub release; v1.0.1 before) |
 | 6b | Plugin-driven cockpits (ToLiss A321): added controls, dataref_values, scene refresh, diagnostics snapshot | ✅ done: tested in VR (added controls, rename, paste, static_datarefs for the ToLiss panels); profiles carry the aircraft identity (1.0.2) |
-| 7+ | Milestone 3 (eye tracking: no eye-tracking headset yet), M4 MSFS | ⬜ / ⏸ |
+| 7 | M6 VR controllers + M3 eye tracking via VRKnob's OpenXR layer | ✅ M6 controllers verified in VR (pointing, per-hand locks, buttons/stick via the layer while the grip is held, vibration, touch mode); cleanup and VR re-entry fix verified; merged into master, **release v1.1.0**; ⬜ M3 eye gaze when the headset arrives |
+| 7+ | M4 MSFS | ⏸ |
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
-1. **User:** check 1.0.2: `Log.txt` shows `aircraft: "…" by … / …` and the loaded profile; **Plugins > VRKnob** shows a greyed `Profile: …` line; after the first edit, your own profiles (e.g. `a321.json`) contain `"aircraft"`.
-2. **User:** rerun `sim-tests/c172_smoke.txt` and `sim-tests/zibo_smoke.txt` after larger changes (regression check).
-3. **Claude:** next milestone, to be chosen with the user. **M3 (eye tracking)** starts when the user's eye-tracking headset arrives. M6 pointing (Path B) will be decided with it. First step then: a `Log.txt` with the new headset in VR, to see whether the runtime offers `XR_EXT_eye_gaze_interaction`.
+0. **User:** donation service and link (README "Support" section, `.github/FUNDING.yml`; recommended: GitHub Sponsors, Ko-fi for people without a GitHub account).
+1. **Later:** M3 eye tracking when the headset arrives (X-Plane already enables `XR_EXT_eye_gaze_interaction`); other controller types' buttons (§8 M6, "Other controllers") before a public release, if wanted.
 
 ### Status log
 - **2026-11-14:** Project laid out. MSFS put on hold, X-Plane first. The SDK docs (`XPSDK430/XPlane-Plugin-SDK.md`) and the C172 files were reviewed, and their findings are folded into this plan (§3, §4). Toolchain set up: clang/lld 20, ninja and xwin. clang 18 was rejected because the current MSVC STL needs clang ≥ 19.
@@ -883,6 +883,19 @@
 - **2026-11-27:** **VR controller pointing evaluated** (user request): plan and effort as candidate M6 in §8 "Later milestones". The SDK API has no controller access; Step 0 (`vrprobe`, dataref enumeration) decides between Path A (≈ 3–5 days) and Path B (OpenXR layer, ≈ 2–3 weeks, shared with M3). Not decided.
 - **2026-11-27:** **No controller positions in X-Plane** (user: dataref plugin in the sim + developer.x-plane.com/datarefs). Touch buttons/axes are freely bindable. Path A dropped; Path C works today; pointing only via Path B (OpenXR layer), to be decided together with M3.
 - **2026-11-27:** **Path C confirmed** (user): the Touch thumbsticks are in the joystick axis list, and X-Plane can bind `vrknob/*` commands to axes. README: new section "VR controllers". Decision: controller pointing (Path B) waits for M3; the user's eye-tracking headset arrives soon.
+- **2026-11-28 – 11-29:** **OpenXR layer: VR controllers** (branch `openxr`; details per step in the git history). Built and verified in VR (C172, Virtual Desktop VDXR 1.1.0, Touch controllers) in five sim rounds:
+  - **Step 1, layer + rays:** the plugin enables `VRKnob_xr.dll` as an explicit layer from `XPluginStart` (environment variables, no registry; X-Plane lists it among its active layers). Own action set with the aim poses, located in VIEW space and composed with `pilots_head_*`: the crosses sit **exactly** at X-Plane's laser, no calibration. VDXR rejects the HP, Varjo and hand-interaction profiles for X-Plane too (harmless).
+  - **Step 2, per-hand targeting:** three sources (gaze, left, right), each with focus, lock, inputs and overlays; gaze and both hands work at the same time. Controller rays have no `occlusion_near_m` zone (`RayOrigin::Controller`).
+  - **Step 2b:** cross colours per source (`cross_color`; controllers light blue), highlight per source (controllers off), controller lasers (`LaserSizes`).
+  - **Step 3, buttons through the layer:** the layer reads the Touch buttons/thumbstick itself; a press that starts while the grip is held is VRKnob's until it ends, and X-Plane's `xrGetActionState*` answers hide it (and the grip). User: "it just works" (X-Plane normal without the grip, nothing leaks with it). Vibration on lock and per step; touch mode (`xr_targeting`). **Probe:** X-Plane creates one action per physical input path (`_user_hand_right_input_b_click`, …, also trackpad/menu/squeeze force for other controllers), no subaction paths, queried "for both hands" → masking is 1:1; X-Plane enables `XR_EXT_eye_gaze_interaction` and `XR_EXT_hand_tracking` itself (M3).
+  - **Step 3b + feedback (user decisions):** interception is the way VR controllers are used: no `vrknob/left|right/*` commands and no joystick-axis learning for the hands. Controller lock timeout `xr_lock_timeout_s`; `xr_grip_lock` = off / hold (default: no timeout while held, release unlocks) / release (normal timeout, release unlocks). Stick settings per physical direction (`xr_<hand>_stick_lr` / `_ud`: drives + invert, deadzone, rate, expo). One laser setting (`xr_laser`, default on) and `xr_show_on_grip` (default on); crosses off; info window off by default. `xr_verbose_log` (default off). Menu without development items (encoder trace, axis learning, head probe, `vrknob/xr_mark` removed).
+- **2026-11-29:** **Name stays VRKnob** (user): the core is still efficient, ergonomic turning of knobs in VR; controllers and eye tracking are new ways to do that.
+- **2026-11-29:** **Licence: MIT stays, donationware** (user). README: name note (forks shouldn't be published as "VRKnob"). Copyright headers `SPDX-License-Identifier: MIT` + `Copyright (c) 2026 xpxop` in all own source, CMake and script files; copyright in the PluginAdmin description and the README. To do: donation link (README "Support" section, `.github/FUNDING.yml`, x-plane.org listing) once the user gives the service and link.
+- **2026-11-29:** **Cleanup round** (pure refactor, no behaviour change; 130 tests pass, `./build.sh all` clean; sim regression test pending): `XrHands` (`xplane/src/xr_hands.*`) holds the layer state, mapping upload, claimed presses and vibration; `Source` in `xplane/src/source.h`; mapping helpers and `ClaimedPresses` in core (`xr_mapping.h`, tests); the layer split into `layer_state.h` / `layer.cpp` (poses, loader) / `layer_input.cpp` (buttons); settings helpers for joystick axes and stick directions share one implementation; README VR section rewritten as one feature; this status log condensed.
+- **2026-11-29:** **Cleanup verified in VR** (user: everything works) and **smoke test 12/12** (`xp12_files/Log_smoke.txt`). **Bug found: VR can't be entered a second time** without X-Plane's "reinit OpenXR" (`Log.txt`: `OpenXR error -47 - XR_ERROR_ACTIONSETS_ALREADY_ATTACHED`, "Could not initialize HMD"). Cause: X-Plane keeps its instance on VR exit and re-suggests its bindings for the next session; the layer's action set, attached to the old session, was still alive, and VDXR refuses bindings while an attached set exists. **Fix:** the layer destroys its action set after each session and creates a fresh one (`renew_action_set()`); it logs `app action set … created/destroyed (n alive)` to confirm X-Plane's side. Fake runtime now enforces the rule; new test with two sessions in one instance (fails without the fix). `XR buttons:` log line only when a hand is switched on/off. 131 tests pass, `./build.sh all` clean. **Test (user):** enter VR, exit, enter again (no reinit), controllers work; exit/enter a third time; send `VRKnob_xr.log`.
+- **2026-11-29:** **VR re-entry fix verified** (user; `xp12_files/VRKnob_xr.log`, `Log.txt`): VR entered four times in one X-Plane run without "reinit", controllers working. The layer log confirms the cause: on every VR exit X-Plane destroys its action set (`app action set destroyed (0 alive)`) and creates a new one for the next session; the layer's set is renewed in between. On the fourth, very quick re-entry X-Plane logged three `XR_ERROR_TIME_INVALID` (its `vr_hardware_openxr.cpp:1503`, during `rebuild_teleport_matrix`, before `xrBeginSession`), then the session started normally; the layer doesn't touch that call path (it only adds to `xrWaitFrame` once frames run), so this is X-Plane's own and harmless.
+- **2026-11-29:** **Release 1.1.0** (user request): README (VR controllers in intro, requirements, installation with `openxr/`, updating note, info window), new `CHANGELOG.md` (also in the release zip), branch `openxr` merged into master, version 1.1.0, tag `v1.1.0`, GitHub release with both zips.
+
 ---
 
 ## 1. Goal
@@ -1198,35 +1211,14 @@ Split so that **target selection is tested in the sim before anything is actuate
     - **encoder acceleration**: fast spinning multiplies the step, with a configurable curve. Global default in Settings, per-control override.
 - **M3, eye tracking:** OpenXR API layer + 1€ filter. Virtual Desktop's runtime advertises `XR_EXT_eye_gaze_interaction`.
 - **M4, MSFS bridge:** on hold.
-- **M6 (candidate, evaluated 2026-11-27, not decided): pointing with the VR controllers.** Each hand's laser works like the gaze: it highlights and locks a control, and that hand's thumbstick and buttons drive it like `vrknob/cw|ccw|push|…`.
-  - **What's known:**
-    - The SDK API has no VR controller functions: no pose, no buttons, no "what the laser points at". `XPLMGetMouseLocation` and the `click_3d_*` datarefs only cover 2D/panel clicks.
-    - Everything after the ray is reusable: `TargetResolver::resolve(Ray)`, occlusion, highlights, lock, `EncoderFilter`/`AxisStepper`, `Action` plans.
-    - Dataref enumeration is allowed: `XPLMCountDataRefs` / `XPLMGetDataRefsByIndex` / `XPLMGetDataRefInfo` (SDK 4.0, within the XPLM400 limit).
-  - **Answered 2026-11-27 (user):** X-Plane has **no controller position datarefs**. The user listed the datarefs in the running sim with a dataref plugin, and https://developer.x-plane.com/datarefs/ has none either. All Touch buttons and axes can be freely reassigned in X-Plane. So Path A is out and Step 0 isn't needed. What remains:
-    - Path C now: bind the Touch buttons and thumbsticks to `vrknob/*`;
-    - Path B: pointing only via an OpenXR layer, together with M3.
-    - ✅ Path C confirmed (user, 2026-11-27): the thumbsticks appear in `sim/joystick/joystick_axis_values` ("Learn axis" works), and X-Plane can also assign `vrknob/*` commands to an axis. README section "VR controllers" added.
-  - **Open questions (as evaluated before the answer):**
-    - (a) Does X-Plane 12.4 publish controller poses as datarefs? None are known from the docs.
-    - (b) Can the Touch buttons and thumbsticks be bound to plugin commands or axes in X-Plane, and which are left free (trigger = click, stick = teleport/turn)?
-    - (c) Can X-Plane's own laser be switched off per hand while VRKnob drives it?
-  - **Step 0, `vrprobe` (about 0.5 day, plus one sim session):**
-    - Enumerate all datarefs; log those whose names match `vr|hand|controller|touch|laser|manip|click`, with type and owner.
-    - Record their values while the user moves each controller and presses each button; offline, find which ones follow the controller.
-    - The user checks X-Plane's joystick and VR settings for Touch button/axis bindings and tries X-Plane's native knob handling (does the thumbstick or wrist twist turn a knob, and how well?).
-  - **Path A, X-Plane publishes the poses (about 3–5 days, plus 2–3 sim test rounds):**
-    1. Read the pose per hand → ray in the OBJ frame. Calibrate the frame and the aim-direction offset with aimed marks, as the head probe did.
-    2. Refactor `Controller` from one gaze state to N pointers (gaze, left, right), each with its own resolver focus, lock and highlight/cross instances. Overlay variants: one hue per pointer.
-    3. Per-hand commands (`vrknob/left/cw…`, `vrknob/right/…`) or per-hand axes through `AxisStepper`, bound to the free Touch inputs.
-    4. Settings (pointers on/off, ray source), menu, docs, unit tests (ray from pose, multi-pointer lock), smoke-test script.
-  - **Path B, no poses in X-Plane:**
-    - Only an OpenXR API layer can see them: a separate DLL registered with the OpenXR loader. It wraps `xrLocateSpace` / `xrSyncActions` and shares poses and inputs with the plugin through shared memory.
-    - The same layer is the planned M3 route for eye tracking (`XR_EXT_eye_gaze_interaction`), so the two could share it.
-    - Cost: about 2–3 weeks. It needs an installer/registry step and depends on the runtime (VDXR), and the layer runs inside X-Plane's VR session, where a bug breaks VR.
-    - Recommended only together with M3.
-  - **Path C, without a ray (fallback):** the Touch thumbsticks/buttons, if bindable, drive the gaze-selected control.
-    - That's already possible today by binding them to `vrknob/*`; no new code beyond docs.
+- **M6: VR controllers** (✅ built and verified 2026-11-28/29 on branch `openxr`; history in the status log).
+  - **Why a layer:** X-Plane gives plugins no controller poses or button events (no datarefs, no SDK API; checked 2026-11-27). VRKnob's own OpenXR API layer (`xrlayer/`, `VRKnob_xr.dll`) sits between X-Plane and the runtime, enabled by the plugin for X-Plane only.
+  - **Design:**
+    - Poses: own action set with the aim poses in VIEW space → `pointer_ray()` with `pilots_head_*`. One `Source` per hand (focus, lock, inputs, overlays) next to the gaze.
+    - Buttons: own actions on the Touch profile; a press or stick deflection that starts while the grip is held is VRKnob's until it ends, and the layer's `xrGetActionState*` hooks hide it (and the grip) from X-Plane. Mapping and stick response per hand in the settings; vibration on lock and per step; touch mode; grip lock (off / hold / release).
+    - Never break the app: rejected additions → the app's original call; nothing is hidden until the plugin configures the layer.
+  - **Other controllers (open):** X-Plane itself handles any controller (one action per input path). VRKnob's own input bindings exist only for `oculus/touch_controller` (also what VDXR reports for Quest controllers). Poses, lasers, touch mode and locks work with every controller profile; buttons need a per-profile table of VRKnob's bindings (Index: a/b, thumbstick, trigger, squeeze; Vive wands: trackpad as stick, trackpad click, menu, squeeze click; WMR: thumbstick + trackpad, menu; HP Reverb G2: like Touch) and role-based settings ("upper/lower button" instead of "B/A"), with the detected controller's button names in the settings window. About 1 day + fake-runtime tests; users with those controllers would test.
+  - **Before merging into master:** version bump, changelog, release (on request).
 - **M5, polish** (plan 2026-11-15 in the status log; M5a ✅, M5b ✅ + control list ▶ built): a settings file + UI for everything in `vrknob::Settings` (enable, mode, timeout, colours, highlight/cross on-off, concentric primary, moving parts occlude, cone, global smoothing/acceleration/repeat defaults, …), a profile editor (perhaps in the VR window: "invert this knob", "ignore this control"), sounds, community profiles, CI, macOS build.
 
 ## 9. Verification

@@ -1,0 +1,10 @@
+{
+  "file_format_version": "1.0.0",
+  "api_layer": {
+    "name": "XR_APILAYER_VRKNOB_input",
+    "library_path": ".\\VRKnob_xr.dll",
+    "api_version": "1.0",
+    "implementation_version": "1",
+    "description": "VRKnob: VR controller poses for the X-Plane plugin VRKnob (enabled by the plugin, X-Plane only)"
+  }
+}

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
+
 #include "vrknob/groups.h"
 
 #include "vrknob/cockpit.h"

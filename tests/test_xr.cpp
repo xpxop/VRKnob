@@ -1,0 +1,289 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
+
+#include "layer_logic.h"
+#include "vrknob/frames.h"
+#include "vrknob/resolver.h"
+#include "vrknob/xr_mapping.h"
+
+#include <doctest/doctest.h>
+
+#include <cmath>
+
+using namespace vrknob;
+using namespace vrknob::xrlayer;
+
+namespace {
+
+void check_vec(const Vec3& a, const Vec3& b, double eps = 1e-9) {
+    CHECK(a.x == doctest::Approx(b.x).epsilon(eps));
+    CHECK(a.y == doctest::Approx(b.y).epsilon(eps));
+    CHECK(a.z == doctest::Approx(b.z).epsilon(eps));
+}
+
+/// Quaternion for a rotation of `deg` about a unit axis.
+XrBridgePose rotation(Vec3 axis, double deg, Vec3 pos = {}) {
+    const double h = deg_to_rad(deg) / 2;
+    return {static_cast<float>(pos.x), static_cast<float>(pos.y), static_cast<float>(pos.z),
+            static_cast<float>(axis.x * std::sin(h)), static_cast<float>(axis.y * std::sin(h)),
+            static_cast<float>(axis.z * std::sin(h)), static_cast<float>(std::cos(h))};
+}
+
+} // namespace
+
+TEST_CASE("head_rotation: -z column is the gaze direction; roll turns the right axis") {
+    for (double psi : {0.0, 30.0, -100.0})
+        for (double the : {0.0, -25.0, 40.0}) {
+            const Mat4 r = head_rotation(psi, the, 0);
+            check_vec(r.transform_dir({0, 0, -1}), dir_from_heading_pitch(psi, the), 1e-12);
+        }
+    // Positive roll (right side down, like the aircraft's phi) tips the head's +x downwards.
+    CHECK(head_rotation(0, 0, 30).transform_dir({1, 0, 0}).y < -0.49);
+}
+
+TEST_CASE("quat_to_mat: identity, 90 degrees about y, normalisation") {
+    check_vec(quat_to_mat(0, 0, 0, 1).transform_dir({0, 0, -1}), {0, 0, -1});
+    const double s = std::sqrt(0.5);
+    // +90 deg about +y turns -z (forward) to -x (left), right-handed.
+    check_vec(quat_to_mat(0, s, 0, s).transform_dir({0, 0, -1}), {-1, 0, 0}, 1e-12);
+    check_vec(quat_to_mat(0, 2 * s, 0, 2 * s).transform_dir({0, 0, -1}), {-1, 0, 0}, 1e-12);
+    check_vec(quat_to_mat(0, 0, 0, 0).transform_dir({1, 2, 3}), {1, 2, 3});
+}
+
+TEST_CASE("pointer_ray: a controller at the eye pointing straight ahead is the gaze ray") {
+    const Vec3 head{-0.2, 0.4, 0.1}, cg{0, 0.5, -1.0};
+    for (double psi : {0.0, 45.0, 350.0})
+        for (double the : {-30.0, 0.0, 20.0}) {
+            const Ray g = gaze_ray(head, psi, the, cg);
+            const Ray p = pointer_ray(head, psi, the, 0, XrBridgePose{}, cg);
+            check_vec(p.origin, g.origin);
+            check_vec(p.dir, g.dir, 1e-12);
+        }
+}
+
+TEST_CASE("pointer_ray: the hand offset and direction turn with the head") {
+    const Vec3 cg{0, 0, 0};
+    // Hand 0.3 m right, 0.4 m below and 0.2 m in front of the eyes, pointing 90 deg left (in view space).
+    const XrBridgePose hand = rotation({0, 1, 0}, 90, {0.3, -0.4, -0.2});
+    // Head straight ahead: offset and direction as given.
+    Ray r = pointer_ray({}, 0, 0, 0, hand, cg);
+    check_vec(r.origin, {0.3, -0.4, -0.2}, 1e-6);
+    check_vec(r.dir, {-1, 0, 0}, 1e-6);
+    // Head turned 90 deg right (psi = 90): the view's right (+x) is the aircraft's back (+z), its
+    // forward (-z) is the aircraft's right (+x); "left in view" becomes forward (-z).
+    r = pointer_ray({}, 90, 0, 0, hand, cg);
+    check_vec(r.origin, {0.2, -0.4, 0.3}, 1e-6);
+    check_vec(r.dir, {0, 0, -1}, 1e-6);
+    // Head pitched 90 deg up: the view's forward is up, so a hand pointing forward in view points up.
+    r = pointer_ray({}, 0, 90, 0, XrBridgePose{}, cg);
+    check_vec(r.dir, {0, 1, 0}, 1e-9);
+}
+
+TEST_CASE("xr layer: interaction profiles that get the aim bindings") {
+    CHECK(profile_wants_aim("/interaction_profiles/oculus/touch_controller"));
+    CHECK(profile_wants_aim("/interaction_profiles/khr/simple_controller"));
+    CHECK(profile_wants_aim("/interaction_profiles/valve/index_controller"));
+    CHECK(profile_wants_aim("/interaction_profiles/meta/touch_controller_plus"));
+    CHECK_FALSE(profile_wants_aim("/interaction_profiles/ext/eye_gaze_interaction"));
+    CHECK_FALSE(profile_wants_aim("/interaction_profiles/htc/vive_tracker_htcx"));
+    CHECK_FALSE(profile_wants_aim(""));
+}
+
+TEST_CASE("xr layer: bindings and action sets are appended once, the app's stay first") {
+    // Handles are opaque; fake ones are enough for the list logic.
+    const auto action = [](std::uintptr_t v) { return reinterpret_cast<XrAction>(v); };
+    const auto set = [](std::uintptr_t v) { return reinterpret_cast<XrActionSet>(v); };
+    const XrActionSuggestedBinding app[2] = {{action(1), 100}, {action(2), 101}};
+    auto b = with_aim_bindings(app, 2, action(9), 200, 201);
+    REQUIRE(b.size() == 4);
+    CHECK(b[0].action == action(1));
+    CHECK(b[1].binding == 101);
+    CHECK(b[2].action == action(9));
+    CHECK(b[2].binding == 200);
+    CHECK(b[3].binding == 201);
+    b = with_aim_bindings(b.data(), b.size(), action(9), 200, 201);
+    CHECK(b.size() == 4);
+
+    const XrActionSet sets[1] = {set(5)};
+    auto s = with_action_set(sets, 1, set(7));
+    REQUIRE(s.size() == 2);
+    CHECK(s[1] == set(7));
+    CHECK(with_action_set(s.data(), s.size(), set(7)).size() == 2);
+    CHECK(with_action_set(nullptr, 0, set(7)).size() == 1);
+
+    const XrActiveActionSet active[1] = {{set(5), XR_NULL_PATH}};
+    auto a = with_active_set(active, 1, set(7));
+    REQUIRE(a.size() == 2);
+    CHECK(a[1].actionSet == set(7));
+    CHECK(a[1].subactionPath == XR_NULL_PATH);
+    CHECK(with_active_set(a.data(), a.size(), set(7)).size() == 2);
+}
+
+TEST_CASE("xr layer: text helpers and location flags") {
+    char buf[8];
+    copy_text(buf, sizeof buf, "0123456789");
+    CHECK(std::string(buf) == "0123456");
+    std::string list;
+    add_word(list, "/a");
+    add_word(list, "/b");
+    add_word(list, "/a");
+    CHECK(list == "/a /b");
+    CHECK(location_valid(XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT));
+    CHECK_FALSE(location_valid(XR_SPACE_LOCATION_ORIENTATION_VALID_BIT));
+    XrPosef p{};
+    p.orientation = {0.1f, 0.2f, 0.3f, 0.9f};
+    p.position = {1, 2, 3};
+    const XrBridgePose b = to_bridge(p);
+    CHECK(b.qz == doctest::Approx(0.3f));
+    CHECK(b.pz == doctest::Approx(3.0f));
+}
+
+TEST_CASE("xr layer logic: binding paths -> claimable inputs") {
+    using namespace vrknob::xrlayer;
+    auto in = [](const char* p) { return bound_input(p); };
+    CHECK(in("/user/hand/right/input/a/click").hand == 1);
+    CHECK(in("/user/hand/right/input/a/click").input == kXrLower);
+    CHECK(in("/user/hand/left/input/x").input == kXrLower);
+    CHECK(in("/user/hand/left/input/y/click").input == kXrUpper);
+    CHECK(in("/user/hand/right/input/b/click").input == kXrUpper);
+    CHECK(in("/user/hand/left/input/thumbstick").input == kXrStick);
+    CHECK(in("/user/hand/left/input/thumbstick/y").input == kXrStick);
+    CHECK(in("/user/hand/left/input/thumbstick/click").input == kXrStickClick);
+    CHECK(in("/user/hand/right/input/trigger/value").input == kXrTrigger);
+    CHECK(in("/user/hand/right/input/squeeze/value").input == kXrGrip);
+    for (const char* no : {"/user/hand/right/input/a/touch", "/user/hand/left/input/trigger/touch",
+                           "/user/hand/left/input/menu/click", "/user/hand/left/input/thumbstick/touch",
+                           "/user/hand/left/input/aim/pose", "/user/gamepad/input/a/click"}) {
+        CHECK_MESSAGE(in(no).input == -1, no);
+        CHECK(in(no).hand == -1);
+    }
+}
+
+TEST_CASE("xr layer logic: claims start on press edges with the modifier held") {
+    using namespace vrknob::xrlayer;
+    HandClaims c;
+    XrBridgeHandInput out;
+    HandClaims::Config cfg;
+    cfg.enabled = true;
+    cfg.mapped = (1u << kXrLower) | (1u << kXrStick);
+    const std::uint32_t grip = 1u << kXrGrip, lower = 1u << kXrLower, upper = 1u << kXrUpper, stick = 1u << kXrStick;
+    c.update(lower, cfg, out); // pressed without the grip: the app's
+    CHECK(out.claimed == grip);
+    c.update(lower | grip, cfg, out); // grip later: the press stays the app's
+    CHECK(out.claimed == grip);
+    c.update(grip, cfg, out);
+    c.update(grip | lower | upper, cfg, out); // with the grip: lower is VRKnob's, upper isn't mapped
+    CHECK(out.claimed == (grip | lower));
+    CHECK(out.presses[kXrLower] == 1);
+    c.update(lower, cfg, out); // grip released during the press: still VRKnob's
+    CHECK((out.claimed & lower));
+    c.update(0, cfg, out);
+    CHECK(out.claimed == grip);
+    CHECK(out.releases[kXrLower] == 1);
+    c.update(grip | stick, cfg, out);
+    CHECK((out.claimed & stick));
+    cfg.enabled = false; // disabled mid-claim: the claim ends with its release, no new ones
+    c.update(stick, cfg, out);
+    CHECK(out.claimed == stick);
+    c.update(0, cfg, out);
+    c.update(grip | lower, cfg, out);
+    CHECK(out.claimed == 0);
+    CHECK(out.down == (grip | lower));
+}
+
+TEST_CASE("xr layer logic: masks for per-hand and both-hands queries") {
+    using namespace vrknob::xrlayer;
+    const std::uint32_t trig = 1u << kXrTrigger, a = 1u << kXrLower;
+    const std::uint32_t bound[2] = {trig, trig}, claimed_right[2] = {0, trig}, none[2] = {0, 0};
+    int other = -1;
+    CHECK(mask_for(1, bound, claimed_right, true, other) == Mask::All);
+    CHECK(mask_for(0, bound, claimed_right, true, other) == Mask::None);
+    CHECK(mask_for(-1, bound, none, true, other) == Mask::None);
+    CHECK(mask_for(-1, bound, claimed_right, true, other) == Mask::OtherHand);
+    CHECK(other == 0);
+    CHECK(mask_for(-1, bound, claimed_right, false, other) == Mask::All); // no subaction paths to split by
+    const std::uint32_t only_right[2] = {0, a}, claimed_a[2] = {0, a};
+    CHECK(mask_for(-1, only_right, claimed_a, true, other) == Mask::All);
+}
+
+TEST_CASE("xr layer logic: changedSinceLastSync follows what the app was shown") {
+    using namespace vrknob::xrlayer;
+    StateTrack t;
+    CHECK_FALSE(t.report(1, 0, 0, false));
+    CHECK(t.report(2, 0, 0, true)); // masked: the layer decides "changed"
+    CHECK_FALSE(t.changed());
+    CHECK(t.report(2, 0, 0, true)); // second query in the same sync: same answer
+    CHECK_FALSE(t.changed());
+    CHECK(t.report(3, 1, 0, false)); // unmasked, previous sync masked: still the layer's call
+    CHECK(t.changed());
+    CHECK_FALSE(t.report(4, 1, 0, false)); // runtime's own value from now on
+}
+
+TEST_CASE("xr mapping: defaults, layer configuration, stick directions") {
+    Settings s;
+    CHECK(hand_button(s, 1, kXrUpper) == 0); // B = push
+    CHECK(hand_button(s, 1, kXrLower) == 1); // A = pull
+    CHECK(hand_button(s, 0, kXrStickClick) == 2);
+    CHECK(hand_button(s, 0, kXrTrigger) == 3);
+    CHECK(hand_button(s, 0, kXrGrip) == -1);
+    CHECK(stick_for_channel(s, 0, 0) == 0); // left/right turns
+    CHECK(stick_for_channel(s, 0, 1) == 1); // up/down turns the inner knob
+    XrBridgeConfig c = xr_config(s);
+    CHECK(c.enabled[0] == 1);
+    CHECK(c.mapped[1] == ((1u << kXrUpper) | (1u << kXrLower) | (1u << kXrStickClick) | (1u << kXrTrigger) |
+                          (1u << kXrStick)));
+    CHECK(c.modifier[1] == kXrGrip);
+    CHECK(c.stick_threshold[1] == doctest::Approx(0.1f));
+
+    s.xr_right_b = HandButton::None;
+    s.xr_right_stick_lr.drives = StickAxis::None;
+    s.xr_right_stick_ud.drives = StickAxis::None;
+    s.xr_left_stick_ud.deadzone = 0.3;
+    s.xr_left_buttons = false;
+    c = xr_config(s);
+    CHECK(c.enabled[0] == 0);
+    CHECK(c.mapped[1] == ((1u << kXrLower) | (1u << kXrStickClick) | (1u << kXrTrigger)));
+    CHECK(c.stick_threshold[0] == doctest::Approx(0.1f)); // the smaller deadzone of both directions
+    s.xr_pointers = false;
+    CHECK(xr_config(s).enabled[1] == 0);
+
+    s.xr_left_stick_lr.drives = StickAxis::Turn2; // both drive turn2: left/right wins
+    CHECK(stick_for_channel(s, 0, 1) == 0);
+    CHECK(stick_for_channel(s, 0, 0) == -1);
+    s.xr_left_stick_lr.invert = true;
+    const AxisSettings a = stick_response(s.xr_left_stick_lr);
+    CHECK(a.invert);
+    CHECK(a.index == -1);
+}
+
+TEST_CASE("xr mapping: claimed press counters -> ordered events") {
+    ClaimedPresses cp;
+    XrBridgeHandInput in;
+    std::vector<ClaimedPresses::Event> ev;
+    in.presses[kXrLower] = 3;
+    in.releases[kXrLower] = 3;
+    cp.update(in, ev); // first call: counters only
+    CHECK(ev.empty());
+    in.presses[kXrLower] = 4;
+    cp.update(in, ev);
+    REQUIRE(ev.size() == 1);
+    CHECK(ev[0].input == kXrLower);
+    CHECK(ev[0].press);
+    ev.clear();
+    in.releases[kXrLower] = 4; // release, then a full tap between two frames
+    in.presses[kXrLower] = 5;
+    in.releases[kXrLower] = 5;
+    in.presses[kXrUpper] = 1;
+    cp.update(in, ev);
+    REQUIRE(ev.size() == 4); // per input in order; inputs by id (upper before lower)
+    CHECK(ev[0].input == kXrUpper);
+    CHECK(ev[0].press);
+    CHECK(ev[1].input == kXrLower);
+    CHECK_FALSE(ev[1].press);
+    CHECK(ev[2].press);
+    CHECK_FALSE(ev[3].press);
+    ev.clear();
+    XrBridgeHandInput fresh; // a new instance: counters back to 0, no events
+    cp.update(fresh, ev);
+    CHECK(ev.empty());
+}

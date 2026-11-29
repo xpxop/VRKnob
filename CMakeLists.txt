@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 xpxop
 cmake_minimum_required(VERSION 3.28)
 
 project(VRKnob
@@ -25,6 +27,9 @@ if(VRKNOB_BUILD_XPLANE)
     include(cmake/XPlaneSDK.cmake)
     add_subdirectory(xplane)
 endif()
+
+# OpenXR API layer (VR controller / eye poses). Staged into dist/ on Windows only.
+add_subdirectory(xrlayer)
 
 if(VRKNOB_BUILD_TESTS)
     enable_testing()

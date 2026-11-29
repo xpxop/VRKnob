@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
+
 #pragma once
 // Encoder input processing for turn inputs (vrknob/cw, ccw, cw2, ccw2), one filter per channel.
 // Time is passed in (seconds, monotonic) so the logic is testable; tick() runs once per frame.

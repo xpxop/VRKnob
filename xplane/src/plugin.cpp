@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
 // VRKnob X-Plane plugin entry points.
 //
 // Rules from the SDK docs that this file follows:
@@ -31,7 +33,8 @@ namespace {
 
 constexpr const char* kName = "VRKnob";
 constexpr const char* kSignature = "vrknob.plugin";
-constexpr const char* kDescription = "Look at a cockpit control and turn it with your encoder.";
+constexpr const char* kDescription =
+    "Look at a cockpit knob and turn it with your encoder or VR controller. (c) 2026 xpxop, MIT licence.";
 
 XPLMFlightLoopID g_deferred_init = nullptr;
 XPLMFlightLoopID g_load_poll = nullptr;
@@ -159,8 +162,7 @@ PLUGIN_API int XPluginStart(char* outName, char* outSig, char* outDesc) {
     const int item = XPLMAppendMenuItem(plugins, "VRKnob", nullptr, 0);
     g_menu = XPLMCreateMenu("VRKnob", plugins, item, nullptr, nullptr);
     g_controller = std::make_unique<vrknob::xp::Controller>(g_menu);
-    XPLMAppendMenuSeparator(g_menu);
-    g_headprobe = std::make_unique<vrknob::xp::HeadProbe>(g_menu);
+    g_headprobe = std::make_unique<vrknob::xp::HeadProbe>(g_menu); // development tool: commands only
     XPLMAppendMenuSeparator(g_menu);
     const int about = XPLMAppendMenuItem(g_menu, ("VRKnob " + vrknob::xp::full_version()).c_str(), nullptr, 0);
     XPLMEnableMenuItem(g_menu, about, 0); // information only

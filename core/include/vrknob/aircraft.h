@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
+
 #pragma once
 // Loads an aircraft: parses the .acf and every attached OBJ8 file.
 // Pure file I/O + parsing; safe to run on a worker thread.

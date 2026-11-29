@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
+
 #pragma once
 // Per-aircraft profiles: per-control overrides of how VRKnob treats a control.
 // File: <plugin>/profiles/<acf file stem>.json, e.g. profiles/Cessna_172SP.json

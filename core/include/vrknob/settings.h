@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
+
 #pragma once
 // All user-tunable behaviour in one place. Defaults only for now; a settings file and UI follow in
 // Milestone 5, so code must read these values instead of hard-coding them.
@@ -35,6 +38,31 @@ struct AxisSettings {
     double deadzone = 0.1;     ///< fraction of half the travel around the centre
     double max_rate_hz = 50.0; ///< click rate at full deflection
     double expo = 0.0;         ///< 0 = linear, 1 = cubic (finer near the centre)
+};
+
+/// What a VR controller button does: VRKnob's buttons 1-4 (vrknob/push, pull, push_left, push_right).
+enum class HandButton { None, Push, Pull, PushLeft, PushRight };
+/// What a thumbstick direction drives (left/right, up/down).
+enum class StickAxis { None, Turn, Turn2 };
+/// A thumbstick direction (left/right or up/down) of a VR controller: what it drives and how.
+struct StickSettings {
+    StickAxis drives = StickAxis::Turn;
+    bool invert = false;       ///< right / up = cw unless inverted
+    double deadzone = 0.1;     ///< fraction of the travel around the centre
+    double max_rate_hz = 50.0; ///< steps per second at full deflection
+    double expo = 0.0;         ///< 0 = linear, 1 = cubic (finer near the centre)
+};
+/// Controller lock vs. the grip (the grip selects VRKnob's inputs, see xr_left_buttons).
+enum class GripLock {
+    Off,     ///< the lock times out as usual (xr_lock_timeout_s)
+    Hold,    ///< no timeout while the grip is held; releasing it unlocks
+    Release, ///< the lock times out as usual; releasing the grip unlocks
+};
+
+/// How a VR controller picks its control.
+enum class HandTargeting {
+    Laser, ///< what its laser points at
+    Touch, ///< what its tip touches (reach out to the control)
 };
 
 enum class TargetingMode {
@@ -99,7 +127,7 @@ struct Settings {
     bool encoder_trace = false;      ///< log every turn command press/release with timestamps
 
     // Visual feedback
-    bool highlight = true;
+    bool highlight = true; ///< gaze highlight (controllers: xr_left_highlight / xr_right_highlight)
     HighlightStyle highlight_style = HighlightStyle::Ring;
     double mesh_period_m = 0.006; ///< grid spacing of the mesh highlight
     HighlightBlend highlight_blend = HighlightBlend::Plain;
@@ -109,9 +137,49 @@ struct Settings {
     Rgba focus_color{0.55f, 0.80f, 1.0f, 0.15f};  ///< faint light blue
     Rgba locked_color{0.70f, 0.90f, 1.0f, 0.22f}; ///< a little brighter and whiter than focus
     bool cross = true;
-    bool info_window = true; ///< label / value / lock countdown window (moves into VR)
+    Rgba cross_color{0.16f, 1.0f, 0.16f, 1.0f}; ///< gaze cross
+    bool info_window = false; ///< label / value / lock countdown window (moves into VR)
     double cross_surface_offset_m = 0.01; ///< cross hovers this far in front of the hit surface
     double cross_default_distance_m = 0.7;
+
+    // VR controllers (OpenXR layer VRKnob_xr.dll, see xrlayer/)
+    /// Load VRKnob's OpenXR layer for controller poses (read at X-Plane start only: the plugin sets
+    /// the OpenXR loader's environment before X-Plane creates its OpenXR instance).
+    bool xr_layer = true;
+    /// Controller targeting: each VR controller works the control it points at (with its buttons
+    /// and thumbstick while the grip is held, see xr_left_buttons).
+    bool xr_pointers = true;
+    /// A cross where each controller's laser meets the cockpit (X-Plane draws its own laser dot).
+    bool xr_cross = false;
+    bool xr_laser = true;         ///< VRKnob's own laser from each controller to where it points
+    bool xr_show_on_grip = true;  ///< crosses and lasers only while that controller's grip is held
+    double xr_lock_timeout_s = 1.5; ///< lock timeout of the controllers (the gaze: lock_timeout_s)
+    /// Releasing the grip ends a lock at once, after any press still held (GripLock).
+    GripLock xr_grip_lock = GripLock::Hold;
+    /// More detail in Log.txt (controller focus) and openxr/VRKnob_xr.log (X-Plane's actions and
+    /// bindings, every claim); the layer part takes effect at the next X-Plane start.
+    bool xr_verbose_log = false;
+    HandTargeting xr_targeting = HandTargeting::Laser;
+    double xr_touch_reach_m = 0.02; ///< touch mode: the tip may be this far outside a control
+    // Vibration of the controller that works a control (OpenXR layer).
+    bool xr_haptic_lock = true;      ///< when it locks a control
+    bool xr_haptic_ticks = true;     ///< on every step of a turn, like a detent
+    double xr_haptic_strength = 0.5; ///< amplitude 0..1
+    double xr_haptic_tick_ms = 10;
+    double xr_haptic_lock_ms = 40;
+    // Per controller: highlight of its control, cross/laser colour, VRKnob's own laser (from the
+    // controller to where it points), thumbstick axes (same defaults as the joystick axes).
+    bool xr_left_highlight = false, xr_right_highlight = false;
+    /// The controller's own buttons and thumbstick (OpenXR layer): while the grip is held, the mapped
+    /// inputs work VRKnob and X-Plane doesn't see them (nor the grip); otherwise they're X-Plane's.
+    bool xr_left_buttons = true, xr_right_buttons = true;
+    HandButton xr_left_y = HandButton::Push, xr_left_x = HandButton::Pull;
+    HandButton xr_right_b = HandButton::Push, xr_right_a = HandButton::Pull;
+    HandButton xr_left_stick_click = HandButton::PushLeft, xr_right_stick_click = HandButton::PushLeft;
+    HandButton xr_left_trigger = HandButton::PushRight, xr_right_trigger = HandButton::PushRight;
+    StickSettings xr_left_stick_lr{}, xr_right_stick_lr{};
+    StickSettings xr_left_stick_ud{.drives = StickAxis::Turn2}, xr_right_stick_ud{.drives = StickAxis::Turn2};
+    Rgba xr_left_color{0.55f, 0.80f, 1.0f, 1.0f}, xr_right_color{0.55f, 0.80f, 1.0f, 1.0f}; ///< light blue
 };
 
 /// Sets the encoder fields of `s` to the preset's values (and records the preset).

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
 // Control editor (M5b): profile writers, the editor model and the "swap" option.
 
 #include "vrknob/actuator.h"

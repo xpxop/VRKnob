@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
+
 #pragma once
 // Path helpers. X-Plane paths may mix '\' and '/', and aircraft authored on Windows/macOS
 // may reference files with different letter case than on disk.

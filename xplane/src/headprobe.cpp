@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
+
 #include "headprobe.h"
 
 #include "dataref.h"
@@ -192,17 +195,13 @@ struct HeadProbe::Impl {
 
 // ---------------------------------------------------------------------------------------------
 
-HeadProbe::Impl::Impl(XPLMMenuID menu) {
+HeadProbe::Impl::Impl(XPLMMenuID /*menu*/) {
     cmd_toggle = XPLMCreateCommand("vrknob/headprobe/toggle", "VRKnob: head probe start/stop");
     cmd_mark = XPLMCreateCommand("vrknob/headprobe/mark", "VRKnob: head probe mark target");
     cmd_reset = XPLMCreateCommand("vrknob/headprobe/reset", "VRKnob: head probe restart targets");
     for (auto* c : {cmd_toggle, cmd_mark, cmd_reset}) XPLMRegisterCommandHandler(c, command_cb, 1, this);
 
-    if (menu) {
-        XPLMAppendMenuItemWithCommand(menu, "Head probe: start/stop", cmd_toggle);
-        XPLMAppendMenuItemWithCommand(menu, "Head probe: mark target", cmd_mark);
-        XPLMAppendMenuItemWithCommand(menu, "Head probe: restart targets", cmd_reset);
-    }
+    // Spike A tool (development): commands only, no menu items.
 
     XPLMCreateFlightLoop_t params{};
     params.structSize = sizeof(params);

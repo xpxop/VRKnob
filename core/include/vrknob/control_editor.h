@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
+
 #pragma once
 // The control editor (M5b), sim-independent: edits one control's profile entry in a window that
 // works with the VR laser and the mouse. Pages:

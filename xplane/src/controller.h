@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
+
 #pragma once
 // The VRKnob controller: gaze targeting, lock and encoder actuation, overlays, info window.
 //

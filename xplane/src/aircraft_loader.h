@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
+
 #pragma once
 // Loads the user's aircraft model (ACF + OBJ8 files) on a worker thread.
 // Only file parsing runs off the main thread; no XPLM calls happen in the worker.

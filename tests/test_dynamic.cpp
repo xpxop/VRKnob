@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
 // M2c: moving / hideable controls and highlights that copy the aircraft's animations.
 
 #include "vrknob/cockpit.h"

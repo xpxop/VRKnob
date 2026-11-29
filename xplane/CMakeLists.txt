@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 xpxop
 # The X-Plane plugin: the only target allowed to include XPLM headers.
 add_library(vrknob_xplane SHARED
     src/plugin.cpp
@@ -9,7 +11,9 @@ add_library(vrknob_xplane SHARED
     src/editor_window.cpp
     src/list_window.cpp
     src/ui_draw.cpp
-    src/clipboard.cpp)
+    src/clipboard.cpp
+    src/xr_input.cpp
+    src/xr_hands.cpp)
 
 target_link_libraries(vrknob_xplane PRIVATE vrknob::core XPLM::SDK)
 

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
+
 #pragma once
 // Diagnostics snapshot (command vrknob/snapshot): the sim state VRKnob saw, so a problem can be
 // reproduced offline with `obj8dump <acf> --snapshot <file>`.

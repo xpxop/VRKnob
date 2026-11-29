@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 xpxop
 # Cross-compile Windows x64 (MSVC ABI) from Linux with clang-cl + lld-link
 # against the MSVC CRT / Windows SDK downloaded by xwin:
 #   xwin --accept-license splat --output ~/.xwin

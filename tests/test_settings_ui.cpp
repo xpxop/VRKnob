@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
 // Settings window model (M5a): rows, value changes, layout and saving.
 
 #include "vrknob/settings_io.h"
@@ -56,7 +58,7 @@ TEST_CASE("settings ui: every settings.json key has a row") {
             CHECK_MESSAGE((d >= r.min && d <= r.max), r.key);
         }
     }
-    CHECK(setting_groups().size() == 5);
+    CHECK(setting_groups().size() == 8); // Targeting, Gaze, Display, VR, Left hand, Right hand, Encoder, Axis
 }
 
 TEST_CASE("settings ui: adjusting values") {

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
+
 #pragma once
 // Maps encoder/button input onto what a manipulator would do when operated with the mouse.
 // Pure planning: returns the commands to run / dataref values to write; the plugin executes them.
