@@ -18,7 +18,7 @@
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
-0. **User:** donation service and link (README "Support" section, `.github/FUNDING.yml`; recommended: GitHub Sponsors, Ko-fi for people without a GitHub account).
+0. **User:** GitHub Sponsors for `xpxop` waits for GitHub's approval; until then the README link and the Sponsor button lead nowhere. Optional: Ko-fi for people without a GitHub account.
 1. **Later:** M3 eye tracking when the headset arrives (X-Plane already enables `XR_EXT_eye_gaze_interaction`); other controller types' buttons (§8 M6, "Other controllers") before a public release, if wanted.
 
 ### Status log
@@ -895,6 +895,7 @@
 - **2026-11-29:** **Cleanup verified in VR** (user: everything works) and **smoke test 12/12** (`xp12_files/Log_smoke.txt`). **Bug found: VR can't be entered a second time** without X-Plane's "reinit OpenXR" (`Log.txt`: `OpenXR error -47 - XR_ERROR_ACTIONSETS_ALREADY_ATTACHED`, "Could not initialize HMD"). Cause: X-Plane keeps its instance on VR exit and re-suggests its bindings for the next session; the layer's action set, attached to the old session, was still alive, and VDXR refuses bindings while an attached set exists. **Fix:** the layer destroys its action set after each session and creates a fresh one (`renew_action_set()`); it logs `app action set … created/destroyed (n alive)` to confirm X-Plane's side. Fake runtime now enforces the rule; new test with two sessions in one instance (fails without the fix). `XR buttons:` log line only when a hand is switched on/off. 131 tests pass, `./build.sh all` clean. **Test (user):** enter VR, exit, enter again (no reinit), controllers work; exit/enter a third time; send `VRKnob_xr.log`.
 - **2026-11-29:** **VR re-entry fix verified** (user; `xp12_files/VRKnob_xr.log`, `Log.txt`): VR entered four times in one X-Plane run without "reinit", controllers working. The layer log confirms the cause: on every VR exit X-Plane destroys its action set (`app action set destroyed (0 alive)`) and creates a new one for the next session; the layer's set is renewed in between. On the fourth, very quick re-entry X-Plane logged three `XR_ERROR_TIME_INVALID` (its `vr_hardware_openxr.cpp:1503`, during `rebuild_teleport_matrix`, before `xrBeginSession`), then the session started normally; the layer doesn't touch that call path (it only adds to `xrWaitFrame` once frames run), so this is X-Plane's own and harmless.
 - **2026-11-29:** **Release 1.1.0** (user request): README (VR controllers in intro, requirements, installation with `openxr/`, updating note, info window), new `CHANGELOG.md` (also in the release zip), branch `openxr` merged into master, version 1.1.0, tag `v1.1.0`, GitHub release with both zips.
+- **2026-11-29:** **Donations:** GitHub Sponsors set up for `xpxop` (approval pending). `.github/FUNDING.yml` (`github: xpxop`, Sponsor button) and a README "Support" section; in the next release zip with the README.
 
 ---
 

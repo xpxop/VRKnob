@@ -131,6 +131,12 @@ C++20, CMake ≥ 3.28, Ninja, clang 20. Windows is cross-built on Linux with cla
 
 Developer notes are in `CLAUDE.md` and `project_plan.md`.
 
+## Support
+
+VRKnob is free, made by one person in their spare time. If it makes your VR flying better, you can
+support it through [GitHub Sponsors](https://github.com/sponsors/xpxop). Bug reports and community
+profiles help just as much.
+
 ## Licence
 
 Copyright (c) 2026 xpxop. MIT, see `LICENSE`. Contributions, including community profiles, are accepted under the same licence.
