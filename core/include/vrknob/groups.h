@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
+
 #pragma once
 // Control groups for the control list ("Area | Side | Name", e.g. "Pedestal | Captain | FMC1").
 //

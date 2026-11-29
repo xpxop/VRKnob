@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
 // Diagnostics snapshot (core/snapshot.h): written by vrknob/snapshot, read by obj8dump --snapshot.
 
 #include "vrknob/snapshot.h"

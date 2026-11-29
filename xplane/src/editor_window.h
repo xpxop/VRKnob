@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
+
 #pragma once
 // The control editor window (M5b): shows core/control_editor.h pages for one control, turns
 // mouse / VR-laser clicks into changes, and takes typed command names from the keyboard.

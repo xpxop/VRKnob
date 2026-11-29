@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
+
 #pragma once
 // The settings window (M5a): draws the page model from core/settings_ui.h with XPLMDrawString and
 // translucent dark boxes (no OpenGL), and turns mouse / VR-laser clicks into setting changes.

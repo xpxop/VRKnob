@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 xpxop
 # Run at every build (cmake -P): writes OUT with the git commit of the source tree, e.g.
 #   #define VRKNOB_GIT_DESCRIBE "4b03037-dirty" (tags excluded: the version is shown separately)
 # configure_file only touches OUT when the text changes, so nothing rebuilds needlessly.

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
+
 #pragma once
 // Joystick axis as an alternative to an encoder (user design, 2026-11-15): a self-centring stick
 // axis drives cw/ccw (another one cw2/ccw2). Deflection beyond the deadzone becomes a click rate,

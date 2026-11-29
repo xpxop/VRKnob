@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
+
 #pragma once
 // Settings file: <plugin>/settings.json. Every field of vrknob::Settings, written with the
 // defaults when the file does not exist. Unknown keys and wrong types are reported, not fatal.

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
 // Control grouping, role assignment and target resolution on small synthetic cockpits.
 
 #include "vrknob/cockpit.h"

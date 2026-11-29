@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
+
 #pragma once
 // Lock state machine: decides which control receives encoder input. Time is passed in (seconds,
 // any monotonic clock) so the logic is testable.

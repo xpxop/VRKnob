@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
+
 #pragma once
 // The settings window (M5a), sim-independent: which settings it shows, how a click changes them,
 // and where everything sits. The plugin only draws the items and forwards mouse clicks.

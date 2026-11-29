@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
+
 #include "controller.h"
 
 #include "dataref.h"
@@ -5,7 +8,8 @@
 #include "settings_window.h"
 #include "editor_window.h"
 #include "list_window.h"
-#include "xr_input.h"
+#include "source.h"
+#include "xr_hands.h"
 #include "vrknob/control_editor.h"
 #include "vrknob/actuator.h"
 #include "vrknob/cockpit.h"
@@ -306,24 +310,11 @@ struct Controller::Impl {
     XPLMCommandRef cmd_reload = nullptr;
     XPLMCommandRef cmd_snapshot = nullptr;
 
-    // VR controllers through the OpenXR layer (xr_input.h): one pointer per hand.
-    XrInput xr;
-    XrBridgeState xr_state;
-    bool xr_ok = false;          ///< xr_state is current
-    bool xr_fresh = false;       ///< the layer's frame counter advanced within the last 0.5 s
-    std::uint64_t xr_last_frame = 0;
-    float xr_frame_time = 0;
-    // Controller buttons through the layer: mapping sent with vrknob_xr_configure, claimed presses
-    // seen so far (the layer counts them), the VRKnob button each claimed press started.
-    XrBridgeConfig xr_cfg_sent{};
-    float xr_cfg_at = -1;
-    bool xr_inputs_seen = false;
-    std::array<std::array<std::uint32_t, kXrInputCount>, 2> xr_seen_press{}, xr_seen_release{};
-    std::array<std::array<int, kXrInputCount>, 2> xr_held_button{};
-    std::array<bool, 2> xr_grip_was{};        ///< grip held at the last frame (buttons enabled)
-    std::array<bool, 2> xr_unlock_pending{};  ///< grip released: unlock when nothing is held any more
-    std::uint32_t xr_logged_flags = ~0u;
-    std::string xr_logged_status;
+    // VR controllers through the OpenXR layer (xr_hands.h).
+    XrHands hands;
+    std::vector<XrHands::Press> hand_presses;
+    std::array<bool, 2> grip_was{};       ///< grip held at the last frame (buttons enabled)
+    std::array<bool, 2> unlock_pending{}; ///< grip released: unlock when nothing is held any more
     XPLMCommandRef cmd_add = nullptr;
     std::string edit_after_build; ///< label of an added control whose editor opens after the rebuild
     XPLMCommandRef cmd_settings = nullptr; ///< vrknob/settings: settings window
@@ -393,41 +384,6 @@ struct Controller::Impl {
 
     // Runtime state
     bool hold = false; ///< vrknob/hold is down (gaze, push-to-lock mode)
-    struct DriveLog {
-        int state = 0; ///< 0 idle, 1/2 acceleration level, 3 auto-repeat
-        int steps = 0;
-    };
-    /// One targeting source: the gaze or a VR controller's laser. Each has its own focus, lock,
-    /// inputs and overlays, so both hands and the gaze can work on different controls at once.
-    struct Source {
-        Source(const char* name, const char* prefix, const Settings& s, LockKind kind)
-            : name(name), prefix(prefix), lock(s, kind) {}
-        const char* name;   ///< "gaze", "left", "right"
-        const char* prefix; ///< log prefix: "", "left ", "right "
-        std::unique_ptr<TargetResolver> resolver;
-        GazeResult focus;
-        Ray ray;
-        bool valid = false; ///< controllers: a fresh pose this frame
-        LockStateMachine lock;
-        int logged_focus = -1, logged_lock = -1;
-        std::array<int, 2> pressed{-1, -1};                  ///< control a push began on, per channel
-        std::array<int, 4> pressed_buttons{-1, -1, -1, -1}; ///< control each button press began on
-        std::array<EncoderFilter, 2> filters{};              ///< per channel
-        std::array<std::string, 4> held_turns{}; ///< command held by a turn input (cw, ccw, cw2, ccw2)
-        std::array<DriveLog, 2> drive_log{};
-        std::array<AxisStepper, 2> axis_steppers{};
-        std::array<int, 2> axis_steps{};
-        std::array<double, 4> trace_press{-1, -1, -1, -1}; ///< press time per turn command
-        std::array<int, 4> trace_press_frame{};
-        XPLMInstanceRef hl_inst = nullptr, ring_inst = nullptr, cross_inst = nullptr, laser_inst = nullptr;
-        XPLMObjectRef cross_obj = nullptr, laser_obj = nullptr; ///< this source's colour
-        XPLMObjectRef hl_obj = nullptr; ///< object of hl_inst
-        int hl_control = -1, ring_control = -1;
-        [[nodiscard]] bool hand() const { return prefix[0] != '\0'; }
-        /// Control that receives this source's input: the locked one, else the focus.
-        [[nodiscard]] int target() const { return lock.locked() ? lock.control() : focus.control; }
-        [[nodiscard]] int target_part() const { return lock.locked() ? lock.gazed_part() : focus.part; }
-    };
     static constexpr std::size_t kGaze = 0, kLeft = 1, kRight = 2;
     std::array<Source, 3> src{Source{"gaze", "", settings, LockKind::Gaze},
                               Source{"left", "left ", settings, LockKind::Controller},
@@ -517,13 +473,8 @@ struct Controller::Impl {
     static int command_cb(XPLMCommandRef cmd, XPLMCommandPhase phase, void* refcon);
     /// vrknob/snapshot: writes <plugin>/diagnostics/<acf>_<time>.txt (core/snapshot.h).
     void write_snapshot();
+    /// The VR controllers: layer state, claimed button presses -> handle_button(), grip locks, rays.
     void update_pointers(float now);
-    /// The controller buttons: mapping to the layer, claimed presses -> handle_button().
-    void update_xr_inputs(float now);
-    /// The controller's grip is held now (raw, from the layer).
-    [[nodiscard]] bool grip_down(std::size_t hand) const {
-        return xr_ok && (xr_state.flags & kXrInputsReady) && (xr_state.input[hand].down & (1u << kXrGrip));
-    }
     /// The grip vs. the hand's lock (settings.xr_grip_lock): hold = no timeout while held; hold and
     /// release = releasing it unlocks once nothing started under it is still held.
     void grip_lock(std::size_t hand, bool enabled, float now);
@@ -613,7 +564,7 @@ Controller::Impl::Impl(XPLMMenuID m) : menu(m) {
                          Def{"ccw2", "turn the secondary (inner) knob of the %s counter-clockwise", Channel::Secondary, false, Input::Ccw},
                          Def{"push2", "older name of vrknob/pull", Channel::Secondary, true, Input::Cw, 1}})
     {
-        // The VR controllers get their inputs through the OpenXR layer (update_xr_inputs), not commands.
+        // The VR controllers get their inputs through the OpenXR layer (XrHands), not commands.
         std::string desc = d.desc;
         if (const auto at = desc.find("%s"); at != std::string::npos) desc.replace(at, 2, "looked-at control");
         InputCommand ic{XPLMCreateCommand(std::format("vrknob/{}", d.name).c_str(), ("VRKnob: " + desc).c_str()),
@@ -855,7 +806,7 @@ void Controller::Impl::sync_instances() {
     want_inst(gz().cross_inst, active && settings.cross && gz().cross_obj, gz().cross_obj);
     for (std::size_t i = kLeft; i <= kRight; ++i) {
         Source& h = src[i];
-        const bool on = cockpit && h.valid && (!settings.xr_show_on_grip || grip_down(i - kLeft));
+        const bool on = cockpit && h.valid && (!settings.xr_show_on_grip || hands.grip_down(i - kLeft));
         want_inst(h.cross_inst, on && settings.xr_cross && h.cross_obj, h.cross_obj);
         want_inst(h.laser_inst, on && settings.xr_laser && h.laser_obj, h.laser_obj);
     }
@@ -944,8 +895,8 @@ void Controller::Impl::update() {
     if (cockpit && model) check_scene(now);
     // Controller poses first: whether a hand points somewhere decides about the moving parts update.
     update_pointers(now);
-    const bool hands = src[kLeft].valid || src[kRight].valid;
-    if (cockpit && model && (targeting() || hands || any_locked())) { // moving parts: hit tests and the ring
+    const bool pointing = src[kLeft].valid || src[kRight].valid;
+    if (cockpit && model && (targeting() || pointing || any_locked())) { // moving parts: hit tests and the ring
         const auto td = std::chrono::steady_clock::now();
         read_dynamic();
         update_dynamic(*cockpit, *model, dyn_values);
@@ -1065,133 +1016,57 @@ void Controller::Impl::update() {
 }
 
 void Controller::Impl::update_pointers(float now) {
-    xr_ok = xr.poll(xr_state, now);
-    if (xr_ok && (xr_state.flags != xr_logged_flags || xr_logged_status != xr_state.status)) {
-        xr_logged_flags = xr_state.flags;
-        xr_logged_status = xr_state.status;
-        log("XR layer: {}{}{}{}runtime \"{}\": {}", xr_state.flags & kXrInstance ? "instance, " : "",
-            xr_state.flags & kXrAttached ? "attached, " : "", xr_state.flags & kXrSessionRunning ? "running, " : "",
-            xr_state.flags & kXrDisabled ? "DISABLED, " : "", xr_state.runtime, xr_state.status);
-    }
-    // Poses stay in the layer when X-Plane stops rendering VR frames: only fresh ones count.
-    if (xr_ok && xr_state.frame != xr_last_frame) {
-        xr_last_frame = xr_state.frame;
-        xr_frame_time = now;
-    }
-    xr_fresh = xr_ok && (xr_state.flags & kXrSessionRunning) && now - xr_frame_time < 0.5f;
-    update_xr_inputs(now);
+    hand_presses.clear();
+    hands.update(settings, now, hand_presses);
+    for (const auto& p : hand_presses) handle_button(src[kLeft + p.hand], p.button, p.press);
+    const XrBridgeConfig cfg = xr_config(settings);
+    for (std::size_t h = 0; h < 2; ++h) grip_lock(h, hands.inputs_ready() && cfg.enabled[h], now);
     for (std::size_t i = kLeft; i <= kRight; ++i) {
         Source& h = src[i];
         const bool was = h.valid;
-        h.valid = xr_fresh && settings.xr_pointers && cockpit && h.resolver && xr_state.hand_valid[i - kLeft];
+        h.valid = settings.xr_pointers && cockpit && h.resolver && hands.pose_valid(i - kLeft);
         if (!h.valid) {
-            if (was && h.logged_focus >= 0 && !xr_state.hand_valid[i - kLeft]) log("{}controller: no pose", h.prefix);
+            if (was && h.logged_focus >= 0 && !hands.pose_valid(i - kLeft)) log("{}controller: no pose", h.prefix);
             h.focus = {};
             h.logged_focus = -1;
             if (h.resolver && was) h.resolver->reset();
             continue;
         }
         h.ray = pointer_ray({head_x.get(), head_y.get(), head_z.get()}, head_psi.get(), head_the.get(), head_phi.get(),
-                            xr_state.hand_in_view[i - kLeft], cockpit->cg_offset);
+                            hands.pose(i - kLeft), cockpit->cg_offset);
     }
 }
 
 void Controller::Impl::haptic(const Source& s, bool lock) {
-    if (!s.hand() || !xr_fresh || !(xr_state.flags & kXrInputsReady)) return;
-    if (lock ? !settings.xr_haptic_lock : !settings.xr_haptic_ticks) return;
-    const double ms = lock ? settings.xr_haptic_lock_ms : settings.xr_haptic_tick_ms;
-    xr.haptic(static_cast<int>(&s - src.data()) - 1, static_cast<float>(settings.xr_haptic_strength),
-              static_cast<float>(ms / 1000.0));
+    if (s.hand()) hands.haptic(settings, static_cast<std::size_t>(&s - src.data()) - kLeft, lock);
 }
 
 void Controller::Impl::grip_lock(std::size_t hand, bool enabled, float now) {
     Source& so = src[kLeft + hand];
-    const bool grip = enabled && grip_down(hand);
+    const bool grip = enabled && hands.grip_down(hand);
     if (settings.xr_grip_lock == GripLock::Off) {
         so.lock.hold_open(now, false);
-        xr_unlock_pending[hand] = false;
-        xr_grip_was[hand] = grip;
+        unlock_pending[hand] = false;
+        grip_was[hand] = grip;
         return;
     }
     so.lock.hold_open(now, grip && settings.xr_grip_lock == GripLock::Hold);
-    if (xr_grip_was[hand] && !grip) xr_unlock_pending[hand] = true;
-    if (grip) xr_unlock_pending[hand] = false;
-    xr_grip_was[hand] = grip;
-    if (!xr_unlock_pending[hand]) return;
+    if (grip_was[hand] && !grip) unlock_pending[hand] = true;
+    if (grip) unlock_pending[hand] = false;
+    grip_was[hand] = grip;
+    if (!unlock_pending[hand]) return;
     // Wait for presses / a stick deflection that started under the grip to end.
     const bool busy =
-        std::any_of(xr_held_button[hand].begin(), xr_held_button[hand].end(), [](int b) { return b > 0; }) ||
-        (xr_ok && (xr_state.input[hand].claimed & (1u << kXrStick))) ||
+        hands.button_held(hand) || hands.stick_held(hand) ||
         std::any_of(so.pressed.begin(), so.pressed.end(), [](int c) { return c >= 0; }) ||
         std::any_of(so.pressed_buttons.begin(), so.pressed_buttons.end(), [](int c) { return c >= 0; }) ||
         std::any_of(so.held_turns.begin(), so.held_turns.end(), [](const std::string& t) { return !t.empty(); }) ||
         so.axis_steppers[0].active() || so.axis_steppers[1].active();
     if (busy) return;
-    xr_unlock_pending[hand] = false;
+    unlock_pending[hand] = false;
     if (so.lock.locked()) {
         so.lock.unlock();
         log_lock_change(so, "grip released");
-    }
-}
-
-void Controller::Impl::update_xr_inputs(float now) {
-    if (!xr_ok) {
-        xr_inputs_seen = false;
-        for (std::size_t h = 0; h < 2; ++h) grip_lock(h, false, now);
-        return;
-    }
-    // Mapping -> layer: on change, and once a second (a new OpenXR instance starts unconfigured).
-    const XrBridgeConfig c = xr_config(settings);
-    if (std::memcmp(&c, &xr_cfg_sent, sizeof c) != 0 || now - xr_cfg_at > 1.0f) {
-        const bool changed = std::memcmp(&c, &xr_cfg_sent, sizeof c) != 0;
-        const bool ok = xr.configure(c);
-        if (changed)
-            log("XR buttons: left {}, right {} (grip held = VRKnob){}", c.enabled[0] ? "on" : "off",
-                c.enabled[1] ? "on" : "off", ok ? "" : "; the layer doesn't accept the configuration");
-        xr_cfg_sent = c;
-        xr_cfg_at = now;
-    }
-    const bool ready = (xr_state.flags & kXrInputsReady) != 0;
-    for (std::size_t h = 0; h < 2; ++h) grip_lock(h, ready && xr_inputs_seen && c.enabled[h], now);
-    if (!ready || !xr_inputs_seen) {
-        // Not reading (session ended) or first state: release what VRKnob holds, start counting.
-        for (std::size_t h = 0; h < 2; ++h)
-            for (std::size_t i = 0; i < kXrInputCount; ++i) {
-                if (xr_held_button[h][i] > 0) handle_button(src[kLeft + h], xr_held_button[h][i] - 1, false);
-                xr_held_button[h][i] = 0;
-                xr_seen_press[h][i] = xr_state.input[h].presses[i];
-                xr_seen_release[h][i] = xr_state.input[h].releases[i];
-            }
-        xr_inputs_seen = ready;
-        return;
-    }
-    for (std::size_t h = 0; h < 2; ++h) {
-        Source& so = src[kLeft + h];
-        const XrBridgeHandInput& in = xr_state.input[h];
-        for (std::uint32_t i : {kXrUpper, kXrLower, kXrStickClick, kXrTrigger}) {
-            std::uint32_t& p = xr_seen_press[h][i];
-            std::uint32_t& r = xr_seen_release[h][i];
-            if (in.presses[i] < p || in.releases[i] < r) { // the layer restarted counting
-                p = in.presses[i];
-                r = in.releases[i];
-                continue;
-            }
-            // In order: press, release, press, ... (a short tap can start and end between two frames).
-            while (p != in.presses[i] || r != in.releases[i]) {
-                if (p == r && p != in.presses[i]) {
-                    ++p;
-                    const int b = hand_button(settings, h, i);
-                    xr_held_button[h][i] = b + 1; // 1..4 = VRKnob button + 1, 0 = none
-                    if (b >= 0) handle_button(so, b, true);
-                } else if (r != in.releases[i]) {
-                    ++r;
-                    if (xr_held_button[h][i] > 0) handle_button(so, xr_held_button[h][i] - 1, false);
-                    xr_held_button[h][i] = 0;
-                } else {
-                    break;
-                }
-            }
-        }
     }
 }
 
@@ -1395,9 +1270,7 @@ void Controller::Impl::tick_axes(float now) {
                 const int dir = stick_for_channel(settings, h, k);
                 if (dir < 0) continue;
                 a = stick_response(stick(settings, h, dir == 1));
-                const XrBridgeHandInput& in = xr_state.input[h];
-                if (xr_ok && (xr_state.flags & kXrInputsReady) && (in.claimed & (1u << kXrStick)))
-                    raw = 0.5 + 0.5 * static_cast<double>(dir == 0 ? in.stick_x : in.stick_y);
+                if (hands.stick_held(h)) raw = 0.5 + 0.5 * hands.stick(h, dir == 1);
             } else {
                 a = k == 0 ? settings.axis_turn : settings.axis_turn2;
                 if (a.index < 0 || learning == static_cast<int>(k)) continue;

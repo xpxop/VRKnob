@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
+
 #pragma once
 // Internal helpers for the line-based text formats (OBJ8, ACF, vrconfig).
 

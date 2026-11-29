@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
 // M2d: every manipulator type has a defined behaviour, detents, drag_xy, vrconfig hints.
 
 #include "vrknob/actuator.h"

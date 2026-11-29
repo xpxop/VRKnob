@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
 // Control groups (core/groups.h): automatic grouping, renames, overrides, list view, editor row.
 
 #include "vrknob/cockpit.h"

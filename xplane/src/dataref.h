@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
+
 #pragma once
 // Thin wrapper around XPLMDataRef lookups and reads. Main thread only.
 

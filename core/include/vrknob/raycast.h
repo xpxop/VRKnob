@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
+
 #pragma once
 // Ray/triangle intersection and a bounding volume hierarchy for gaze ray casts against
 // cockpit geometry (tens of thousands of triangles, one or a few rays per frame).

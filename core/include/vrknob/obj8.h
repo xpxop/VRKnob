@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
+
 #pragma once
 // Parser for X-Plane OBJ8 files, limited to what VRKnob needs:
 // vertex positions, indices, TRIS batches, the ANIM_* hierarchy and ATTR_manip_* state.

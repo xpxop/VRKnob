@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
+
 #pragma once
 // All user-tunable behaviour in one place. Defaults only for now; a settings file and UI follow in
 // Milestone 5, so code must read these values instead of hard-coding them.

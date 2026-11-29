@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
+
 #pragma once
 // Spike A: "head probe". Logs every head/camera pose source X-Plane offers so we can find out
 // which one follows the VR headset and how it maps into the aircraft/OBJ frame.

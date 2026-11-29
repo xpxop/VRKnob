@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
+
 #include "layer_logic.h"
 #include "vrknob/frames.h"
 #include "vrknob/resolver.h"
@@ -251,4 +254,36 @@ TEST_CASE("xr mapping: defaults, layer configuration, stick directions") {
     const AxisSettings a = stick_response(s.xr_left_stick_lr);
     CHECK(a.invert);
     CHECK(a.index == -1);
+}
+
+TEST_CASE("xr mapping: claimed press counters -> ordered events") {
+    ClaimedPresses cp;
+    XrBridgeHandInput in;
+    std::vector<ClaimedPresses::Event> ev;
+    in.presses[kXrLower] = 3;
+    in.releases[kXrLower] = 3;
+    cp.update(in, ev); // first call: counters only
+    CHECK(ev.empty());
+    in.presses[kXrLower] = 4;
+    cp.update(in, ev);
+    REQUIRE(ev.size() == 1);
+    CHECK(ev[0].input == kXrLower);
+    CHECK(ev[0].press);
+    ev.clear();
+    in.releases[kXrLower] = 4; // release, then a full tap between two frames
+    in.presses[kXrLower] = 5;
+    in.releases[kXrLower] = 5;
+    in.presses[kXrUpper] = 1;
+    cp.update(in, ev);
+    REQUIRE(ev.size() == 4); // per input in order; inputs by id (upper before lower)
+    CHECK(ev[0].input == kXrUpper);
+    CHECK(ev[0].press);
+    CHECK(ev[1].input == kXrLower);
+    CHECK_FALSE(ev[1].press);
+    CHECK(ev[2].press);
+    CHECK_FALSE(ev[3].press);
+    ev.clear();
+    XrBridgeHandInput fresh; // a new instance: counters back to 0, no events
+    cp.update(fresh, ev);
+    CHECK(ev.empty());
 }

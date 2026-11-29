@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
 // Gaze resolution on the real Laminar C172 (xp12_files/, gitignored; skipped when absent).
 
 #include "vrknob/cockpit.h"

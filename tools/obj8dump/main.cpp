@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
 // obj8dump: print the manipulators of an aircraft (.acf) or a single OBJ8 file.
 //
 //   obj8dump <aircraft.acf | object.obj> [--summary] [--objects]

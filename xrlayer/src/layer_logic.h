@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
+
 #pragma once
 // Pure helpers of the OpenXR layer (no loader, no runtime): unit-tested on the host.
 

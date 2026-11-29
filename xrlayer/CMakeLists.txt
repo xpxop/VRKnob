@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 xpxop
 # VRKnob's OpenXR API layer (VRKnob_xr.dll): VR controller (later: eye gaze) poses for the plugin.
 # Standalone DLL: no XPLM, no core library; shares only the header vrknob/xr_bridge.h.
 set(_oxr "${PROJECT_SOURCE_DIR}/third_party/openxr/include")
@@ -10,7 +12,7 @@ target_compile_definitions(vrknob_xrlayer_logic PUBLIC XR_NO_PROTOTYPES)
 set_target_properties(vrknob_xrlayer_logic PROPERTIES POSITION_INDEPENDENT_CODE ON)
 vrknob_set_warnings(vrknob_xrlayer_logic)
 
-add_library(vrknob_xrlayer SHARED src/layer.cpp)
+add_library(vrknob_xrlayer SHARED src/layer.cpp src/layer_input.cpp)
 target_link_libraries(vrknob_xrlayer PRIVATE vrknob_xrlayer_logic)
 vrknob_set_warnings(vrknob_xrlayer)
 set_target_properties(vrknob_xrlayer PROPERTIES

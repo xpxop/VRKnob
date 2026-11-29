@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
 // VRKnob X-Plane plugin entry points.
 //
 // Rules from the SDK docs that this file follows:
@@ -31,7 +33,8 @@ namespace {
 
 constexpr const char* kName = "VRKnob";
 constexpr const char* kSignature = "vrknob.plugin";
-constexpr const char* kDescription = "Look at a cockpit control and turn it with your encoder.";
+constexpr const char* kDescription =
+    "Look at a cockpit knob and turn it with your encoder or VR controller. (c) 2026 xpxop, MIT licence.";
 
 XPLMFlightLoopID g_deferred_init = nullptr;
 XPLMFlightLoopID g_load_poll = nullptr;

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
+
 #pragma once
 // Picks the control the user is looking at from a gaze ray in the OBJ frame.
 //

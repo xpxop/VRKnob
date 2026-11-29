@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
+
 #pragma once
 // The interface between VRKnob's OpenXR API layer (VRKnob_xr.dll, xrlayer/) and the plugin.
 //

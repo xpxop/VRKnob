@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
+
 #pragma once
 // Generates small OBJ8 files and a PNG palette at runtime, used for overlays drawn with
 // XPLMInstance (the head-probe reticle and target highlights; later the MVP marker).

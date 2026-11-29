@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
+
 #pragma once
 // VRKnob's OpenXR layer from the plugin's side (Windows only; elsewhere everything reports "not
 // available"). See vrknob/xr_bridge.h and xrlayer/src/layer.cpp.

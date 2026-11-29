@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
 // Settings file, per-aircraft profiles and profile-driven input handling.
 
 #include "vrknob/actuator.h"

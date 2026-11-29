@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
+
 #pragma once
 // Parser for an aircraft's VR configuration (<acf stem>_vrconfig.txt), the parts VRKnob uses:
 //

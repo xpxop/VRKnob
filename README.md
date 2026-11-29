@@ -1,9 +1,11 @@
 # VRKnob
 
-**Look at a cockpit control, turn the knob on your joystick.** VRKnob is a plugin for X-Plane 12 that
-lets you work the cockpit in VR without reaching for the VR controllers. You look at a knob, switch or
-button, and the encoders and buttons on your joystick, throttle or button box drive it. Once you turn,
-VRKnob locks onto that control until you stop for a moment, so you can look elsewhere while turning.
+**Look at a cockpit knob and turn it: with the encoder on your joystick, or with your VR controller's
+thumbstick.** VRKnob is a plugin for X-Plane 12 that makes turning knobs in VR quick and comfortable.
+You look at a knob, switch or button, and the encoders and buttons on your joystick, throttle or
+button box drive it. Or point at it with a VR controller, hold the grip, and use its thumbstick and
+buttons. Once you turn, VRKnob locks onto that control until you stop for a moment, so you can look
+elsewhere while turning.
 
 - Works with any aircraft that has clickable 3D cockpit controls. It reads the aircraft's own
   manipulators, so no per-aircraft setup is needed.
@@ -49,41 +51,35 @@ shows where you look. Turn your encoder.
 
 ### VR controllers
 
-X-Plane lets you reassign every button and axis of the VR controllers, so the controllers can drive
-VRKnob too: you look at a control and turn it with the thumbstick instead of twisting your wrist.
-In **Settings > Joystick**, for the controller you want to use:
-- **Buttons** → `vrknob/push`, `vrknob/pull`, `vrknob/push_left`, `vrknob/push_right` (or `vrknob/toggle`).
-- **Thumbstick**, either way:
-  - as an axis: **Plugins > VRKnob > Learn axis for cw/ccw** (or **cw2/ccw2**), then move the stick
-    left and right. The further you push it, the faster the control turns.
-  - or assign the axis to commands in X-Plane's axis settings: `vrknob/cw` / `vrknob/ccw` (one step
-    per command).
+VRKnob knows where each VR controller points (Windows; its own OpenXR layer in `VRKnob/openxr/`,
+loaded by the plugin for X-Plane only). Each hand works the control it points at, while your gaze
+keeps working with your joystick encoders.
 
-Buttons and axes you move to VRKnob no longer do their X-Plane job (click, teleport, turn), so pick
-ones you don't need.
+**Hold the grip**, and that controller's buttons and thumbstick work VRKnob instead of X-Plane:
 
-**Pointing with the controllers** (test version, branch `openxr`, Windows): VRKnob also knows where
-each controller's laser points (its own OpenXR layer in `VRKnob/openxr/`, loaded by the plugin for
-X-Plane only). Each hand works the control under its laser, while your gaze keeps working with
-the normal commands.
+| Input (grip held) | Default |
+| --- | --- |
+| thumbstick right / left | turn the knob cw / ccw (the further you push, the faster) |
+| thumbstick up / down | turn the inner knob (cw2 / ccw2) |
+| B / Y | button 1 (push) |
+| A / X | button 2 (pull) |
+| stick click | button 3 |
+| trigger | button 4 |
 
-**Hold the grip** and that controller's buttons and thumbstick work VRKnob instead of X-Plane:
-- thumbstick left/right: turn (ccw/cw), up/down: the inner knob (cw2/ccw2); the further you push,
-  the faster;
-- B / Y: button 1 (push), A / X: button 2 (pull), stick click: button 3, trigger: button 4.
-
-Without the grip, everything is X-Plane's as usual. A press started with the grip held stays
-VRKnob's until you let go of it. While "Controller buttons" is on for a hand, X-Plane doesn't see that
-hand's grip (no grabbing with it). The controller vibrates when it locks a control and ticks on every
-step. Letting go of the grip ends the lock at once (or, if you switch that off, after the controller
-lock timeout). Change the mapping and the stick response (deadzone, speed, expo) in **Settings >
-Left hand / Right hand**; vibration, lock timeout, crosses and lasers (shown only while the grip is
-held, if you like) in **Settings > VR**. Works with the Oculus/Meta Touch controllers (also what
-Virtual Desktop reports for Quest controllers); other controllers point and touch, but their buttons
-aren't read yet.
-
-**Touch mode** (**Settings > VR > Controller targeting mode**: touch): instead of pointing, reach out
-and touch the control with the tip of the controller.
+- **Without the grip, everything is X-Plane's** as usual: click, teleport, turn, menus.
+- A press that starts with the grip held stays VRKnob's until you let go of it, and the other way round.
+- While **Controller buttons** is on for a hand, X-Plane doesn't see that hand's grip (no grabbing
+  with it).
+- **Letting go of the grip ends the lock** (Settings > VR > Grip lock: `hold` = no timeout while the
+  grip is held, the default; `release` = normal timeout, release unlocks; `off` = timeout only).
+- **Vibration:** a short buzz when a controller locks a control, a tick on every step.
+- **Laser:** while the grip is held, a laser shows what that controller works on (crosses optional).
+- **Touch mode** (Settings > VR > Controller targeting mode: `touch`): reach out and touch the knob
+  with the tip of the controller instead of pointing at it.
+- **Settings > Left hand / Right hand:** the button mapping, what each stick direction turns, and its
+  response (invert, deadzone, speed, expo), the highlight, and the laser colour.
+- Tested with the Oculus/Meta Touch controllers through Virtual Desktop (which reports Quest
+  controllers as Touch). Other controllers point, touch and lock, but their buttons aren't read yet.
 
 Everything else is in the **Plugins > VRKnob** menu and the settings window: highlight colours and
 size, lock timeout, gaze cone, encoder acceleration, joystick axis instead of an encoder.
@@ -129,7 +125,7 @@ Developer notes are in `CLAUDE.md` and `project_plan.md`.
 
 ## Licence
 
-MIT, see `LICENSE`. Contributions, including community profiles, are accepted under the same licence.
+Copyright (c) 2026 xpxop. MIT, see `LICENSE`. Contributions, including community profiles, are accepted under the same licence.
 
 The licence covers the code, not the name: please don't publish modified versions as "VRKnob", so
 users can tell them apart from this project.

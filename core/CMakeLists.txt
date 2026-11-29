@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 xpxop
 # Sim-independent core. Must never include XPLM headers so it stays unit-testable on the host.
 include(FetchContent)
 # JSON for settings and per-aircraft profiles (header-only; used only inside core .cpp files).

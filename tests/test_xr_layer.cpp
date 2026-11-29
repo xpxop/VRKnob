@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
 // The OpenXR layer (xrlayer/src/layer.cpp) against a fake loader + runtime: the test loads the real
 // layer library, negotiates like the OpenXR loader, creates an instance through it and makes the
 // calls X-Plane makes. Linux only (dlopen); the Windows DLL is the same code.

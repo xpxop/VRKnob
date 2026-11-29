@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
 // Settings window model (M5a): rows, value changes, layout and saving.
 
 #include "vrknob/settings_io.h"

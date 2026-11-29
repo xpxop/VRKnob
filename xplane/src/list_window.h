@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
+
 #pragma once
 // "Edit all controls" window (M5b): every control of the aircraft in a scrollable list with
 // [reset] [edit] [ignore] buttons per row, filters (all / visible / customized / ignored) and a

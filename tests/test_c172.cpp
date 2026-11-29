@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
 // Regression tests against the real Laminar C172 files in xp12_files/ (gitignored).
 // Skipped automatically when the files are not present.
 

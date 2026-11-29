@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 xpxop
 # Build everything: Linux debug + unit tests, then both release plugins into dist/VRKnob/.
 # Usage: ./build.sh [dev|linux|windows|all|release]   (default: all)
 #   release = all, then dist/VRKnob-<version>.zip (what users install) and

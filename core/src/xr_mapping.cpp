@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
+
 #include "vrknob/xr_mapping.h"
 
 #include <algorithm>
@@ -55,6 +58,30 @@ XrBridgeConfig xr_config(const Settings& s) {
         c.stick_threshold[h] = static_cast<float>(std::clamp(dz < 1.0 ? dz : 0.1, 0.02, 0.9));
     }
     return c;
+}
+
+void ClaimedPresses::update(const XrBridgeHandInput& in, std::vector<Event>& out) {
+    for (std::uint32_t i = 0; i < kXrInputCount; ++i) {
+        std::uint32_t& p = presses_[i];
+        std::uint32_t& r = releases_[i];
+        if (!seen_ || in.presses[i] < p || in.releases[i] < r) {
+            p = in.presses[i];
+            r = in.releases[i];
+            continue;
+        }
+        while (p != in.presses[i] || r != in.releases[i]) { // press, release, press, ...
+            if (p == r && p != in.presses[i]) {
+                ++p;
+                out.push_back({i, true});
+            } else if (r != in.releases[i]) {
+                ++r;
+                out.push_back({i, false});
+            } else {
+                break;
+            }
+        }
+    }
+    seen_ = true;
 }
 
 } // namespace vrknob

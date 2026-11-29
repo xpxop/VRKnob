@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 xpxop
+
 #pragma once
 // Minimal 3D math for the core: vectors, affine 4x4 matrices, rays.
 // Coordinates follow X-Plane/OpenGL conventions: +x right, +y up, -z forward, metres.
