@@ -134,7 +134,10 @@ Developer notes are in `CLAUDE.md` and `project_plan.md`.
 
 MIT, see `LICENSE`. Contributions, including community profiles, are accepted under the same licence.
 
+The licence covers the code, not the name: please don't publish modified versions as "VRKnob", so
+users can tell them apart from this project.
+
 ## Third-party software
 
-VRKnob uses [nlohmann/json](https://github.com/nlohmann/json) (MIT licence); see
-`THIRD_PARTY_NOTICES.txt`.
+VRKnob uses [nlohmann/json](https://github.com/nlohmann/json) (MIT licence) and the OpenXR SDK
+headers (Khronos, Apache-2.0/MIT); see `THIRD_PARTY_NOTICES.txt`.

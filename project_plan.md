@@ -1040,6 +1040,7 @@ Neither sim gives plugins eye gaze. An OpenXR API layer would read `XR_EXT_eye_g
       ▲ later: OpenXR eye-gaze layer → shared memory
 ```
 - **2026-11-29:** **Name stays VRKnob** (user): the core is still efficient, ergonomic turning of knobs in VR; controllers and eye tracking are new ways to do that. A tagline can show the scope. Licence for the public release still open (options discussed: MIT + donations, PolyForm Noncommercial, closed freeware).
+- **2026-11-29:** **Licence: MIT stays, donationware** (user). README: name note (forks shouldn't be published as "VRKnob"); OpenXR headers listed under third-party software. To do: donation link (README "Support" section, `.github/FUNDING.yml`, x-plane.org listing) once the user gives the service and link.
 - **Lock state machine:**
   - `IDLE`: highlight the current candidate.
   - First tick or press: lock and pass the input through.
