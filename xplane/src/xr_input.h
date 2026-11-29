@@ -12,7 +12,8 @@ namespace vrknob::xp {
 /// Points the OpenXR loader at <plugin>/openxr (XR_API_LAYER_PATH) and enables the layer
 /// (XR_ENABLE_API_LAYERS). Must run in XPluginStart: in the user's Log.txt, X-Plane creates its
 /// OpenXR instance after the plugins started. Returns a line for the log.
-std::string enable_xr_layer(const std::filesystem::path& plugin_dir);
+/// `verbose`: the layer writes X-Plane's actions, bindings and every claim to its log (VRKNOB_XR_VERBOSE).
+std::string enable_xr_layer(const std::filesystem::path& plugin_dir, bool verbose);
 
 class XrInput {
 public:

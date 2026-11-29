@@ -72,6 +72,7 @@ struct Layer {
     XrBridgeState state{};
     std::FILE* log = nullptr;
     bool active = false; ///< hooks add VRKnob's action set (X-Plane, setup ok, not disabled)
+    bool verbose = false; ///< VRKNOB_XR_VERBOSE=1 (plugin setting xr_verbose_log): X-Plane's actions, claims
 
     XrInstance instance = XR_NULL_HANDLE;
     PFN_xrGetInstanceProcAddr next_gipa = nullptr;
@@ -355,7 +356,7 @@ XrResult XRAPI_CALL hook_SuggestInteractionProfileBindings(XrInstance instance,
                 list.emplace_back(s->suggestedBindings[i].action, s->suggestedBindings[i].binding);
         }
     }
-    if (touch) { // probe: which X-Plane action reads which Touch input
+    if (touch && l.verbose) { // which X-Plane action reads which Touch input
         for (uint32_t i = 0; i < s->countSuggestedBindings; ++i) {
             std::string name;
             {
@@ -425,7 +426,8 @@ XrResult XRAPI_CALL hook_CreateAction(XrActionSet set, const XrActionCreateInfo*
     a.name = ci->actionName;
     a.type = ci->actionType;
     a.has_hands = left && right;
-    note_locked(false, "app action %s (type %d, %u subaction paths%s)", ci->actionName, static_cast<int>(ci->actionType),
+    if (l.verbose)
+        note_locked(false, "app action %s (type %d, %u subaction paths%s)", ci->actionName, static_cast<int>(ci->actionType),
                 ci->countSubactionPaths, a.has_hands ? ": both hands" : "");
     return r;
 }
@@ -476,7 +478,7 @@ void refresh_profiles(XrSession session) {
     note_locked(false, "current profiles: left %s, right %s", names[0].empty() ? "none" : names[0].c_str(),
                 names[1].empty() ? "none" : names[1].c_str());
     for (const auto& [a, info] : l.app_actions)
-        if (info.bound[0] | info.bound[1])
+        if (l.verbose && (info.bound[0] | info.bound[1]))
             note_locked(false, "  app action %s reads claimable inputs left 0x%x, right 0x%x", info.name.c_str(),
                         info.bound[0], info.bound[1]);
 }
@@ -598,7 +600,7 @@ void after_sync(XrSession session) {
             in.stick_y = sy[h];
             const std::uint32_t changed = before ^ l.claims[h].claimed();
             for (int k = 0; k < static_cast<int>(kXrInputCount) && changed; ++k)
-                if ((changed >> k) & 1u && l.claim_logs < 300) {
+                if ((changed >> k) & 1u && l.verbose && l.claim_logs < 300) {
                     ++l.claim_logs;
                     note_locked(false, "%s %s: %s", h ? "right" : "left", input_name(k),
                                 (l.claims[h].claimed() >> k) & 1u ? "VRKnob's" : "back to the app");
@@ -673,7 +675,7 @@ Plan plan_for(const XrActionStateGetInfo* info) {
                     : info->subactionPath == l.hand[0] ? 0
                     : info->subactionPath == l.hand[1] ? 1
                                                        : -2;
-    if (sub > -2 && !a.logged_query[sub + 1]) {
+    if (sub > -2 && !a.logged_query[sub + 1] && l.verbose) {
         a.logged_query[sub + 1] = true;
         note_locked(false, "probe: app reads %s for %s", a.name.c_str(), sub < 0 ? "both hands" : sub ? "right" : "left");
     }
@@ -879,6 +881,8 @@ XrResult XRAPI_CALL layer_CreateApiLayerInstance(const XrInstanceCreateInfo* inf
     // VRKNOB_XR_ANY_PROCESS=1: unit tests (tests/test_xr_layer.cpp) drive the layer from their own process.
     const char* any = std::getenv("VRKNOB_XR_ANY_PROCESS");
     const bool xplane = exe.starts_with("x-plane") || (any && std::string_view(any) == "1");
+    const char* verbose = std::getenv("VRKNOB_XR_VERBOSE");
+    L().verbose = verbose && std::string_view(verbose) == "1";
     bool ok = false;
     try {
         if (xplane) ok = setup(*instance, gipa);
@@ -894,7 +898,7 @@ XrResult XRAPI_CALL layer_CreateApiLayerInstance(const XrInstanceCreateInfo* inf
     std::lock_guard lk(L().mu);
     L().active = ok;
     if (!xplane) note_locked(false, "not X-Plane (%s): pass-through only", exe.c_str());
-    else if (info) {
+    else if (info && L().verbose) {
         std::string ext;
         for (uint32_t i = 0; i < info->enabledExtensionCount; ++i) add_word(ext, info->enabledExtensionNames[i]);
         note_locked(false, "probe: app extensions: %s", ext.c_str());

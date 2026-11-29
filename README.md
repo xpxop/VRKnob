@@ -85,9 +85,6 @@ aren't read yet.
 **Touch mode** (**Settings > VR > Controller targeting mode**: touch): instead of pointing, reach out
 and touch the control with the tip of the controller.
 
-The hands also have commands, for other buttons X-Plane knows: `vrknob/left/cw`, `ccw`, `cw2`,
-`ccw2`, `push`, `pull`, `push_left`, `push_right`, and the same with `right`.
-
 Everything else is in the **Plugins > VRKnob** menu and the settings window: highlight colours and
 size, lock timeout, gaze cone, encoder acceleration, joystick axis instead of an encoder.
 

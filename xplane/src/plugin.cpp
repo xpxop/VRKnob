@@ -159,8 +159,7 @@ PLUGIN_API int XPluginStart(char* outName, char* outSig, char* outDesc) {
     const int item = XPLMAppendMenuItem(plugins, "VRKnob", nullptr, 0);
     g_menu = XPLMCreateMenu("VRKnob", plugins, item, nullptr, nullptr);
     g_controller = std::make_unique<vrknob::xp::Controller>(g_menu);
-    XPLMAppendMenuSeparator(g_menu);
-    g_headprobe = std::make_unique<vrknob::xp::HeadProbe>(g_menu);
+    g_headprobe = std::make_unique<vrknob::xp::HeadProbe>(g_menu); // development tool: commands only
     XPLMAppendMenuSeparator(g_menu);
     const int about = XPLMAppendMenuItem(g_menu, ("VRKnob " + vrknob::xp::full_version()).c_str(), nullptr, 0);
     XPLMEnableMenuItem(g_menu, about, 0); // information only

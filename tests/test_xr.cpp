@@ -1,6 +1,7 @@
 #include "layer_logic.h"
 #include "vrknob/frames.h"
 #include "vrknob/resolver.h"
+#include "vrknob/xr_mapping.h"
 
 #include <doctest/doctest.h>
 
@@ -213,4 +214,41 @@ TEST_CASE("xr layer logic: changedSinceLastSync follows what the app was shown")
     CHECK(t.report(3, 1, 0, false)); // unmasked, previous sync masked: still the layer's call
     CHECK(t.changed());
     CHECK_FALSE(t.report(4, 1, 0, false)); // runtime's own value from now on
+}
+
+TEST_CASE("xr mapping: defaults, layer configuration, stick directions") {
+    Settings s;
+    CHECK(hand_button(s, 1, kXrUpper) == 0); // B = push
+    CHECK(hand_button(s, 1, kXrLower) == 1); // A = pull
+    CHECK(hand_button(s, 0, kXrStickClick) == 2);
+    CHECK(hand_button(s, 0, kXrTrigger) == 3);
+    CHECK(hand_button(s, 0, kXrGrip) == -1);
+    CHECK(stick_for_channel(s, 0, 0) == 0); // left/right turns
+    CHECK(stick_for_channel(s, 0, 1) == 1); // up/down turns the inner knob
+    XrBridgeConfig c = xr_config(s);
+    CHECK(c.enabled[0] == 1);
+    CHECK(c.mapped[1] == ((1u << kXrUpper) | (1u << kXrLower) | (1u << kXrStickClick) | (1u << kXrTrigger) |
+                          (1u << kXrStick)));
+    CHECK(c.modifier[1] == kXrGrip);
+    CHECK(c.stick_threshold[1] == doctest::Approx(0.1f));
+
+    s.xr_right_b = HandButton::None;
+    s.xr_right_stick_lr.drives = StickAxis::None;
+    s.xr_right_stick_ud.drives = StickAxis::None;
+    s.xr_left_stick_ud.deadzone = 0.3;
+    s.xr_left_buttons = false;
+    c = xr_config(s);
+    CHECK(c.enabled[0] == 0);
+    CHECK(c.mapped[1] == ((1u << kXrLower) | (1u << kXrStickClick) | (1u << kXrTrigger)));
+    CHECK(c.stick_threshold[0] == doctest::Approx(0.1f)); // the smaller deadzone of both directions
+    s.xr_pointers = false;
+    CHECK(xr_config(s).enabled[1] == 0);
+
+    s.xr_left_stick_lr.drives = StickAxis::Turn2; // both drive turn2: left/right wins
+    CHECK(stick_for_channel(s, 0, 1) == 0);
+    CHECK(stick_for_channel(s, 0, 0) == -1);
+    s.xr_left_stick_lr.invert = true;
+    const AxisSettings a = stick_response(s.xr_left_stick_lr);
+    CHECK(a.invert);
+    CHECK(a.index == -1);
 }

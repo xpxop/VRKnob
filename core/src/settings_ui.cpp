@@ -75,9 +75,11 @@ void color(std::vector<SettingRow>& rows, const char* key, const char* group, co
     rows.push_back(std::move(a));
 }
 
-void axis(std::vector<SettingRow>& rows, const char* key, const char* group, const char* what,
-          AxisSettings Settings::* m, const char* learn_command) {
-    const std::string k = key, w = what;
+/// Invert / deadzone / max steps/s / expo rows of an axis-like struct (AxisSettings, StickSettings),
+/// keys "<key>.<field>".
+template <class A>
+void response_rows(std::vector<SettingRow>& rows, const std::string& k, const char* group, A Settings::* m,
+                   const std::string& invert_label) {
     auto sub = [&](const char* name, const std::string& label, const std::string& help, RowKind kind, double step,
                    double lo, double hi, auto field) {
         SettingRow r;
@@ -91,46 +93,52 @@ void axis(std::vector<SettingRow>& rows, const char* key, const char* group, con
         };
         rows.push_back(std::move(r));
     };
+    sub("invert", invert_label, "Swap the directions.", RowKind::Bool, 1, 0, 1, &A::invert);
+    sub("deadzone", "  deadzone", "Deflection (fraction of half the travel) that does nothing.", RowKind::Number,
+        0.02, 0, 0.5, &A::deadzone);
+    sub("max_rate_hz", "  max steps/s", "Steps per second at full deflection (at most one per frame).",
+        RowKind::Number, 5, 1, 100, &A::max_rate_hz);
+    sub("expo", "  expo", "0 = linear, 1 = cubic: finer control near the centre.", RowKind::Number, 0.1, 0, 1,
+        &A::expo);
+}
+
+/// A joystick axis: learn button, axis number, response.
+void axis(std::vector<SettingRow>& rows, const char* key, const char* group, const char* what,
+          AxisSettings Settings::* m, const char* learn_command) {
+    const std::string k = key, w = what;
     SettingRow learn;
     learn.key = k + ".learn", learn.group = group, learn.label = "Axis for " + w;
     learn.help = "Click, then move the stick fully to one side within 10 s (set the axis to \"none\" in X-Plane).";
     learn.kind = RowKind::Command, learn.command = learn_command;
     rows.push_back(std::move(learn));
-    sub("index", "  axis number", "Index into sim/joystick/joystick_axis_values; -1 = off.", RowKind::Number, 1, -1,
-        199, &AxisSettings::index);
-    sub("invert", "  invert", "Swap the directions of the axis.", RowKind::Bool, 1, 0, 1, &AxisSettings::invert);
-    sub("deadzone", "  deadzone", "Deflection (fraction of half the travel) that does nothing.", RowKind::Number,
-        0.02, 0, 0.5, &AxisSettings::deadzone);
-    sub("max_rate_hz", "  max steps/s", "Steps per second at full deflection (at most one per frame).",
-        RowKind::Number, 5, 1, 100, &AxisSettings::max_rate_hz);
-    sub("expo", "  expo", "0 = linear, 1 = cubic: finer control near the centre.", RowKind::Number, 0.1, 0, 1,
-        &AxisSettings::expo);
+    SettingRow index;
+    index.key = k + ".index", index.group = group, index.label = "  axis number";
+    index.help = "Index into sim/joystick/joystick_axis_values; -1 = off.";
+    index.kind = RowKind::Number, index.step = 1, index.min = -1, index.max = 199;
+    index.get = [m](const Settings& s) { return static_cast<double>((s.*m).index); };
+    index.set = [m](Settings& s, double v) { (s.*m).index = static_cast<int>(v); };
+    rows.push_back(std::move(index));
+    response_rows(rows, k, group, m, "  invert");
 }
 
-/// A controller thumbstick's response (the stick comes from the OpenXR layer: no axis number).
+/// A VR controller thumbstick direction: what it drives, then its response.
 void stick_rows(std::vector<SettingRow>& rows, const char* key, const char* group, const char* what,
-                AxisSettings Settings::* m) {
-    const std::string k = key, w = what;
-    auto sub = [&](const char* name, const std::string& label, const std::string& help, RowKind kind, double step,
-                   double lo, double hi, auto field) {
-        SettingRow r;
-        r.key = k + "." + name, r.group = group, r.label = label, r.help = help, r.kind = kind;
-        r.step = step, r.min = lo, r.max = hi;
-        r.get = [m, field](const Settings& s) { return static_cast<double>((s.*m).*field); };
-        r.set = [m, field](Settings& s, double v) {
-            using T = std::remove_reference_t<decltype((s.*m).*field)>;
-            if constexpr (std::is_same_v<T, bool>) (s.*m).*field = v != 0;
-            else (s.*m).*field = static_cast<T>(v);
-        };
-        rows.push_back(std::move(r));
+                const char* help, StickSettings Settings::* m) {
+    static const std::vector<std::pair<StickAxis, const char*>> names{
+        {StickAxis::None, "none"}, {StickAxis::Turn, "turn"}, {StickAxis::Turn2, "turn2"}};
+    SettingRow r;
+    r.key = std::string(key) + ".drives", r.group = group, r.label = what, r.help = help, r.kind = RowKind::Choice;
+    for (const auto& [e, n] : names) r.choices.emplace_back(n);
+    r.get = [m](const Settings& s) {
+        for (std::size_t i = 0; i < names.size(); ++i)
+            if (names[i].first == (s.*m).drives) return static_cast<double>(i);
+        return 0.0;
     };
-    sub("invert", w + ": invert", "Swap the directions.", RowKind::Bool, 1, 0, 1, &AxisSettings::invert);
-    sub("deadzone", "  deadzone", "Deflection (fraction of the travel) that does nothing.", RowKind::Number, 0.02, 0,
-        0.5, &AxisSettings::deadzone);
-    sub("max_rate_hz", "  max steps/s", "Steps per second at full deflection (at most one per frame).",
-        RowKind::Number, 5, 1, 100, &AxisSettings::max_rate_hz);
-    sub("expo", "  expo", "0 = linear, 1 = cubic: finer control near the centre.", RowKind::Number, 0.1, 0, 1,
-        &AxisSettings::expo);
+    r.set = [m](Settings& s, double v) {
+        (s.*m).drives = names[static_cast<std::size_t>(std::clamp<double>(v, 0, static_cast<double>(names.size() - 1)))].first;
+    };
+    rows.push_back(std::move(r));
+    response_rows(rows, key, group, m, "  invert");
 }
 
 std::vector<SettingRow> make_rows() {
@@ -226,9 +234,11 @@ std::vector<SettingRow> make_rows() {
     r.push_back(number("xr_lock_timeout_s", V, "Controller lock timeout (s)",
                        "A controller's lock ends this long after its last input.", &Settings::xr_lock_timeout_s, 0.25,
                        0.25, 10));
-    r.push_back(boolean("xr_unlock_on_grip_release", V, "Unlock on grip release",
-                        "Letting go of the grip ends the lock at once; while it's held the lock doesn't time out.",
-                        &Settings::xr_unlock_on_grip_release));
+    r.push_back(choice("xr_grip_lock", V, "Grip lock",
+                       "off: normal timeout; hold: no timeout while the grip is held, release unlocks; release: "
+                       "normal timeout, release unlocks.",
+                       &Settings::xr_grip_lock,
+                       {{GripLock::Off, "off"}, {GripLock::Hold, "hold"}, {GripLock::Release, "release"}}));
     r.push_back(choice("xr_targeting", V, "Controller targeting mode",
                        "laser: what the laser points at; touch: what the controller's tip touches.",
                        &Settings::xr_targeting, {{HandTargeting::Laser, "laser"}, {HandTargeting::Touch, "touch"}}));
@@ -245,13 +255,14 @@ std::vector<SettingRow> make_rows() {
                        &Settings::xr_haptic_tick_ms, 2, 1, 50));
     r.push_back(number("xr_haptic_lock_ms", V, "Lock vibration (ms)", "Length of the lock vibration.",
                        &Settings::xr_haptic_lock_ms, 10, 5, 200));
+    r.push_back(boolean("xr_verbose_log", V, "Verbose VR log",
+                        "More detail in Log.txt and openxr/VRKnob_xr.log (the layer part from the next X-Plane start).",
+                        &Settings::xr_verbose_log));
     const std::vector<std::pair<HandButton, const char*>> buttons{{HandButton::None, "none"},
                                                                   {HandButton::Push, "push"},
                                                                   {HandButton::Pull, "pull"},
                                                                   {HandButton::PushLeft, "push_left"},
                                                                   {HandButton::PushRight, "push_right"}};
-    const std::vector<std::pair<StickAxis, const char*>> axes{
-        {StickAxis::None, "none"}, {StickAxis::Turn, "turn"}, {StickAxis::Turn2, "turn2"}};
     for (const bool left : {true, false}) {
         const char* H = left ? "Left hand" : "Right hand";
         r.push_back(boolean(left ? "xr_left_buttons" : "xr_right_buttons", H, "Controller buttons",
@@ -270,21 +281,17 @@ std::vector<SettingRow> make_rows() {
         r.push_back(choice(left ? "xr_left_trigger" : "xr_right_trigger", H, "  Trigger",
                            "VRKnob button for the trigger (only while the grip is held; else X-Plane's click).",
                            left ? &Settings::xr_left_trigger : &Settings::xr_right_trigger, buttons));
-        r.push_back(choice(left ? "xr_left_stick_lr" : "xr_right_stick_lr", H, "  Stick left/right",
-                           "Right = cw; speed from the cw/ccw axis settings below.",
-                           left ? &Settings::xr_left_stick_lr : &Settings::xr_right_stick_lr, axes));
-        r.push_back(choice(left ? "xr_left_stick_ud" : "xr_right_stick_ud", H, "  Stick up/down",
-                           "Up = cw2; speed from the cw2/ccw2 axis settings below.",
-                           left ? &Settings::xr_left_stick_ud : &Settings::xr_right_stick_ud, axes));
         r.push_back(boolean(left ? "xr_left_highlight" : "xr_right_highlight", H, "Highlight",
                             "Highlight the control this controller points at / has locked.",
                             left ? &Settings::xr_left_highlight : &Settings::xr_right_highlight));
         color(r, left ? "xr_left_color" : "xr_right_color", H, "Cross / laser colour",
               "Colour of this controller's cross and laser.", left ? &Settings::xr_left_color : &Settings::xr_right_color);
-        stick_rows(r, left ? "axis_left_turn" : "axis_right_turn", H, "Stick cw/ccw",
-                   left ? &Settings::axis_left_turn : &Settings::axis_right_turn);
-        stick_rows(r, left ? "axis_left_turn2" : "axis_right_turn2", H, "Stick cw2/ccw2",
-                   left ? &Settings::axis_left_turn2 : &Settings::axis_right_turn2);
+        stick_rows(r, left ? "xr_left_stick_lr" : "xr_right_stick_lr", H, "Stick left/right",
+                   "What pushing the stick right (cw) / left (ccw) turns: turn = the knob, turn2 = the inner knob.",
+                   left ? &Settings::xr_left_stick_lr : &Settings::xr_right_stick_lr);
+        stick_rows(r, left ? "xr_left_stick_ud" : "xr_right_stick_ud", H, "Stick up/down",
+                   "What pushing the stick up (cw) / down (ccw) turns: turn = the knob, turn2 = the inner knob.",
+                   left ? &Settings::xr_left_stick_ud : &Settings::xr_right_stick_ud);
     }
 
     const char* E = "Encoder";

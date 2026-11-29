@@ -20,6 +20,7 @@
 #include "vrknob/settings.h"
 #include "vrknob/settings_io.h"
 #include "vrknob/snapshot.h"
+#include "vrknob/xr_mapping.h"
 
 #include <XPLMCamera.h>
 #include <XPLMDataAccess.h>
@@ -272,15 +273,13 @@ struct Controller::Impl {
     int item_toggle = -1, item_mode = -1;
     int item_profile = -1; ///< greyed-out line: the loaded profile file
     XPLMCommandRef cmd_toggle = nullptr, cmd_hold = nullptr, cmd_mode = nullptr;
-    /// Input commands: vrknob/cw, ccw, cw2, ccw2 and the four buttons, per source (vrknob/...,
-    /// vrknob/left/..., vrknob/right/...).
+    /// Input commands of the gaze: vrknob/cw, ccw, cw2, ccw2 and the four buttons.
     struct InputCommand {
         XPLMCommandRef ref = nullptr;
         Channel channel = Channel::Primary;
         bool push = false;
         Input turn = Input::Cw;
         int button = -1; ///< 0..3 = push, pull, push_left, push_right
-        std::size_t source = 0;
     };
     std::vector<InputCommand> input_cmds;
     XPLMDataRef variant_ref = nullptr;
@@ -306,7 +305,6 @@ struct Controller::Impl {
     std::shared_ptr<const AircraftModel> last_model; ///< for vrknob/reload
     XPLMCommandRef cmd_reload = nullptr;
     XPLMCommandRef cmd_snapshot = nullptr;
-    XPLMCommandRef cmd_xr_mark = nullptr;
 
     // VR controllers through the OpenXR layer (xr_input.h): one pointer per hand.
     XrInput xr;
@@ -343,13 +341,11 @@ struct Controller::Impl {
     bool profile_rebuild = false;
     XPLMCommandRef cmd_trace = nullptr, cmd_mark = nullptr;
     std::array<XPLMCommandRef, 2> cmd_learn{}; ///< vrknob/axis_learn_turn, _turn2 (gaze joystick axes)
-    XPLMMenuID xr_menu = nullptr; ///< Plugins > VRKnob > VR controllers
     // Joystick axes driving cw/ccw (axis_turn) and cw2/ccw2 (axis_turn2), per source.
     XPLMDataRef axis_values = nullptr; ///< sim/joystick/joystick_axis_values
     int learning = -1;                 ///< axis being learned (cmd_learn index), -1 = none
     std::vector<float> learn_base;
     float learn_until = 0;
-    int item_trace = -1;
     // Encoder trace: raw turn command timing (settings.encoder_trace, vrknob/encoder_trace).
     std::chrono::steady_clock::time_point trace_t0 = std::chrono::steady_clock::now();
     int trace_mark = 0;
@@ -501,8 +497,6 @@ struct Controller::Impl {
     void handle_button(Source& s, int button, bool press);
     void tick_axes(float now);
     [[nodiscard]] double read_axis(int index) const;
-    /// Axis settings of `source` and `channel`.
-    [[nodiscard]] AxisSettings axis_settings(std::size_t source, std::size_t channel) const;
     void finish_learning(int index);
     bool held_turn(Source& s, Channel channel, Input turn, XPLMCommandPhase phase);
     void release_held_turns(Source& s);
@@ -526,17 +520,15 @@ struct Controller::Impl {
     void update_pointers(float now);
     /// The controller buttons: mapping to the layer, claimed presses -> handle_button().
     void update_xr_inputs(float now);
-    [[nodiscard]] HandButton hand_button(std::size_t hand, std::uint32_t input) const;
-    [[nodiscard]] StickAxis stick_axis(std::size_t hand, bool up_down) const;
     /// The controller's grip is held now (raw, from the layer).
     [[nodiscard]] bool grip_down(std::size_t hand) const {
         return xr_ok && (xr_state.flags & kXrInputsReady) && (xr_state.input[hand].down & (1u << kXrGrip));
     }
-    /// Grip held -> no lock timeout; grip released -> unlock once nothing is held (xr_unlock_on_grip_release).
+    /// The grip vs. the hand's lock (settings.xr_grip_lock): hold = no timeout while held; hold and
+    /// release = releasing it unlocks once nothing started under it is still held.
     void grip_lock(std::size_t hand, bool enabled, float now);
     /// Vibration on the controller of `s` (lock = the longer lock pulse, else a step tick).
     void haptic(const Source& s, bool lock);
-    void log_pointers();
     /// vrknob/add_control: adds a control where the gaze meets the cockpit (profile "add").
     void add_control();
     void delete_added(const ControlEditor& ed);
@@ -573,7 +565,7 @@ Controller::Impl::Impl(XPLMMenuID m) : menu(m) {
         plugin_dir = fs::path(normalize_separators(xpl)).parent_path().parent_path();
     }
     load_settings();
-    log("{}", settings.xr_layer ? enable_xr_layer(plugin_dir) : std::string("OpenXR layer: off (settings: xr_layer)"));
+    log("{}", settings.xr_layer ? enable_xr_layer(plugin_dir, settings.xr_verbose_log) : std::string("OpenXR layer: off (settings: xr_layer)"));
 
     cmd_reload = XPLMCreateCommand("vrknob/reload", "VRKnob: reload settings.json and the aircraft profile");
     XPLMRegisterCommandHandler(cmd_reload, command_cb, 1, this);
@@ -589,8 +581,6 @@ Controller::Impl::Impl(XPLMMenuID m) : menu(m) {
     cmd_snapshot = XPLMCreateCommand("vrknob/snapshot",
                                      "VRKnob: write a diagnostics snapshot (dataref values, head pose) for bug reports");
     XPLMRegisterCommandHandler(cmd_snapshot, command_cb, 1, this);
-    cmd_xr_mark = XPLMCreateCommand("vrknob/xr_mark", "VRKnob: log where the VR controllers point (calibration)");
-    XPLMRegisterCommandHandler(cmd_xr_mark, command_cb, 1, this);
     cmd_trace = XPLMCreateCommand("vrknob/encoder_trace", "VRKnob: encoder trace on/off (logs raw turn command timing)");
     cmd_mark = XPLMCreateCommand("vrknob/encoder_mark", "VRKnob: write a numbered marker into the encoder trace");
     XPLMRegisterCommandHandler(cmd_trace, command_cb, 1, this);
@@ -612,7 +602,7 @@ Controller::Impl::Impl(XPLMMenuID m) : menu(m) {
         Input turn;
         int button = -1;
     };
-    // "%s" = the target: "looked-at control" (gaze) or "control the left/right controller points at".
+    // "%s" = the looked-at control.
     for (const Def& d : {Def{"cw", "turn the %s clockwise", Channel::Primary, false, Input::Cw},
                          Def{"ccw", "turn the %s counter-clockwise", Channel::Primary, false, Input::Ccw},
                          Def{"push", "button 1 (push / up) on the %s", Channel::Primary, true, Input::Cw, 0},
@@ -622,20 +612,15 @@ Controller::Impl::Impl(XPLMMenuID m) : menu(m) {
                          Def{"cw2", "turn the secondary (inner) knob of the %s clockwise", Channel::Secondary, false, Input::Cw},
                          Def{"ccw2", "turn the secondary (inner) knob of the %s counter-clockwise", Channel::Secondary, false, Input::Ccw},
                          Def{"push2", "older name of vrknob/pull", Channel::Secondary, true, Input::Cw, 1}})
-        for (std::size_t si = 0; si < src.size(); ++si) {
-            if (si != kGaze && std::string_view(d.name) == "push2") continue;
-            const std::string target =
-                si == kGaze ? std::string("looked-at control")
-                            : std::format("control the {} VR controller points at", src[si].name);
-            std::string desc = d.desc;
-            if (const auto at = desc.find("%s"); at != std::string::npos) desc.replace(at, 2, target);
-            const std::string name =
-                si == kGaze ? std::format("vrknob/{}", d.name) : std::format("vrknob/{}/{}", src[si].name, d.name);
-            InputCommand ic{XPLMCreateCommand(name.c_str(), ("VRKnob: " + desc).c_str()), d.channel, d.push, d.turn,
-                            d.button, si};
-            XPLMRegisterCommandHandler(ic.ref, command_cb, 1, this);
-            input_cmds.push_back(ic);
-        }
+    {
+        // The VR controllers get their inputs through the OpenXR layer (update_xr_inputs), not commands.
+        std::string desc = d.desc;
+        if (const auto at = desc.find("%s"); at != std::string::npos) desc.replace(at, 2, "looked-at control");
+        InputCommand ic{XPLMCreateCommand(std::format("vrknob/{}", d.name).c_str(), ("VRKnob: " + desc).c_str()),
+                        d.channel, d.push, d.turn, d.button};
+        XPLMRegisterCommandHandler(ic.ref, command_cb, 1, this);
+        input_cmds.push_back(ic);
+    }
     if (menu) {
         item_toggle = XPLMAppendMenuItemWithCommand(menu, "Gaze targeting on", cmd_toggle);
         item_mode = XPLMAppendMenuItemWithCommand(menu, "Push-to-lock mode", cmd_mode);
@@ -646,16 +631,8 @@ Controller::Impl::Impl(XPLMMenuID m) : menu(m) {
         XPLMAppendMenuItemWithCommand(menu, "Reload settings and profile", cmd_reload);
         item_profile = XPLMAppendMenuItem(menu, "Profile: (no aircraft)", nullptr, 0);
         XPLMEnableMenuItem(menu, item_profile, 0); // information only
-        item_trace = XPLMAppendMenuItemWithCommand(menu, "Encoder trace", cmd_trace);
-        XPLMAppendMenuItemWithCommand(menu, "Encoder trace: mark", cmd_mark);
-        XPLMAppendMenuItemWithCommand(menu, "Learn axis for cw/ccw", cmd_learn[0]);
-        XPLMAppendMenuItemWithCommand(menu, "Learn axis for cw2/ccw2", cmd_learn[1]);
+        // Encoder trace and axis learning: commands only (the axes are learned in the settings window).
         XPLMAppendMenuItemWithCommand(menu, "Write diagnostics snapshot", cmd_snapshot);
-        const int xr_item = XPLMAppendMenuItem(menu, "VR controllers", nullptr, 0);
-        xr_menu = XPLMCreateMenu("VR controllers", menu, xr_item, nullptr, nullptr);
-        if (xr_menu) {
-            XPLMAppendMenuItemWithCommand(xr_menu, "Log where they point", cmd_xr_mark);
-        }
         update_menu();
     }
 
@@ -694,11 +671,10 @@ Controller::Impl::Impl(XPLMMenuID m) : menu(m) {
 Controller::Impl::~Impl() {
     if (pending.valid()) pending.wait();
     clear_aircraft();
-    for (auto* c : {cmd_toggle, cmd_hold, cmd_mode, cmd_reload, cmd_snapshot, cmd_xr_mark, cmd_add, cmd_settings, cmd_edit,
+    for (auto* c : {cmd_toggle, cmd_hold, cmd_mode, cmd_reload, cmd_snapshot, cmd_add, cmd_settings, cmd_edit,
                     cmd_edit_all, cmd_trace, cmd_mark})
         XPLMUnregisterCommandHandler(c, command_cb, 1, this);
     for (auto* c : cmd_learn) XPLMUnregisterCommandHandler(c, command_cb, 1, this);
-    if (xr_menu) XPLMDestroyMenu(xr_menu);
     for (const auto& ic : input_cmds) XPLMUnregisterCommandHandler(ic.ref, command_cb, 1, this);
     if (pre_loop) XPLMDestroyFlightLoop(pre_loop);
     if (post_loop) XPLMDestroyFlightLoop(post_loop);
@@ -713,8 +689,6 @@ void Controller::Impl::update_menu() {
     XPLMCheckMenuItem(menu, item_toggle, settings.enabled ? xplm_Menu_Checked : xplm_Menu_Unchecked);
     XPLMCheckMenuItem(menu, item_mode,
                       settings.mode == TargetingMode::PushToLock ? xplm_Menu_Checked : xplm_Menu_Unchecked);
-    if (item_trace >= 0)
-        XPLMCheckMenuItem(menu, item_trace, settings.encoder_trace ? xplm_Menu_Checked : xplm_Menu_Unchecked);
 }
 
 void Controller::Impl::destroy_instances() {
@@ -942,8 +916,8 @@ void Controller::Impl::set_focus_logged(const Vec3& head, double hpsi, double ht
 }
 
 void Controller::Impl::log_hand_focus(Source& s) {
-    // Only controls are logged: the laser crosses the gaps between them all the time.
-    if (s.focus.control == s.logged_focus) return;
+    // Verbose only; only controls: the laser crosses the gaps between them all the time.
+    if (!settings.xr_verbose_log || s.focus.control == s.logged_focus) return;
     s.logged_focus = s.focus.control;
     if (s.focus.control < 0) return;
     const GazeResult& f = s.focus;
@@ -1122,22 +1096,6 @@ void Controller::Impl::update_pointers(float now) {
     }
 }
 
-HandButton Controller::Impl::hand_button(std::size_t hand, std::uint32_t input) const {
-    const bool left = hand == 0;
-    switch (input) {
-    case kXrUpper: return left ? settings.xr_left_y : settings.xr_right_b;
-    case kXrLower: return left ? settings.xr_left_x : settings.xr_right_a;
-    case kXrStickClick: return left ? settings.xr_left_stick_click : settings.xr_right_stick_click;
-    case kXrTrigger: return left ? settings.xr_left_trigger : settings.xr_right_trigger;
-    default: return HandButton::None;
-    }
-}
-
-StickAxis Controller::Impl::stick_axis(std::size_t hand, bool up_down) const {
-    if (hand == 0) return up_down ? settings.xr_left_stick_ud : settings.xr_left_stick_lr;
-    return up_down ? settings.xr_right_stick_ud : settings.xr_right_stick_lr;
-}
-
 void Controller::Impl::haptic(const Source& s, bool lock) {
     if (!s.hand() || !xr_fresh || !(xr_state.flags & kXrInputsReady)) return;
     if (lock ? !settings.xr_haptic_lock : !settings.xr_haptic_ticks) return;
@@ -1149,13 +1107,13 @@ void Controller::Impl::haptic(const Source& s, bool lock) {
 void Controller::Impl::grip_lock(std::size_t hand, bool enabled, float now) {
     Source& so = src[kLeft + hand];
     const bool grip = enabled && grip_down(hand);
-    if (!settings.xr_unlock_on_grip_release) {
+    if (settings.xr_grip_lock == GripLock::Off) {
         so.lock.hold_open(now, false);
         xr_unlock_pending[hand] = false;
         xr_grip_was[hand] = grip;
         return;
     }
-    so.lock.hold_open(now, grip);
+    so.lock.hold_open(now, grip && settings.xr_grip_lock == GripLock::Hold);
     if (xr_grip_was[hand] && !grip) xr_unlock_pending[hand] = true;
     if (grip) xr_unlock_pending[hand] = false;
     xr_grip_was[hand] = grip;
@@ -1183,18 +1141,7 @@ void Controller::Impl::update_xr_inputs(float now) {
         return;
     }
     // Mapping -> layer: on change, and once a second (a new OpenXR instance starts unconfigured).
-    XrBridgeConfig c;
-    for (std::size_t h = 0; h < 2; ++h) {
-        c.enabled[h] = settings.xr_pointers && (h == 0 ? settings.xr_left_buttons : settings.xr_right_buttons) ? 1 : 0;
-        std::uint32_t m = 0;
-        for (std::uint32_t in : {kXrUpper, kXrLower, kXrStickClick, kXrTrigger})
-            if (hand_button(h, in) != HandButton::None) m |= 1u << in;
-        if (stick_axis(h, false) != StickAxis::None || stick_axis(h, true) != StickAxis::None) m |= 1u << kXrStick;
-        c.mapped[h] = m;
-        c.modifier[h] = kXrGrip;
-        const double dz = std::min(axis_settings(kLeft + h, 0).deadzone, axis_settings(kLeft + h, 1).deadzone);
-        c.stick_threshold[h] = static_cast<float>(std::clamp(dz, 0.02, 0.9));
-    }
+    const XrBridgeConfig c = xr_config(settings);
     if (std::memcmp(&c, &xr_cfg_sent, sizeof c) != 0 || now - xr_cfg_at > 1.0f) {
         const bool changed = std::memcmp(&c, &xr_cfg_sent, sizeof c) != 0;
         const bool ok = xr.configure(c);
@@ -1233,9 +1180,9 @@ void Controller::Impl::update_xr_inputs(float now) {
             while (p != in.presses[i] || r != in.releases[i]) {
                 if (p == r && p != in.presses[i]) {
                     ++p;
-                    const HandButton b = hand_button(h, i);
-                    xr_held_button[h][i] = static_cast<int>(b); // 1..4 = VRKnob button + 1, 0 = none
-                    if (b != HandButton::None) handle_button(so, static_cast<int>(b) - 1, true);
+                    const int b = hand_button(settings, h, i);
+                    xr_held_button[h][i] = b + 1; // 1..4 = VRKnob button + 1, 0 = none
+                    if (b >= 0) handle_button(so, b, true);
                 } else if (r != in.releases[i]) {
                     ++r;
                     if (xr_held_button[h][i] > 0) handle_button(so, xr_held_button[h][i] - 1, false);
@@ -1245,38 +1192,6 @@ void Controller::Impl::update_xr_inputs(float now) {
                 }
             }
         }
-    }
-}
-
-void Controller::Impl::log_pointers() {
-    if (!xr_ok) {
-        log("XR MARK: the OpenXR layer is not loaded ({})", xr.loaded() ? "state unavailable" : "not in VR yet, or not enabled");
-        return;
-    }
-    const Vec3 head{head_x.get(), head_y.get(), head_z.get()};
-    log("XR MARK frame {} head={:.4f} {:.4f} {:.4f} psi={:.2f} the={:.2f} phi={:.2f}", xr_state.frame, head.x, head.y,
-        head.z, head_psi.get(), head_the.get(), head_phi.get());
-    static constexpr const char* hands[2] = {"left", "right"};
-    for (std::size_t i = 0; i < 2; ++i) {
-        const XrBridgePose& p = xr_state.hand_in_view[i];
-        if (!xr_state.hand_valid[i]) {
-            log("XR MARK {}: no pose", hands[i]);
-            continue;
-        }
-        std::string where = "no cockpit";
-        if (cockpit) {
-            const Ray r = pointer_ray(head, head_psi.get(), head_the.get(), head_phi.get(), p, cockpit->cg_offset);
-            const auto h = cockpit->scene.raycast(r);
-            const GazeResult& g = src[kLeft + i].focus;
-            where = std::format("ray o=({:.4f}, {:.4f}, {:.4f}) d=({:.4f}, {:.4f}, {:.4f}) scene hit {} target {}", r.origin.x,
-                                r.origin.y, r.origin.z, r.dir.x, r.dir.y, r.dir.z,
-                                h ? std::format("{:.3f} m", h->t) : std::string("none"),
-                                g.control >= 0 ? std::format("#{} \"{}\"", g.control,
-                                                             cockpit->controls[static_cast<std::size_t>(g.control)].label)
-                                               : std::string("none"));
-        }
-        log("XR MARK {}: in view p=({:.4f}, {:.4f}, {:.4f}) q=({:.4f}, {:.4f}, {:.4f}, {:.4f}); {}", hands[i], p.px, p.py,
-            p.pz, p.qx, p.qy, p.qz, p.qw, where);
     }
 }
 
@@ -1448,12 +1363,6 @@ namespace {
 constexpr std::array<const char*, 2> kAxisKeys{"axis_turn", "axis_turn2"};
 } // namespace
 
-AxisSettings Controller::Impl::axis_settings(std::size_t source, std::size_t channel) const {
-    if (source == kGaze) return channel == 0 ? settings.axis_turn : settings.axis_turn2;
-    if (source == kLeft) return channel == 0 ? settings.axis_left_turn : settings.axis_left_turn2;
-    return channel == 0 ? settings.axis_right_turn : settings.axis_right_turn2;
-}
-
 void Controller::Impl::tick_axes(float now) {
     // Learning: the axis that moved most from its value at the learn command.
     if (learning >= 0 && axis_values) {
@@ -1477,19 +1386,20 @@ void Controller::Impl::tick_axes(float now) {
     for (std::size_t si = 0; si < src.size(); ++si) {
         Source& s = src[si];
         for (std::size_t k = 0; k < 2; ++k) {
-            const AxisSettings a = axis_settings(si, k);
+            AxisSettings a;
             double raw = 0.5;
             if (s.hand()) {
-                // Controllers: the thumbstick through the layer while VRKnob holds it (grip held);
-                // otherwise centred, which ends a drive.
+                // Controllers: the thumbstick direction that drives this channel, through the layer
+                // while VRKnob holds the stick (grip held); otherwise centred, which ends a drive.
                 const std::size_t h = si - kLeft;
-                const StickAxis want = k == 0 ? StickAxis::Turn : StickAxis::Turn2;
-                const bool lr = stick_axis(h, false) == want, ud = stick_axis(h, true) == want;
-                if (!lr && !ud) continue;
+                const int dir = stick_for_channel(settings, h, k);
+                if (dir < 0) continue;
+                a = stick_response(stick(settings, h, dir == 1));
                 const XrBridgeHandInput& in = xr_state.input[h];
                 if (xr_ok && (xr_state.flags & kXrInputsReady) && (in.claimed & (1u << kXrStick)))
-                    raw = 0.5 + 0.5 * static_cast<double>(lr ? in.stick_x : in.stick_y);
+                    raw = 0.5 + 0.5 * static_cast<double>(dir == 0 ? in.stick_x : in.stick_y);
             } else {
+                a = k == 0 ? settings.axis_turn : settings.axis_turn2;
                 if (a.index < 0 || learning == static_cast<int>(k)) continue;
                 raw = read_axis(a.index);
             }
@@ -2220,7 +2130,7 @@ int Controller::Impl::command_cb(XPLMCommandRef cmd, XPLMCommandPhase phase, voi
     auto* self = static_cast<Impl*>(refcon);
     for (const auto& ic : self->input_cmds) {
         if (ic.ref != cmd) continue;
-        Source& so = self->src[ic.source];
+        Source& so = self->gz();
         if (ic.button >= 0) {
             if (phase == xplm_CommandBegin) self->handle_button(so, ic.button, true);
             if (phase == xplm_CommandEnd) self->handle_button(so, ic.button, false);
@@ -2309,10 +2219,6 @@ int Controller::Impl::command_cb(XPLMCommandRef cmd, XPLMCommandPhase phase, voi
     }
     if (cmd == self->cmd_snapshot) {
         self->write_snapshot();
-        return 1;
-    }
-    if (cmd == self->cmd_xr_mark) {
-        self->log_pointers();
         return 1;
     }
     if (cmd == self->cmd_add) {
