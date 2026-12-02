@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `extras/knobster/`: a KnobXP mode for the Sim Innovations Knobster that sends VRKnob's commands (untested).
+- README: Support section (GitHub Sponsors); tested with X-Plane 12.4.4.
+
 ## 1.1.0 (2026-11-29)
 
 **VR controllers.** VRKnob now knows where each VR controller points (Windows, OpenXR; tested with Meta

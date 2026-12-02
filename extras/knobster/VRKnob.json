@@ -1,0 +1,11 @@
+{
+  "name": "VRKnob (look at a knob)",
+  "major_cw_cmd": "vrknob/cw",
+  "major_ccw_cmd": "vrknob/ccw",
+  "minor_cw_cmd": "vrknob/cw2",
+  "minor_ccw_cmd": "vrknob/ccw2",
+  "button_released_cmd": "vrknob/push",
+  "major_acceleration": 1,
+  "minor_acceleration": 1,
+  "order": 100
+}

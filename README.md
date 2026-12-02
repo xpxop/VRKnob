@@ -92,6 +92,11 @@ works the control it points at, while your gaze keeps working with your joystick
 Everything else is in the **Plugins > VRKnob** menu and the settings window: highlight colours and
 size, lock timeout, gaze cone, encoder acceleration, joystick axis instead of an encoder.
 
+### Knobster (Sim Innovations)
+
+The Knobster works through Sim Innovations' KnobXP plugin, not as a joystick. A KnobXP mode that
+sends VRKnob's commands is in `extras/knobster/` (untested so far; setup in its README).
+
 ## Profiles
 
 A profile changes how VRKnob treats single controls of one aircraft. The easiest way to make one is

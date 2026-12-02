@@ -60,7 +60,7 @@ ctest --preset tests
 - **Version / release:**
   - The version is `project(VERSION)` in the top `CMakeLists.txt` (bump it there for a release).
   - The plugin shows it with the build's git commit (`cmake/git_info.cmake`, refreshed every build; `-dirty` = uncommitted changes) in the log, the PluginAdmin description and the last `Plugins > VRKnob` menu line.
-  - The release zip is staged from an explicit file list in `build.sh`: plugins (and `openxr/`), `README.md`, `CHANGELOG.md`, `THIRD_PARTY_NOTICES.txt`, `profiles/README.md`, `profiles/community/`, and `LICENSE` if present. It contains no `sim-tests` and no pdb. Release order: `CHANGELOG.md` entry, commit the version bump, `./build.sh release` (must not say `-dirty`), tag, push, `gh release create` (notes from the changelog).
+  - The release zip is staged from an explicit file list in `build.sh`: plugins (and `openxr/`), `README.md`, `CHANGELOG.md`, `THIRD_PARTY_NOTICES.txt`, `extras/knobster/` (KnobXP mode for the Sim Innovations Knobster), `profiles/README.md`, `profiles/community/`, and `LICENSE` if present. It contains no `sim-tests` and no pdb. Release order: `CHANGELOG.md` entry, commit the version bump, `./build.sh release` (must not say `-dirty`), tag, push, `gh release create` (notes from the changelog).
 - **SDK:** `XPSDK430/SDK` (gitignored); override with `-DXPSDK_ROOT=`. The full SDK docs are in `XPSDK430/XPlane-Plugin-SDK.md`; check them before using an XPLM API.
 
 ## Code rules
