@@ -2,7 +2,7 @@
 
 > **Living document.** Claude updates the status sections whenever a step finishes, a test result comes in, or the plan changes, and tells the user each time. Working rules and build commands are in `CLAUDE.md`.
 
-## Status at a glance (last updated 2026-12-02, version 1.1.0 released; **M3 eye tracking Step 1 built, waiting for a headset test**)
+## Status at a glance (last updated 2026-12-02, version 1.1.0 released; **M3 eye tracking Step 1 works in VR**; next: buttons of other VR controllers)
 
 | Step | What | State |
 | --- | --- | --- |
@@ -13,14 +13,14 @@
 | 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ✅ done: M2a–M2e; Zibo 737 stress test passed (buttons, axis input, example profile, `zibo_smoke.txt` 15/15) |
 | 6 | Milestone 5: M5a settings window, M5b control editor, M5d distribution (M5c sound dropped) | ✅ M5a, M5b (editor, list, ignore/activate all, groups), M5d (release zip, version, community profiles); MIT licence; on GitHub (xpxop/VRKnob); **release v1.0.2** (tag + GitHub release; v1.0.1 before) |
 | 6b | Plugin-driven cockpits (ToLiss A321): added controls, dataref_values, scene refresh, diagnostics snapshot | ✅ done: tested in VR (added controls, rename, paste, static_datarefs for the ToLiss panels); profiles carry the aircraft identity (1.0.2) |
-| 7 | M6 VR controllers + M3 eye tracking via VRKnob's OpenXR layer | ✅ M6 controllers verified in VR (pointing, per-hand locks, buttons/stick via the layer while the grip is held, vibration, touch mode); cleanup and VR re-entry fix verified; merged into master, **release v1.1.0**; ▶ M3 eye gaze: Step 1 built (layer reads `XR_EXT_eye_gaze_interaction`, gaze follows the eyes, 1€ filter, blink hold, head fallback); waiting for the headset test |
+| 7 | M6 VR controllers + M3 eye tracking via VRKnob's OpenXR layer | ✅ M6 controllers verified in VR (pointing, per-hand locks, buttons/stick via the layer while the grip is held, vibration, touch mode); cleanup and VR re-entry fix verified; merged into master, **release v1.1.0**; ✅ M3 eye gaze Step 1 verified (Pimax, SteamVR: gaze follows the eyes, 1€ filter, blink hold, head fallback); ⬜ buttons of other controllers (Vive wands: poses yes, buttons no) |
 | 7+ | M4 MSFS | ⏸ |
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
 0. **User:** GitHub Sponsors for `xpxop` waits for GitHub's approval; until then the README link and the Sponsor button lead nowhere. Optional: Ko-fi for people without a GitHub account.
-1. **User (headset with eye tracking):** test M3 Step 1 (§8 M3 "Test"). Send `Log.txt` and `openxr/VRKnob_xr.log`. **No push to origin** until the user says so (2026-12-02); the Knobster mode waits for feedback before the next release.
-2. **Later:** other controller types' buttons (§8 M6, "Other controllers"), if wanted.
+1. **Decide with the user:** default button mappings for the other controller profiles X-Plane suggests (§8 M6 "Other controllers"), then build them. **No push to origin** until the user says so (2026-12-02); the Knobster mode waits for feedback before the next release.
+2. **Later:** M3 Step 2 tuning (§8 M3).
 
 ### Status log
 - **2026-11-14:** Project laid out. MSFS put on hold, X-Plane first. The SDK docs (`XPSDK430/XPlane-Plugin-SDK.md`) and the C172 files were reviewed, and their findings are folded into this plan (§3, §4). Toolchain set up: clang/lld 20, ninja and xwin. clang 18 was rejected because the current MSVC STL needs clang ≥ 19.
@@ -902,6 +902,10 @@
   - Layer (bridge v3): adds `XR_EXT_eye_gaze_interaction` to X-Plane's instance if X-Plane doesn't (retry without it), own `eye_gaze` pose action bound in the eye gaze profile (in X-Plane's suggestion if it makes one, else an own one before the attach), located in VIEW space per frame with location flags and sample time; system support logged. New `layer_eye.cpp`; fake-runtime tests: extension added, app's own eye profile, eye tracking off, VR entered twice.
   - Plugin: `core/eye_gaze.h` (`OneEuroFilter`, `EyeGaze`, `eye_sample_usable`): eye ray on X-Plane's head pose, 1€-filtered in the aircraft frame, blink hold, head fallback. Settings (Gaze tab): `eye_tracking`, `eye_min_cutoff_hz` 1.0, `eye_beta` 2.0, `eye_hold_s` 0.3. Logs: `EYE tracking:` lines, FOCUS `eyes=… gaze=…`, eye share in GAZE statistics; snapshot `gaze` line, used by `obj8dump --snapshot`; add_control uses the eye ray.
   - 139 tests pass; Linux + Windows build. Not tested in a headset yet.
+- **2026-12-02:** **M3 Step 1 tested in VR: "worked very well"** (C172; Pimax headset with eye tracking, SteamVR OpenXR 2.19.6, HTC Vive wands).
+  - X-Plane enables `XR_EXT_eye_gaze_interaction` itself and, with this runtime, suggests the eye gaze profile too: the layer merged its binding into X-Plane's suggestion (the path no fake test had seen in a real runtime). System support yes; location flags 0xf (orientation and position valid + tracked), sample time set.
+  - 100 % of the gaze samples came from the eyes, no eyes/head switches; 55 locks; FOCUS: 120 direct hits, 243 cone picks (cone angles up to the 2° limit: material for Step 2 tuning). Resolve 13 µs average.
+  - **Vive wands:** poses, lasers and locks work; buttons are not read (VRKnob's input bindings exist for the Touch profile only). Next: the other profiles' buttons.
 
 ---
 
@@ -1217,7 +1221,7 @@ Split so that **target selection is tested in the sim before anything is actuate
     - **encoder input smoothing**: debounce, and dropping stray reverse pulses from jittery encoders;
     - **encoder acceleration**: fast spinning multiplies the step, with a configurable curve. Global default in Settings, per-control override.
 - **M3, eye tracking** (▶ Step 1 built 2026-12-02, see the status log and CLAUDE.md "Eye gaze"):
-  - **Step 1 (built):** the gaze source follows the eyes (OpenXR `XR_EXT_eye_gaze_interaction` through the layer), 1€ filter, blink hold, head fallback; cone, hysteresis, lock and overlays unchanged.
+  - **Step 1 (✅ verified 2026-12-02, Pimax + SteamVR):** the gaze source follows the eyes (OpenXR `XR_EXT_eye_gaze_interaction` through the layer), 1€ filter, blink hold, head fallback; cone, hysteresis, lock and overlays unchanged.
   - **Test (user, VR, C172):**
     1. Enter VR. `Log.txt`: `XR layer: … eye gaze, …` and `EYE tracking: eye gaze available`, then `EYE tracking: following the eyes`. `openxr/VRKnob_xr.log`: `eye gaze: … added` or `X-Plane enables …`, `eye gaze: bound …`, `eye gaze: flags 0x…`.
     2. Keep the head still and look from knob to knob (heading bug, OBS, baro): the highlight follows the eyes. Turn the encoder: it locks the looked-at knob.
