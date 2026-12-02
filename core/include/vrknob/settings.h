@@ -200,15 +200,15 @@ struct Settings {
     // HTC Vive wands (both hands; trigger and grip as for every controller). Stick mode: the trackpad
     // works like the thumbstick (xr_<hand>_stick_lr / _ud). Circle mode: circling the thumb turns
     // (one step per xr_vive_circle_step_deg), and a click is a d-pad by where the thumb is.
-    VivePad xr_vive_pad = VivePad::Stick;
+    VivePad xr_vive_pad = VivePad::Circle;
     double xr_vive_circle_step_deg = 20;
     HandButton xr_vive_menu = HandButton::Pull;
     HandButton xr_vive_pad_click = HandButton::Push; ///< stick mode
     DpadWays xr_vive_dpad = DpadWays::Four;          ///< circle mode
     double xr_vive_dpad_center = 0.35;               ///< centre zone radius (pad radius = 1)
     HandButton xr_vive_click_center = HandButton::Swap, xr_vive_click_up = HandButton::Push,
-               xr_vive_click_down = HandButton::Pull, xr_vive_click_left = HandButton::None,
-               xr_vive_click_right = HandButton::None, xr_vive_click_up_left = HandButton::None,
+               xr_vive_click_down = HandButton::Pull, xr_vive_click_left = HandButton::PushLeft,
+               xr_vive_click_right = HandButton::PushRight, xr_vive_click_up_left = HandButton::None,
                xr_vive_click_up_right = HandButton::None, xr_vive_click_down_left = HandButton::None,
                xr_vive_click_down_right = HandButton::None;
 };

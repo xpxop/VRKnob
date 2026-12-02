@@ -291,8 +291,8 @@ std::vector<UiItem> editor_page(const ControlEditor& e, const Settings& g, int h
         static const char* helps[8] = {
             "cw: turn right (encoder / axis). < > picks an action; type command sets this input.",
             "ccw: turn left.", "cw2: secondary (inner) knob right.", "ccw2: secondary (inner) knob left.",
-            "push (button 1): held like a mouse click.", "pull (button 2).", "push_left (button 3).",
-            "push_right (button 4)."};
+            "push (btn 1): held like a mouse click.", "pull (btn 2).", "push_left (btn 3).",
+            "push_right (btn 4)."};
         for (int k = 0; k < 8; ++k) {
             const auto& b = e.config.inputs[static_cast<std::size_t>(k)];
             const std::string value = b.kind == InputBinding::Kind::Default

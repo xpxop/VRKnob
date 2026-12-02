@@ -2,7 +2,7 @@
 
 > **Living document.** Claude updates the status sections whenever a step finishes, a test result comes in, or the plan changes, and tells the user each time. Working rules and build commands are in `CLAUDE.md`.
 
-## Status at a glance (last updated 2026-12-02, version 1.1.0 released; M3 eye tracking Step 1 works in VR; **buttons of other VR controllers built, Vive wand test pending**)
+## Status at a glance (last updated 2026-12-02, **version 1.2.0 released**: eye tracking, Vive wands, Index/WMR/HP buttons (untested))
 
 | Step | What | State |
 | --- | --- | --- |
@@ -13,13 +13,13 @@
 | 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ✅ done: M2a–M2e; Zibo 737 stress test passed (buttons, axis input, example profile, `zibo_smoke.txt` 15/15) |
 | 6 | Milestone 5: M5a settings window, M5b control editor, M5d distribution (M5c sound dropped) | ✅ M5a, M5b (editor, list, ignore/activate all, groups), M5d (release zip, version, community profiles); MIT licence; on GitHub (xpxop/VRKnob); **release v1.0.2** (tag + GitHub release; v1.0.1 before) |
 | 6b | Plugin-driven cockpits (ToLiss A321): added controls, dataref_values, scene refresh, diagnostics snapshot | ✅ done: tested in VR (added controls, rename, paste, static_datarefs for the ToLiss panels); profiles carry the aircraft identity (1.0.2) |
-| 7 | M6 VR controllers + M3 eye tracking via VRKnob's OpenXR layer | ✅ M6 controllers verified in VR (pointing, per-hand locks, buttons/stick via the layer while the grip is held, vibration, touch mode); cleanup and VR re-entry fix verified; merged into master, **release v1.1.0**; ✅ M3 eye gaze Step 1 verified (Pimax, SteamVR: gaze follows the eyes, 1€ filter, blink hold, head fallback); ▶ buttons of Index / WMR / HP / Vive wand built (Vive trackpad stick + circle mode with d-pad); waiting for the Vive test |
+| 7 | M6 VR controllers + M3 eye tracking via VRKnob's OpenXR layer | ✅ M6 controllers verified in VR (pointing, per-hand locks, buttons/stick via the layer while the grip is held, vibration, touch mode); cleanup and VR re-entry fix verified; merged into master, **release v1.1.0**; ✅ M3 eye gaze Step 1 verified (Pimax, SteamVR: gaze follows the eyes, 1€ filter, blink hold, head fallback); ✅ Vive wand buttons verified (circle mode default, d-pad); Index / WMR / HP built, untested; **release v1.2.0** |
 | 7+ | M4 MSFS | ⏸ |
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
 0. **User:** GitHub Sponsors for `xpxop` waits for GitHub's approval; until then the README link and the Sponsor button lead nowhere. Optional: Ko-fi for people without a GitHub account.
-1. **User (Vive wands, SteamVR):** test the wand buttons (§8 M6 "Other controllers", Test). **No push to origin** until the user says so (2026-12-02); the Knobster mode waits for feedback before the next release.
+1. **Feedback:** Knobster mode and Index / WMR / HP buttons are untested (marked in README/CHANGELOG); fix or confirm when users report.
 2. **Later:** M3 Step 2 tuning (§8 M3).
 
 ### Status log
@@ -998,6 +998,8 @@ Neither sim gives plugins eye gaze. An OpenXR API layer would read `XR_EXT_eye_g
       ▲ xplane/ adapter (XPLM plugin)       (msfs/ adapter: on hold)
       ▲ later: OpenXR eye-gaze layer → shared memory
 ```
+- **2026-12-02:** **Vive wands tested** (SteamVR): both trackpad modes work; the log shows circle steps, centre-click swaps, the swap ending with the grip release, d-pad clicks. User: circle mode is the better one → **default `circle`**, d-pad left = push_left, right = push_right. Button names made consistent in the UI and docs: push (btn 1), pull (btn 2), push_left (btn 3), push_right (btn 4) (settings window values, editor help, command descriptions, README, profiles/README).
+- **2026-12-02:** **Release v1.2.0** (user: "push version … make a release push everything to remote"; the push hold of earlier that day is lifted): eye tracking, Vive wands, Index/WMR/HP buttons (untested), swap, Knobster mode (untested). CHANGELOG 1.2.0, version bump, tag `v1.2.0`, GitHub release with both zips.
 - **Lock state machine:**
   - `IDLE`: highlight the current candidate.
   - First tick or press: lock and pass the input through.

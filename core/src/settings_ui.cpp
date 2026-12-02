@@ -277,7 +277,8 @@ std::vector<SettingRow> make_rows() {
         {HandButton::None, "none"},          {HandButton::Push, "push"},
         {HandButton::Pull, "pull"},          {HandButton::PushLeft, "push_left"},
         {HandButton::PushRight, "push_right"}, {HandButton::Swap, "swap"}};
-    const char* kButtonHelp = "1 push, 2 pull, 3 push_left, 4 push_right; swap: turns drive the other (inner/outer) knob";
+    const char* kButtonHelp = "push = btn 1, pull = btn 2, push_left = btn 3, push_right = btn 4; swap: turns drive the "
+                              "other (inner/outer) knob";
     for (const bool left : {true, false}) {
         const char* H = left ? "Left hand" : "Right hand";
         r.push_back(boolean(left ? "xr_left_buttons" : "xr_right_buttons", H, "Controller buttons",
@@ -416,7 +417,15 @@ std::string row_value_text(const Settings& s, const SettingRow& row) {
         return std::format("{:.{}f}", v, decimals(row.step));
     }
     case RowKind::Bool: return row.get(s) != 0 ? "on" : "off";
-    case RowKind::Choice: return row.choices[static_cast<std::size_t>(row.get(s))];
+    case RowKind::Choice: { // VRKnob buttons with their number, as in the docs: "push (btn 1)"
+        const std::string& c = row.choices[static_cast<std::size_t>(row.get(s))];
+        static constexpr std::pair<std::string_view, std::string_view> buttons[] = {
+            {"push", "push (btn 1)"}, {"pull", "pull (btn 2)"}, {"push_left", "push_left (btn 3)"},
+            {"push_right", "push_right (btn 4)"}};
+        for (const auto& [name, label] : buttons)
+            if (c == name) return std::string(label);
+        return c;
+    }
     case RowKind::Color: {
         const int i = static_cast<int>(row.get(s));
         return i < 0 ? "custom" : color_presets()[static_cast<std::size_t>(i)].name;

@@ -1,21 +1,29 @@
 # Changelog
 
-## Unreleased
+## 1.2.0 (2026-12-02)
 
-- **More VR controllers:** buttons and stick for the Valve Index, Windows Mixed Reality and HP Reverb
-  G2 controllers (untested) and the HTC Vive wands (tested). Vive trackpad: `stick` mode (like a
-  thumbstick, default) or `circle` mode (circle the thumb to turn; clicks are a d-pad: centre = swap
-  inner/outer, up = push, down = pull, left/right and diagonals assignable). New settings tab "Vive".
-- Controller buttons can be set to **swap** (turns drive the other knob of a concentric pair while
-  the grip is held).
-- Button settings are named by role ("Upper button", "Lower button"; `xr_left_upper` etc., the old
-  `xr_left_y` / `xr_right_b` keys still load); the hand pages show the detected controller's button names.
-- **Eye tracking** (VR, Windows; untested in a headset so far): with a headset that tracks the eyes
-  (OpenXR `XR_EXT_eye_gaze_interaction`), the gaze follows your eyes instead of the head. Smoothed with
-  a 1€ filter; blinks keep the last eye direction; without eye gaze the head direction as before.
-  Settings > Gaze: Eye tracking, eye smoothing, eye speed response, blink hold. Diagnostics snapshots
-  record the eye gaze direction (`gaze` line) for `obj8dump --snapshot`.
-- `extras/knobster/`: a KnobXP mode for the Sim Innovations Knobster that sends VRKnob's commands (untested).
+**Eye tracking and more VR controllers.**
+
+- **Eye tracking** (VR, Windows): with a headset that tracks your eyes (OpenXR
+  `XR_EXT_eye_gaze_interaction`; tested with a Pimax headset through SteamVR), the gaze follows your
+  eyes instead of the centre of your view. Smoothed with a 1€ filter; a blink keeps the last eye
+  direction; without eye tracking the head direction as before. Settings > Gaze: Eye tracking, eye
+  smoothing, eye speed response, blink hold. Diagnostics snapshots record the eye direction.
+- **HTC Vive wands** (tested, SteamVR): hold the grip and **circle your thumb on the trackpad** to turn
+  the knob. Trackpad clicks are a d-pad by where your thumb is: centre = swap inner/outer knob, up =
+  push (btn 1), down = pull (btn 2), left = push_left (btn 3), right = push_right (btn 4); an 8-way
+  d-pad adds the diagonals. The menu button is pull, the trigger push_right. Or switch the trackpad to
+  `stick` mode (it works like a thumbstick). New settings tab "Vive".
+- **Valve Index, Windows Mixed Reality and HP Reverb G2 controllers** (**untested**): buttons and stick
+  like the Touch controllers (Index: B / A; WMR: menu / trackpad click). The Index grip needs a real
+  squeeze.
+- Any controller button can be set to **swap**: while the grip stays held, that hand's turns drive the
+  other knob of a concentric pair.
+- Controller button settings are named by role ("Upper button", "Lower button"), and the hand pages
+  show the detected controller's button names. Your 1.1.0 settings keep working.
+- Consistent button names everywhere: push (btn 1), pull (btn 2), push_left (btn 3), push_right (btn 4).
+- `extras/knobster/`: a KnobXP mode for the Sim Innovations Knobster that sends VRKnob's commands
+  (**untested**).
 - README: Support section (GitHub Sponsors); tested with X-Plane 12.4.4.
 
 ## 1.1.0 (2026-11-29)

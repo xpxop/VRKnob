@@ -568,10 +568,10 @@ Controller::Impl::Impl(XPLMMenuID m) : menu(m) {
     // "%s" = the looked-at control.
     for (const Def& d : {Def{"cw", "turn the %s clockwise", Channel::Primary, false, Input::Cw},
                          Def{"ccw", "turn the %s counter-clockwise", Channel::Primary, false, Input::Ccw},
-                         Def{"push", "button 1 (push / up) on the %s", Channel::Primary, true, Input::Cw, 0},
-                         Def{"pull", "button 2 (pull / down) on the %s", Channel::Primary, true, Input::Cw, 1},
-                         Def{"push_left", "button 3 (left) on the %s", Channel::Primary, true, Input::Cw, 2},
-                         Def{"push_right", "button 4 (right) on the %s", Channel::Primary, true, Input::Cw, 3},
+                         Def{"push", "push (btn 1; up) on the %s", Channel::Primary, true, Input::Cw, 0},
+                         Def{"pull", "pull (btn 2; down) on the %s", Channel::Primary, true, Input::Cw, 1},
+                         Def{"push_left", "push_left (btn 3; left) on the %s", Channel::Primary, true, Input::Cw, 2},
+                         Def{"push_right", "push_right (btn 4; right) on the %s", Channel::Primary, true, Input::Cw, 3},
                          Def{"cw2", "turn the secondary (inner) knob of the %s clockwise", Channel::Secondary, false, Input::Cw},
                          Def{"ccw2", "turn the secondary (inner) knob of the %s counter-clockwise", Channel::Secondary, false, Input::Ccw},
                          Def{"push2", "older name of vrknob/pull", Channel::Secondary, true, Input::Cw, 1}})

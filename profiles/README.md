@@ -232,8 +232,8 @@ on every start) lists every key with its default value.
 | `occlusion_near_m` | 0.35 | cockpit geometry closer than this to your eye (own seat, armrest, HUD unit) doesn't block the gaze |
 | `concentric_primary` | `"outer"` | which knob of a concentric pair `cw`/`ccw` turn: `"outer"`, `"inner"` or `"gazed"` |
 
-**Four buttons:** `vrknob/push` (1: push / up), `vrknob/pull` (2: pull / down),
-`vrknob/push_left` (3), `vrknob/push_right` (4). Each acts like holding a mouse click on the
+**Four buttons:** `vrknob/push` (btn 1: push / up), `vrknob/pull` (btn 2: pull / down),
+`vrknob/push_left` (btn 3), `vrknob/push_right` (btn 4). Each acts like holding a mouse click on the
 looked-at control: the command is held from press to release, so spring-loaded switches (Zibo GPU,
 generators, APU START, fire and extinguisher tests; C172 magneto key in START) work. The mapping
 comes from the model:

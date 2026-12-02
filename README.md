@@ -11,8 +11,10 @@ elsewhere while turning.
   manipulators, so no per-aircraft setup is needed.
 - Optional per-aircraft profiles fix the details: swap inner/outer knobs, invert, step sizes, custom
   commands, controls to ignore. Edit them in the sim with the VR laser or the mouse.
-- VR controllers (Windows): point at a knob, hold the grip, and turn it with the thumbstick; the
-  controller ticks like a detent. Each hand and your gaze can work different controls at once.
+- VR controllers (Windows): point at a knob, hold the grip, and turn it with the thumbstick (Vive
+  wands: circle your thumb on the trackpad); the controller ticks like a detent. Each hand and your
+  gaze can work different controls at once.
+- Eye tracking (Windows, headsets with OpenXR eye gaze): the gaze follows your eyes, not just your head.
 - Works in VR and on the desktop (there the view direction takes the place of the head).
 
 ## Requirements
@@ -20,8 +22,10 @@ elsewhere while turning.
 - X-Plane 12 (tested with 12.4.3 and 12.4.4, Vulkan), Windows or Linux x64.
 - Something that sends button presses when turned: encoders on a joystick, throttle or button box
   (a joystick axis also works), and/or VR controllers.
-- VR controllers: Windows and an OpenXR runtime. Tested with Meta Quest Touch controllers through
-  Virtual Desktop.
+- VR controllers and eye tracking: Windows and an OpenXR runtime. Tested with Meta Quest Touch
+  controllers through Virtual Desktop, and with a Pimax headset (eye tracking) and HTC Vive wands
+  through SteamVR. Valve Index, Windows Mixed Reality and HP Reverb G2 controllers are supported
+  but **untested**.
 
 ## Installation
 
@@ -42,7 +46,7 @@ In **Settings > Joystick**, bind your encoders and buttons to the VRKnob command
 | --- | --- |
 | `vrknob/cw`, `vrknob/ccw` | turn the looked-at control (outer knob of a double knob) |
 | `vrknob/cw2`, `vrknob/ccw2` | inner knob of a double knob |
-| `vrknob/push`, `vrknob/pull`, `vrknob/push_left`, `vrknob/push_right` | buttons, held like a mouse click (push a knob, flip a switch, …) |
+| `vrknob/push` (btn 1), `vrknob/pull` (btn 2), `vrknob/push_left` (btn 3), `vrknob/push_right` (btn 4) | buttons, held like a mouse click (push a knob, flip a switch, …) |
 | `vrknob/toggle` | gaze targeting on/off |
 | `vrknob/hold` | hold to target (only in push-to-lock mode) |
 | `vrknob/mode_toggle` | switch between "always on" and "push-to-lock" |
@@ -65,26 +69,28 @@ works the control it points at, while your gaze keeps working with your joystick
 
 **Hold the grip**, and that controller's buttons and thumbstick work VRKnob instead of X-Plane:
 
-| Grip held | Touch, HP Reverb G2 | Valve Index | WMR | HTC Vive wand |
-| --- | --- | --- | --- | --- |
-| turn the knob cw / ccw (further = faster) | stick right / left | stick right / left | stick right / left | trackpad (see below) |
-| turn the inner knob (cw2 / ccw2) | stick up / down | stick up / down | stick up / down | trackpad |
-| button 1 (push) | B / Y | B | menu | trackpad click |
-| button 2 (pull) | A / X | A | trackpad click | menu |
-| button 3 | stick click | stick click | stick click | – |
-| button 4 | trigger | trigger | trigger | trigger |
+| Grip held | Touch | HP Reverb G2 (untested) | Valve Index (untested) | WMR (untested) | HTC Vive wand |
+| --- | --- | --- | --- | --- | --- |
+| turn the knob cw / ccw | stick right / left | stick right / left | stick right / left | stick right / left | circle the thumb on the trackpad |
+| turn the inner knob (cw2 / ccw2) | stick up / down | stick up / down | stick up / down | stick up / down | trackpad centre click, then circle |
+| push (btn 1) | B / Y | B / Y | B | menu | trackpad click up |
+| pull (btn 2) | A / X | A / X | A | trackpad click | trackpad click down, menu |
+| push_left (btn 3) | stick click | stick click | stick click | stick click | trackpad click left |
+| push_right (btn 4) | trigger | trigger | trigger | trigger | trackpad click right, trigger |
+
+Sticks: the further you push, the faster the knob turns.
 
 The Index's grip needs a real squeeze (force sensor), so holding the controller loosely doesn't count.
 Any button can also be set to **swap**: while the grip stays held, that hand's turns drive the other
 knob of a concentric pair (outer ↔ inner).
 
 **HTC Vive wand trackpad** (Settings > Vive):
-- `stick` (default): the trackpad works like a thumbstick: thumb right of the centre = cw, further
-  out = faster, up/down = inner knob; lift the thumb to stop. Clicking the pad = button 1.
-- `circle`: run your thumb around the pad like a scroll wheel, one step every 20° (adjustable).
-  Clicks become a d-pad by where your thumb is: **centre = swap inner/outer knob, up = button 1
-  (push), down = button 2 (pull)**; left / right (e.g. buttons 3 / 4) and, with an 8-way d-pad, the
-  diagonals can be assigned too.
+- `circle` (default): run your thumb around the pad like a scroll wheel, one step every 20°
+  (adjustable). Clicks are a d-pad by where your thumb is: **centre = swap inner/outer knob, up = push
+  (btn 1), down = pull (btn 2), left = push_left (btn 3), right = push_right (btn 4)**; with an 8-way
+  d-pad the diagonals can be assigned too. The swap lasts until you let go of the grip.
+- `stick`: the trackpad works like a thumbstick: thumb right of the centre = cw, further out =
+  faster, up/down = inner knob; lift the thumb to stop. Clicking the pad = push (btn 1).
 
 - **Without the grip, everything is X-Plane's** as usual: click, teleport, turn, menus.
 - A press that starts with the grip held stays VRKnob's until you let go of it, and the other way round.
@@ -100,11 +106,11 @@ knob of a concentric pair (outer ↔ inner).
   click, trigger; the window shows the detected controller's button names), what each stick direction
   turns, and its response (invert, deadzone, speed, expo), the highlight, and the laser colour.
 - Tested with Meta Touch controllers through Virtual Desktop (which reports Quest controllers as Touch)
-  and HTC Vive wands through SteamVR. Index, WMR and HP Reverb G2 buttons follow the OpenXR
-  specification but are untested. Other controllers (Vive Cosmos/Focus, Pico, …) work through
+  and HTC Vive wands through SteamVR. **Untested:** Valve Index, WMR and HP Reverb G2 (their buttons
+  follow the OpenXR specification; reports welcome). Other controllers (Vive Cosmos/Focus, Pico, …) work through
   whichever of these the runtime presents them as; any controller points, touches and locks.
 
-### Eye tracking (new, not tested in a headset yet)
+### Eye tracking
 
 With a headset that tracks your eyes, the gaze follows **your eyes** instead of the centre of your view:
 look at a knob without turning your head, and turn. VRKnob asks the OpenXR runtime for eye gaze

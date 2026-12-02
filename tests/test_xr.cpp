@@ -306,7 +306,9 @@ TEST_CASE("xr mapping: defaults, layer configuration, stick directions") {
 TEST_CASE("xr mapping: HTC Vive wand (stick and circle mode, d-pad)") {
     Settings s;
     const std::uint32_t vive[2] = {kXrKindVive, kXrKindVive};
-    // Stick mode (default): pad click = push, menu = pull, the pad is the stick.
+    CHECK(s.xr_vive_pad == VivePad::Circle); // the default (user, 2026-12-02)
+    s.xr_vive_pad = VivePad::Stick;
+    // Stick mode: pad click = push, menu = pull, the pad is the stick.
     CHECK(hand_action(s, 1, kXrKindVive, kXrStickClick, 0.9, 0.0) == HandButton::Push);
     CHECK(hand_action(s, 1, kXrKindVive, kXrUpper) == HandButton::Pull);
     CHECK(hand_action(s, 1, kXrKindVive, kXrLower) == HandButton::None);
@@ -326,9 +328,7 @@ TEST_CASE("xr mapping: HTC Vive wand (stick and circle mode, d-pad)") {
     CHECK(hand_action(s, 1, kXrKindVive, kXrStickClick, 0.1, 0.1) == HandButton::Swap);   // centre
     CHECK(hand_action(s, 1, kXrKindVive, kXrStickClick, 0.2, 0.9) == HandButton::Push);   // up
     CHECK(hand_action(s, 1, kXrKindVive, kXrStickClick, -0.3, -0.8) == HandButton::Pull); // down
-    CHECK(hand_action(s, 1, kXrKindVive, kXrStickClick, 0.9, 0.1) == HandButton::None);   // right: off by default
-    s.xr_vive_click_left = HandButton::PushLeft;
-    s.xr_vive_click_right = HandButton::PushRight;
+    CHECK(hand_action(s, 1, kXrKindVive, kXrStickClick, 0.9, 0.1) == HandButton::PushRight); // right = btn 4
     CHECK(hand_action(s, 1, kXrKindVive, kXrStickClick, 0.9, 0.1) == HandButton::PushRight);
     CHECK(hand_action(s, 0, kXrKindVive, kXrStickClick, -0.7, 0.6) == HandButton::PushLeft); // 4-way: left wins
     s.xr_vive_dpad = DpadWays::Eight;

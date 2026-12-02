@@ -12,7 +12,7 @@ Knobster:
 | --- | --- |
 | outer dial | `vrknob/cw` / `vrknob/ccw` (the knob, or the outer part of a double knob) |
 | inner dial | `vrknob/cw2` / `vrknob/ccw2` (the inner knob) |
-| button | `vrknob/push` (a short click when released) |
+| button | `vrknob/push` (btn 1; a short click when released) |
 
 One mode covers every knob in the cockpit, instead of one KnobXP mode per radio.
 
