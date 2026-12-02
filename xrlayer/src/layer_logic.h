@@ -35,6 +35,12 @@ XrBridgePose to_bridge(const XrPosef& p);
 /// True if the location has a valid position and orientation.
 bool location_valid(XrSpaceLocationFlags flags);
 
+/// True if `ext` is among the `count` extension names.
+bool has_extension(const char* const* names, std::size_t count, std::string_view ext);
+
+/// The extension names plus `ext` (not added twice).
+std::vector<const char*> with_extension(const char* const* names, std::size_t count, const char* ext);
+
 /// Copies `text` into a fixed char array (truncated, always terminated).
 void copy_text(char* out, std::size_t size, std::string_view text);
 

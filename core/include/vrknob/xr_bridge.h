@@ -11,13 +11,14 @@
 // Poses use OpenXR conventions: metres, +x right, +y up, -z forward, quaternion (x, y, z, w).
 // Hand poses are relative to the OpenXR VIEW space (the HMD, centre between the eyes) at the frame's
 // predicted display time, so the plugin can attach them to X-Plane's own head pose
-// (sim/graphics/view/pilots_head_*) without knowing the tracking space.
+// (sim/graphics/view/pilots_head_*) without knowing the tracking space. The eye gaze pose
+// (XR_EXT_eye_gaze_interaction, since bridge v3) is in VIEW space too.
 
 #include <cstdint>
 
 namespace vrknob {
 
-inline constexpr std::uint32_t kXrBridgeVersion = 2;
+inline constexpr std::uint32_t kXrBridgeVersion = 3;
 inline constexpr const char* kXrLayerName = "XR_APILAYER_VRKNOB_input";
 inline constexpr const char* kXrLayerDll = "VRKnob_xr.dll";
 inline constexpr const char* kXrGetStateExport = "vrknob_xr_get_state";
@@ -37,7 +38,16 @@ enum XrBridgeFlags : std::uint32_t {
     kXrSessionRunning = 1u << 3,///< a session exists and frames are coming
     kXrDisabled = 1u << 4,      ///< the layer turned itself off after a runtime error (see status)
     kXrInputsReady = 1u << 5,   ///< the layer reads the controller buttons (Touch profile bound)
+    kXrEyeGazeReady = 1u << 6,  ///< eye gaze bound: extension enabled, binding taken, space created
+    kXrEyeGazeSupported = 1u << 7, ///< the system reports eye gaze (supportsEyeGazeInteraction)
+    kXrEyeExtension = 1u << 8,  ///< XR_EXT_eye_gaze_interaction is enabled on the instance
 };
+
+/// Bits of XrBridgeState::eye_flags (= XrSpaceLocationFlags of the eye gaze pose).
+inline constexpr std::uint32_t kXrLocOrientationValid = 0x1;
+inline constexpr std::uint32_t kXrLocPositionValid = 0x2;
+inline constexpr std::uint32_t kXrLocOrientationTracked = 0x4;
+inline constexpr std::uint32_t kXrLocPositionTracked = 0x8;
 
 /// Controller inputs the layer reads per hand (bit = 1 << id). Touch: upper = B / Y, lower = A / X.
 enum XrInputId : std::uint32_t {
@@ -71,6 +81,10 @@ struct XrBridgeState {
     char profiles[256] = {};              ///< interaction profiles the app suggested, ' '-separated
     char status[256] = {};                ///< last notable event or error
     XrBridgeHandInput input[2];           ///< left, right
+    // Eye gaze (v3): the gaze pose (-z = gaze direction, origin between the eyes) in VIEW space.
+    std::uint32_t eye_flags = 0;          ///< location flags of `eye_in_view` this frame (kXrLoc*)
+    XrBridgePose eye_in_view;
+    std::int64_t eye_time_ns = 0;         ///< sample time of the eye gaze (0: the runtime didn't say)
 };
 
 /// What the plugin tells the layer (vrknob_xr_configure). Until it's called the layer hides nothing.

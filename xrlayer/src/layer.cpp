@@ -11,7 +11,7 @@
 //   - xrWaitFrame: locates both aim poses in VIEW space at the predicted display time.
 // The plugin reads the result through vrknob_xr_get_state() (vrknob/xr_bridge.h).
 //
-// The controller buttons are in layer_input.cpp.
+// The controller buttons are in layer_input.cpp, the eye gaze in layer_eye.cpp.
 //
 // Rule: never break the app. Every call that carries VRKnob's additions is retried unchanged when
 // the runtime rejects it, and the layer then switches itself off (kXrDisabled + status).
@@ -139,6 +139,7 @@ bool create_action_set(XrInstance instance) {
         l.aim = aim;
     }
     setup_inputs(instance, l.input_fns);
+    create_eye_action(set);
     return true;
 }
 
@@ -150,9 +151,9 @@ void renew_action_set() {
         std::lock_guard lk(l.mu);
         old = l.set;
         l.set = XR_NULL_HANDLE;
-        l.aim = l.in_stick = l.haptic = XR_NULL_HANDLE;
+        l.aim = l.in_stick = l.haptic = l.eye = XR_NULL_HANDLE;
         for (auto& a : l.in_bool) a = XR_NULL_HANDLE;
-        l.suggested = l.inputs_bound = false;
+        l.suggested = l.inputs_bound = l.eye_bound = false;
         l.aim_profiles = 0;
         l.profiles.clear();
         l.state.profiles[0] = '\0';
@@ -212,12 +213,14 @@ bool setup(const XrInstance instance, PFN_xrGetInstanceProcAddr gipa) {
                             "/user/hand/right/input/aim/pose"};
     XrPath* outs[4] = {&l.hand[0], &l.hand[1], &l.aim_path[0], &l.aim_path[1]};
     for (int i = 0; i < 4 && XR_SUCCEEDED(r); ++i) r = l.next_StringToPath(instance, paths[i], outs[i]);
+    if (XR_SUCCEEDED(r)) setup_eye(instance);
     if (XR_FAILED(r) || !create_action_set(instance)) {
         NOTE("setup: cannot create the action set (XrResult %d); layer inactive", static_cast<int>(r));
         return false;
     }
     std::lock_guard lk(l.mu);
     l.state.flags |= kXrInstance;
+    if (l.eye_ext) l.state.flags |= kXrEyeExtension;
     note_locked(true, "ready in %s; waiting for the app's controller bindings", exe_name().c_str());
     return true;
 }
@@ -253,6 +256,8 @@ XrResult XRAPI_CALL hook_SuggestInteractionProfileBindings(XrInstance instance,
             note_locked(false, "  app binding %s <- %s", name.c_str(), path.c_str());
         }
     }
+    if (l.active && s && l.eye != XR_NULL_HANDLE && s->interactionProfile == l.eye_profile)
+        return suggest_eye_with_app(instance, s);
     if (!l.active || !s || !profile_wants_aim(profile)) return l.next_Suggest(instance, s);
     auto bindings = with_aim_bindings(s->suggestedBindings, s->countSuggestedBindings, l.aim,
                                       l.aim_path[0], l.aim_path[1]);
@@ -296,14 +301,20 @@ XrResult XRAPI_CALL hook_SuggestInteractionProfileBindings(XrInstance instance,
     return app;
 }
 
-void destroy_spaces(XrSpace (&spaces)[3]) {
+void destroy_spaces(XrSpace (&spaces)[4]) {
     for (XrSpace s : spaces)
         if (s != XR_NULL_HANDLE) L().next_DestroySpace(s);
 }
 
 XrResult XRAPI_CALL hook_AttachSessionActionSets(XrSession session, const XrSessionActionSetsAttachInfo* a) {
     Layer& l = L();
-    if (!l.active || !l.suggested || !a) return l.next_Attach(session, a);
+    if (l.active && a && !l.attached) {
+        try {
+            suggest_eye_before_attach();
+        } catch (...) {
+        }
+    }
+    if (!l.active || !(l.suggested || l.eye_bound) || !a) return l.next_Attach(session, a);
     const auto sets = with_action_set(a->actionSets, a->countActionSets, l.set);
     XrSessionActionSetsAttachInfo mine = *a;
     mine.countActionSets = static_cast<uint32_t>(sets.size());
@@ -314,8 +325,8 @@ XrResult XRAPI_CALL hook_AttachSessionActionSets(XrSession session, const XrSess
         if (XR_SUCCEEDED(orig)) disable("attaching the action set failed", r);
         return orig;
     }
-    // Own spaces for this session: both aim poses and the HMD (VIEW).
-    XrSpace spaces[3] = {XR_NULL_HANDLE, XR_NULL_HANDLE, XR_NULL_HANDLE};
+    // Own spaces for this session: both aim poses, the HMD (VIEW) and the eye gaze.
+    XrSpace spaces[4] = {XR_NULL_HANDLE, XR_NULL_HANDLE, XR_NULL_HANDLE, XR_NULL_HANDLE};
     for (int i = 0; i < 2 && XR_SUCCEEDED(r); ++i) {
         XrActionSpaceCreateInfo si{};
         si.type = XR_TYPE_ACTION_SPACE_CREATE_INFO;
@@ -336,11 +347,17 @@ XrResult XRAPI_CALL hook_AttachSessionActionSets(XrSession session, const XrSess
         NOTE("cannot create the pose spaces (XrResult %d); no controller poses this session", static_cast<int>(r));
         return XR_SUCCESS; // the attach itself worked; the app is unaffected
     }
+    try {
+        spaces[3] = create_eye_space(session);
+    } catch (...) {
+    }
     std::lock_guard lk(l.mu);
     l.session = session;
     l.hand_space[0] = spaces[0];
     l.hand_space[1] = spaces[1];
     l.view_space = spaces[2];
+    l.eye_space = spaces[3];
+    if (spaces[3] != XR_NULL_HANDLE) l.state.flags |= kXrEyeGazeReady;
     l.attached = true;
     l.locate_failures = 0;
     l.state.flags |= kXrActionsReady | kXrAttached;
@@ -384,14 +401,16 @@ XrResult XRAPI_CALL hook_WaitFrame(XrSession session, const XrFrameWaitInfo* inf
     Layer& l = L();
     const XrResult r = l.next_WaitFrame(session, info, state);
     if (XR_FAILED(r) || !state || !l.active) return r;
-    XrSpace hand[2], view;
+    XrSpace hand[2], view, eye;
     {
         std::lock_guard lk(l.mu);
         if (!l.attached || session != l.session) return r;
         hand[0] = l.hand_space[0];
         hand[1] = l.hand_space[1];
         view = l.view_space;
+        eye = l.eye_space;
     }
+    if (eye != XR_NULL_HANDLE) locate_eye(eye, view, state->predictedDisplayTime);
     XrSpaceLocation loc[2] = {};
     XrResult lr[2];
     for (int i = 0; i < 2; ++i) {
@@ -417,18 +436,20 @@ XrResult XRAPI_CALL hook_WaitFrame(XrSession session, const XrFrameWaitInfo* inf
 
 XrResult XRAPI_CALL hook_DestroySession(XrSession session) {
     Layer& l = L();
-    XrSpace spaces[3] = {XR_NULL_HANDLE, XR_NULL_HANDLE, XR_NULL_HANDLE};
+    XrSpace spaces[4] = {XR_NULL_HANDLE, XR_NULL_HANDLE, XR_NULL_HANDLE, XR_NULL_HANDLE};
     {
         std::lock_guard lk(l.mu);
         if (session == l.session) {
             spaces[0] = l.hand_space[0];
             spaces[1] = l.hand_space[1];
             spaces[2] = l.view_space;
-            l.hand_space[0] = l.hand_space[1] = l.view_space = XR_NULL_HANDLE;
+            spaces[3] = l.eye_space;
+            l.hand_space[0] = l.hand_space[1] = l.view_space = l.eye_space = XR_NULL_HANDLE;
             l.session = XR_NULL_HANDLE;
             l.attached = false;
-            l.state.flags &= ~(kXrAttached | kXrSessionRunning | kXrInputsReady);
+            l.state.flags &= ~(kXrAttached | kXrSessionRunning | kXrInputsReady | kXrEyeGazeReady);
             l.state.hand_valid[0] = l.state.hand_valid[1] = 0;
+            l.state.eye_flags = 0;
             l.claims[0].reset();
             l.claims[1].reset();
             l.tracks.clear();
@@ -461,8 +482,12 @@ XrResult XRAPI_CALL hook_DestroyInstance(XrInstance instance) {
     l.profiles.clear();
     l.aim_profiles = 0;
     l.inputs_bound = l.raw_seen = false;
-    l.in_stick = l.haptic = XR_NULL_HANDLE;
+    l.in_stick = l.haptic = l.eye = XR_NULL_HANDLE;
     for (auto& a : l.in_bool) a = XR_NULL_HANDLE;
+    l.eye_ext = l.eye_ext_added = l.eye_bound = false;
+    l.eye_profile = l.eye_pose_path = XR_NULL_PATH;
+    l.next_GetSystem = nullptr;
+    l.next_GetSystemProperties = nullptr;
     l.app_actions.clear();
     l.app_bindings.clear();
     l.app_sets = 0;
@@ -483,8 +508,6 @@ XrResult XRAPI_CALL layer_CreateApiLayerInstance(const XrInstanceCreateInfo* inf
     XrApiLayerCreateInfo next_li = *li;
     next_li.nextInfo = li->nextInfo->next;
     const PFN_xrGetInstanceProcAddr gipa = li->nextInfo->nextGetInstanceProcAddr;
-    const XrResult r = li->nextInfo->nextCreateApiLayerInstance(info, &next_li, instance);
-    if (XR_FAILED(r)) return r;
     std::string exe = exe_name();
     std::transform(exe.begin(), exe.end(), exe.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     // Only X-Plane: the variables that enable the layer are inherited by child processes.
@@ -493,6 +516,31 @@ XrResult XRAPI_CALL layer_CreateApiLayerInstance(const XrInstanceCreateInfo* inf
     const bool xplane = exe.starts_with("x-plane") || (any && std::string_view(any) == "1");
     const char* verbose = std::getenv("VRKNOB_XR_VERBOSE");
     L().verbose = verbose && std::string_view(verbose) == "1";
+    // Eye gaze: X-Plane may enable XR_EXT_eye_gaze_interaction itself; otherwise VRKnob asks for it,
+    // and if the runtime doesn't have it, the instance is created exactly as X-Plane asked.
+    // VRKNOB_XR_EYE=0 (plugin setting eye_tracking off): never added.
+    const char* eye_env = std::getenv("VRKNOB_XR_EYE");
+    const bool eye_wanted = !(eye_env && std::string_view(eye_env) == "0");
+    const bool app_eye = info && has_extension(info->enabledExtensionNames, info->enabledExtensionCount,
+                                               XR_EXT_EYE_GAZE_INTERACTION_EXTENSION_NAME);
+    bool eye_added = false;
+    XrResult r = XR_ERROR_INITIALIZATION_FAILED;
+    XrResult eye_result = XR_SUCCESS;
+    if (xplane && eye_wanted && info && !app_eye) {
+        const auto names = with_extension(info->enabledExtensionNames, info->enabledExtensionCount,
+                                          XR_EXT_EYE_GAZE_INTERACTION_EXTENSION_NAME);
+        XrInstanceCreateInfo mine = *info;
+        mine.enabledExtensionCount = static_cast<uint32_t>(names.size());
+        mine.enabledExtensionNames = names.data();
+        XrApiLayerCreateInfo eye_li = next_li;
+        eye_result = li->nextInfo->nextCreateApiLayerInstance(&mine, &eye_li, instance);
+        eye_added = XR_SUCCEEDED(eye_result);
+        r = eye_result;
+    }
+    if (!eye_added) r = li->nextInfo->nextCreateApiLayerInstance(info, &next_li, instance);
+    if (XR_FAILED(r)) return r;
+    L().eye_ext = xplane && (app_eye || eye_added);
+    L().eye_ext_added = eye_added;
     bool ok = false;
     try {
         if (xplane) ok = setup(*instance, gipa);
@@ -507,8 +555,17 @@ XrResult XRAPI_CALL layer_CreateApiLayerInstance(const XrInstanceCreateInfo* inf
     }
     std::lock_guard lk(L().mu);
     L().active = ok;
-    if (!xplane) note_locked(false, "not X-Plane (%s): pass-through only", exe.c_str());
-    else if (info && L().verbose) {
+    if (!xplane) {
+        note_locked(false, "not X-Plane (%s): pass-through only", exe.c_str());
+        return r;
+    }
+    if (app_eye) note_locked(false, "eye gaze: X-Plane enables XR_EXT_eye_gaze_interaction");
+    else if (eye_added) note_locked(false, "eye gaze: XR_EXT_eye_gaze_interaction added to X-Plane's extensions");
+    else if (!eye_wanted) note_locked(false, "eye gaze: off (plugin setting eye_tracking)");
+    else
+        note_locked(false, "eye gaze: the runtime has no XR_EXT_eye_gaze_interaction (XrResult %d)",
+                    static_cast<int>(eye_result));
+    if (info && L().verbose) {
         std::string ext;
         for (uint32_t i = 0; i < info->enabledExtensionCount; ++i) add_word(ext, info->enabledExtensionNames[i]);
         note_locked(false, "probe: app extensions: %s", ext.c_str());

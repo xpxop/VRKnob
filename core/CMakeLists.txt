@@ -35,7 +35,8 @@ add_library(vrknob_core STATIC
     src/vrconfig.cpp
     src/axis.cpp
     src/snapshot.cpp
-    src/xr_mapping.cpp)
+    src/xr_mapping.cpp
+    src/eye_gaze.cpp)
 add_library(vrknob::core ALIAS vrknob_core)
 
 target_include_directories(vrknob_core PUBLIC

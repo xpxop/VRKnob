@@ -9,10 +9,15 @@
 
 #include "vrknob/math.h"
 
+#include <utility>
+
 namespace vrknob {
 
 /// Unit view direction for a heading/pitch (degrees) in an OpenGL-style frame.
 Vec3 dir_from_heading_pitch(double heading_deg, double pitch_deg);
+
+/// Heading and pitch (degrees) of a direction: the inverse of dir_from_heading_pitch.
+std::pair<double, double> heading_pitch(const Vec3& dir);
 
 /// Angle between two vectors in degrees (0 if either is zero).
 double angle_between_deg(const Vec3& a, const Vec3& b);

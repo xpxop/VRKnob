@@ -49,6 +49,15 @@ struct Fake {
     // Like VDXR: bindings can't be suggested while an action set that was attached is still alive.
     std::vector<XrActionSet> attached;
     int sets_destroyed = 0;
+    // Eye gaze: the runtime has XR_EXT_eye_gaze_interaction (else the instance is refused with it).
+    bool eye = false;
+    bool eye_enabled = false; ///< the instance was created with the extension
+    int instance_creates = 0;
+    std::map<XrAction, std::string> action_names;
+    std::map<XrAction, uint32_t> action_subpaths;
+    std::map<XrSpace, XrAction> space_actions;
+    XrSpaceLocationFlags eye_flags = XR_SPACE_LOCATION_ORIENTATION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT |
+                                     XR_SPACE_LOCATION_POSITION_VALID_BIT;
 };
 Fake g;
 
@@ -68,6 +77,8 @@ XrResult XRAPI_CALL f_PathToString(XrInstance, XrPath p, uint32_t cap, uint32_t*
 }
 XrResult XRAPI_CALL f_Suggest(XrInstance, const XrInteractionProfileSuggestedBinding* s) {
     if (!g.attached.empty()) return XR_ERROR_ACTIONSETS_ALREADY_ATTACHED;
+    if (g.names[s->interactionProfile] == "/interaction_profiles/ext/eye_gaze_interaction" && !g.eye_enabled)
+        return XR_ERROR_PATH_UNSUPPORTED;
     if (g.reject_extra_bindings && s->countSuggestedBindings > 1) return XR_ERROR_PATH_UNSUPPORTED;
     g.suggested[g.names[s->interactionProfile]] = s->countSuggestedBindings;
     g.bindings[g.names[s->interactionProfile]].assign(s->suggestedBindings,
@@ -144,13 +155,16 @@ XrResult XRAPI_CALL f_CreateActionSet(XrInstance, const XrActionSetCreateInfo*, 
     *s = new_handle<XrActionSet>();
     return XR_SUCCESS;
 }
-XrResult XRAPI_CALL f_CreateAction(XrActionSet, const XrActionCreateInfo*, XrAction* a) {
+XrResult XRAPI_CALL f_CreateAction(XrActionSet, const XrActionCreateInfo* ci, XrAction* a) {
     *a = new_handle<XrAction>();
+    g.action_names[*a] = ci->actionName;
+    g.action_subpaths[*a] = ci->countSubactionPaths;
     return XR_SUCCESS;
 }
-XrResult XRAPI_CALL f_CreateActionSpace(XrSession, const XrActionSpaceCreateInfo*, XrSpace* s) {
+XrResult XRAPI_CALL f_CreateActionSpace(XrSession, const XrActionSpaceCreateInfo* ci, XrSpace* s) {
     ++g.spaces_created;
     *s = new_handle<XrSpace>();
+    g.space_actions[*s] = ci->action;
     return XR_SUCCESS;
 }
 XrResult XRAPI_CALL f_CreateReferenceSpace(XrSession, const XrReferenceSpaceCreateInfo* ci, XrSpace* s) {
@@ -163,8 +177,16 @@ XrResult XRAPI_CALL f_DestroySpace(XrSpace) {
     ++g.spaces_destroyed;
     return XR_SUCCESS;
 }
-XrResult XRAPI_CALL f_LocateSpace(XrSpace, XrSpace, XrTime t, XrSpaceLocation* loc) {
+XrResult XRAPI_CALL f_LocateSpace(XrSpace space, XrSpace, XrTime t, XrSpaceLocation* loc) {
     CHECK(t == 123456789);
+    if (g.action_names[g.space_actions[space]] == "eye_gaze") {
+        loc->locationFlags = g.eye_flags;
+        loc->pose.position = {0, 0, 0};
+        loc->pose.orientation = {0.0f, 0.258819f, 0.0f, 0.965926f}; // 30 deg to the left
+        for (auto* n = static_cast<XrBaseOutStructure*>(loc->next); n; n = n->next)
+            if (n->type == XR_TYPE_EYE_GAZE_SAMPLE_TIME_EXT) reinterpret_cast<XrEyeGazeSampleTimeEXT*>(n)->time = 123450000;
+        return XR_SUCCESS;
+    }
     loc->locationFlags = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
     loc->pose.position = {0.25f, -0.3f, -0.2f};
     loc->pose.orientation = {0, 0, 0, 1};
@@ -173,6 +195,19 @@ XrResult XRAPI_CALL f_LocateSpace(XrSpace, XrSpace, XrTime t, XrSpaceLocation* l
 XrResult XRAPI_CALL f_GetInstanceProperties(XrInstance, XrInstanceProperties* p) {
     std::strcpy(p->runtimeName, "FakeRuntime");
     p->runtimeVersion = XR_MAKE_VERSION(1, 2, 3);
+    return XR_SUCCESS;
+}
+XrResult XRAPI_CALL f_GetSystem(XrInstance, const XrSystemGetInfo* gi, XrSystemId* id) {
+    CHECK(gi->formFactor == XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY);
+    *id = 7;
+    return XR_SUCCESS;
+}
+XrResult XRAPI_CALL f_GetSystemProperties(XrInstance, XrSystemId id, XrSystemProperties* p) {
+    CHECK(id == 7);
+    for (auto* n = static_cast<XrBaseOutStructure*>(p->next); n; n = n->next)
+        if (n->type == XR_TYPE_SYSTEM_EYE_GAZE_INTERACTION_PROPERTIES_EXT)
+            reinterpret_cast<XrSystemEyeGazeInteractionPropertiesEXT*>(n)->supportsEyeGazeInteraction =
+                g.eye ? XR_TRUE : XR_FALSE;
     return XR_SUCCESS;
 }
 XrResult XRAPI_CALL f_DestroySession(XrSession) {
@@ -208,14 +243,22 @@ XrResult XRAPI_CALL f_gipa(XrInstance, const char* name, PFN_xrVoidFunction* fn)
         {"xrApplyHapticFeedback", reinterpret_cast<PFN_xrVoidFunction>(&f_ApplyHaptic)},
         {"xrGetCurrentInteractionProfile", reinterpret_cast<PFN_xrVoidFunction>(&f_GetProfile)},
         {"xrPollEvent", reinterpret_cast<PFN_xrVoidFunction>(&f_PollEvent)},
+        {"xrGetSystem", reinterpret_cast<PFN_xrVoidFunction>(&f_GetSystem)},
+        {"xrGetSystemProperties", reinterpret_cast<PFN_xrVoidFunction>(&f_GetSystemProperties)},
     };
     const auto it = table.find(name);
     *fn = it == table.end() ? nullptr : it->second;
     return it == table.end() ? XR_ERROR_FUNCTION_UNSUPPORTED : XR_SUCCESS;
 }
 
-XrResult XRAPI_CALL f_create_instance(const XrInstanceCreateInfo*, const XrApiLayerCreateInfo* li, XrInstance* i) {
+XrResult XRAPI_CALL f_create_instance(const XrInstanceCreateInfo* ci, const XrApiLayerCreateInfo* li, XrInstance* i) {
     CHECK(li->nextInfo == nullptr); // the layer passed its own entry on
+    ++g.instance_creates;
+    bool eye = false;
+    for (uint32_t k = 0; k < ci->enabledExtensionCount; ++k)
+        eye = eye || std::string(ci->enabledExtensionNames[k]) == XR_EXT_EYE_GAZE_INTERACTION_EXTENSION_NAME;
+    if (eye && !g.eye) return XR_ERROR_EXTENSION_NOT_PRESENT;
+    g.eye_enabled = eye;
     *i = reinterpret_cast<XrInstance>(std::uintptr_t{1});
     return XR_SUCCESS;
 }
@@ -262,7 +305,7 @@ struct LoadedLayer {
     }
     ~LoadedLayer() { dlclose(lib); }
 
-    XrInstance create_instance() {
+    XrInstance create_instance(std::vector<const char*> extensions = {}) {
         XrApiLayerNextInfo next{};
         next.structType = XR_LOADER_INTERFACE_STRUCT_API_LAYER_NEXT_INFO;
         next.structVersion = XR_API_LAYER_NEXT_INFO_STRUCT_VERSION;
@@ -276,6 +319,8 @@ struct LoadedLayer {
         li.nextInfo = &next;
         XrInstanceCreateInfo ci{};
         ci.type = XR_TYPE_INSTANCE_CREATE_INFO;
+        ci.enabledExtensionCount = static_cast<uint32_t>(extensions.size());
+        ci.enabledExtensionNames = extensions.data();
         XrInstance inst = XR_NULL_HANDLE;
         REQUIRE(create(&ci, &li, &inst) == XR_SUCCESS);
         return inst;
@@ -338,6 +383,7 @@ void end(LoadedLayer& layer, XrInstance inst, XrSession session) {
 
 TEST_CASE("xr layer (fake runtime): aim bindings, action set, poses in view space") {
     setenv("VRKNOB_XR_ANY_PROCESS", "1", 1);
+    unsetenv("VRKNOB_XR_EYE");
     g = Fake{};
     LoadedLayer layer;
     const XrInstance inst = layer.create_instance();
@@ -350,8 +396,12 @@ TEST_CASE("xr layer (fake runtime): aim bindings, action set, poses in view spac
     CHECK(g.suggested["/interaction_profiles/oculus/touch_controller"] == 1 + 2 + 14);
     CHECK(g.attached_sets == 2);
     CHECK(g.synced_sets == 2);
-    CHECK(g.spaces_created == 3); // two aim spaces + VIEW
+    CHECK(g.spaces_created == 3); // two aim spaces + VIEW (the runtime has no eye gaze)
+    CHECK(g.instance_creates == 2); // tried with XR_EXT_eye_gaze_interaction, then as the app asked
+    CHECK_FALSE(g.eye_enabled);
     s = layer.state();
+    CHECK_FALSE((s.flags & (kXrEyeExtension | kXrEyeGazeReady | kXrEyeGazeSupported)));
+    CHECK(s.eye_flags == 0);
     CHECK((s.flags & kXrAttached));
     CHECK((s.flags & kXrSessionRunning));
     CHECK_FALSE((s.flags & kXrDisabled));
@@ -641,6 +691,101 @@ TEST_CASE("xr layer (fake runtime): VR left and entered again in the same instan
     }
     CHECK(g.sets_destroyed == 4); // two of X-Plane's, two of the layer's
     CHECK(layer.fn<PFN_xrDestroyInstance>(inst, "xrDestroyInstance")(inst) == XR_SUCCESS);
+}
+
+TEST_CASE("xr layer (fake runtime): eye gaze, extension added by the layer") {
+    setenv("VRKNOB_XR_ANY_PROCESS", "1", 1);
+    unsetenv("VRKNOB_XR_EYE");
+    g = Fake{};
+    g.eye = true;
+    LoadedLayer layer;
+    const XrInstance inst = layer.create_instance({"XR_KHR_vulkan_enable2"});
+    CHECK(g.instance_creates == 1);
+    CHECK(g.eye_enabled);
+    CHECK((layer.state().flags & kXrEyeExtension));
+
+    for (int round = 0; round < 2; ++round) { // VR entered twice in the same instance
+        CAPTURE(round);
+        g.attached.clear();
+        g.spaces_created = g.spaces_destroyed = 0;
+        const XrSession session = run_app(layer, inst);
+        // The app didn't suggest the eye gaze profile: the layer did, with its one binding.
+        REQUIRE(g.bindings["/interaction_profiles/ext/eye_gaze_interaction"].size() == 1);
+        const auto& b = g.bindings["/interaction_profiles/ext/eye_gaze_interaction"][0];
+        CHECK(g.names[b.binding] == "/user/eyes_ext/input/gaze_ext/pose");
+        CHECK(g.action_names[b.action] == "eye_gaze");
+        CHECK(g.action_subpaths[b.action] == 0);
+        CHECK(g.spaces_created == 4); // two aim spaces + VIEW + eye gaze
+        XrBridgeState s = layer.state();
+        CHECK((s.flags & kXrEyeGazeReady));
+        CHECK((s.flags & kXrEyeGazeSupported));
+        CHECK(s.eye_flags == (kXrLocOrientationValid | kXrLocOrientationTracked | kXrLocPositionValid));
+        CHECK(s.eye_in_view.qy == doctest::Approx(0.258819f));
+        CHECK(s.eye_time_ns == 123450000);
+
+        // Eyes lost: flags go to the plugin; the last pose stays.
+        g.eye_flags = 0;
+        XrFrameState fs{};
+        fs.type = XR_TYPE_FRAME_STATE;
+        REQUIRE(layer.fn<PFN_xrWaitFrame>(inst, "xrWaitFrame")(session, nullptr, &fs) == XR_SUCCESS);
+        s = layer.state();
+        CHECK(s.eye_flags == 0);
+        CHECK(s.eye_in_view.qy == doctest::Approx(0.258819f));
+        g.eye_flags = XR_SPACE_LOCATION_ORIENTATION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT |
+                      XR_SPACE_LOCATION_POSITION_VALID_BIT;
+
+        CHECK(layer.fn<PFN_xrDestroySession>(inst, "xrDestroySession")(session) == XR_SUCCESS);
+        CHECK(g.spaces_destroyed == 4);
+        s = layer.state();
+        CHECK_FALSE((s.flags & kXrEyeGazeReady));
+        CHECK(s.eye_flags == 0);
+        CHECK((s.flags & kXrEyeExtension));
+    }
+    CHECK(layer.fn<PFN_xrDestroyInstance>(inst, "xrDestroyInstance")(inst) == XR_SUCCESS);
+}
+
+TEST_CASE("xr layer (fake runtime): eye gaze profile suggested by the app") {
+    setenv("VRKNOB_XR_ANY_PROCESS", "1", 1);
+    unsetenv("VRKNOB_XR_EYE");
+    g = Fake{};
+    g.eye = true;
+    LoadedLayer layer;
+    const XrInstance inst = layer.create_instance({XR_EXT_EYE_GAZE_INTERACTION_EXTENSION_NAME});
+    CHECK(g.instance_creates == 1);
+    CHECK(g.eye_enabled);
+    XrPath profile = 0, gaze = 0;
+    f_StringToPath(inst, "/interaction_profiles/ext/eye_gaze_interaction", &profile);
+    f_StringToPath(inst, "/user/eyes_ext/input/gaze_ext/pose", &gaze);
+    const XrActionSuggestedBinding app{new_handle<XrAction>(), gaze};
+    XrInteractionProfileSuggestedBinding sb{};
+    sb.type = XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING;
+    sb.interactionProfile = profile;
+    sb.countSuggestedBindings = 1;
+    sb.suggestedBindings = &app;
+    CHECK(layer.fn<PFN_xrSuggestInteractionProfileBindings>(inst, "xrSuggestInteractionProfileBindings")(inst, &sb) ==
+          XR_SUCCESS);
+    CHECK(g.bindings["/interaction_profiles/ext/eye_gaze_interaction"].size() == 2); // the app's + VRKnob's
+    const XrSession session = run_app(layer, inst);
+    // No second suggestion at the attach (it would replace the app's eye gaze binding).
+    CHECK(g.bindings["/interaction_profiles/ext/eye_gaze_interaction"].size() == 2);
+    CHECK((layer.state().flags & kXrEyeGazeReady));
+    end(layer, inst, session);
+}
+
+TEST_CASE("xr layer (fake runtime): eye gaze off in the plugin settings") {
+    setenv("VRKNOB_XR_ANY_PROCESS", "1", 1);
+    setenv("VRKNOB_XR_EYE", "0", 1);
+    g = Fake{};
+    g.eye = true;
+    LoadedLayer layer;
+    const XrInstance inst = layer.create_instance();
+    CHECK(g.instance_creates == 1);
+    CHECK_FALSE(g.eye_enabled);
+    const XrSession session = run_app(layer, inst);
+    CHECK(g.spaces_created == 3);
+    CHECK_FALSE((layer.state().flags & kXrEyeGazeReady));
+    end(layer, inst, session);
+    unsetenv("VRKNOB_XR_EYE");
 }
 
 TEST_CASE("xr layer (fake runtime): other processes get a pure pass-through") {

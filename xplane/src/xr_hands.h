@@ -3,8 +3,9 @@
 
 #pragma once
 // The VR controllers as VRKnob sees them, through its OpenXR layer (xr_input.h, vrknob/xr_bridge.h):
-// poses, the claimed buttons and thumbstick, the grip, vibration. One update() per frame.
+// poses, the claimed buttons and thumbstick, the grip, vibration; and the eye gaze. One update() per frame.
 
+#include "vrknob/eye_gaze.h"
 #include "vrknob/settings.h"
 #include "vrknob/xr_bridge.h"
 #include "vrknob/xr_mapping.h"
@@ -12,6 +13,7 @@
 
 #include <array>
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -52,6 +54,13 @@ public:
     }
     /// A VRKnob button press of `hand` is still down.
     [[nodiscard]] bool button_held(std::size_t hand) const;
+    /// This frame's eye gaze pose in VIEW space, if the eyes are tracked (eye_sample_usable).
+    [[nodiscard]] std::optional<XrBridgePose> eye() const {
+        if (!fresh_ || !eye_sample_usable(state_)) return std::nullopt;
+        return state_.eye_in_view;
+    }
+    /// The layer has eye gaze bound this session (whether or not the eyes are tracked right now).
+    [[nodiscard]] bool eye_ready() const { return fresh_ && (state_.flags & kXrEyeGazeReady); }
     /// Vibration: the lock pulse or a step tick (settings xr_haptic_*).
     void haptic(const Settings& s, std::size_t hand, bool lock) const;
 

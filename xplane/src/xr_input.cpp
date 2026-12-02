@@ -40,7 +40,7 @@ std::wstring with_item(const std::wstring& list, const std::wstring& item, bool 
 } // namespace
 #endif
 
-std::string enable_xr_layer(const std::filesystem::path& plugin_dir, bool verbose) {
+std::string enable_xr_layer(const std::filesystem::path& plugin_dir, bool verbose, bool eye) {
 #ifdef _WIN32
     const std::filesystem::path dir = plugin_dir / "openxr";
     std::error_code ec;
@@ -54,6 +54,7 @@ std::string enable_xr_layer(const std::filesystem::path& plugin_dir, bool verbos
         !SetEnvironmentVariableW(L"XR_ENABLE_API_LAYERS", layers.c_str()))
         return "OpenXR layer: cannot set the OpenXR loader's environment variables";
     SetEnvironmentVariableW(L"VRKNOB_XR_VERBOSE", verbose ? L"1" : nullptr);
+    SetEnvironmentVariableW(L"VRKNOB_XR_EYE", eye ? nullptr : L"0");
     if (GetModuleHandleW(L"openxr_loader.dll"))
         return "OpenXR layer: enabled, but X-Plane has loaded its OpenXR loader already; if the layer doesn't "
                "show up in VR, X-Plane created its OpenXR instance before VRKnob started";
@@ -61,6 +62,7 @@ std::string enable_xr_layer(const std::filesystem::path& plugin_dir, bool verbos
 #else
     (void)plugin_dir;
     (void)verbose;
+    (void)eye;
     return "OpenXR layer: Windows only";
 #endif
 }

@@ -9,6 +9,7 @@
 //   version 1.0.0 (4b03037)
 //   acf C:/X-Plane 12/Aircraft/.../a321.acf
 //   head <pilots_head_x> <y> <z> <psi> <the>
+//   gaze <psi> <the>                     (eye tracking: direction of the eye gaze ray, aircraft frame)
 //   value <dataref[idx]> <number>
 //   missing <dataref[idx]>              (did not exist in the sim; read as 0)
 
@@ -26,6 +27,7 @@ namespace vrknob {
 struct Snapshot {
     std::string version, acf;
     std::optional<std::array<double, 5>> head; ///< x y z (m, CG-relative) psi the (deg)
+    std::optional<std::array<double, 2>> gaze; ///< eye gaze direction psi the (deg), replaces the head's
     std::map<std::string, double> values;       ///< by DataRef::to_string()
     std::vector<std::string> missing;
 };

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Eye tracking** (VR, Windows; untested in a headset so far): with a headset that tracks the eyes
+  (OpenXR `XR_EXT_eye_gaze_interaction`), the gaze follows your eyes instead of the head. Smoothed with
+  a 1€ filter; blinks keep the last eye direction; without eye gaze the head direction as before.
+  Settings > Gaze: Eye tracking, eye smoothing, eye speed response, blink hold. Diagnostics snapshots
+  record the eye gaze direction (`gaze` line) for `obj8dump --snapshot`.
 - `extras/knobster/`: a KnobXP mode for the Sim Innovations Knobster that sends VRKnob's commands (untested).
 - README: Support section (GitHub Sponsors); tested with X-Plane 12.4.4.
 

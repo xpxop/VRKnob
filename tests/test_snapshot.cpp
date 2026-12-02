@@ -23,6 +23,7 @@ TEST_CASE("snapshot: round trip, lenient parsing, values") {
     CHECK(r.acf == s.acf);
     REQUIRE(r.head);
     CHECK((*r.head)[3] == doctest::Approx(359.9));
+    CHECK_FALSE(r.gaze);
     CHECK(r.values == s.values);
     CHECK(r.missing == s.missing);
 
@@ -35,4 +36,11 @@ TEST_CASE("snapshot: round trip, lenient parsing, values") {
     CHECK(w.size() == 3);
     CHECK(bad.values.at("a/b") == 2.0);
     CHECK_FALSE(bad.head);
+
+    // Eye tracking: the gaze direction goes along.
+    s.gaze = std::array<double, 2>{12.5, -31.25};
+    const Snapshot e = parse_snapshot(snapshot_text(s), w);
+    REQUIRE(e.gaze);
+    CHECK((*e.gaze)[0] == doctest::Approx(12.5));
+    CHECK((*e.gaze)[1] == doctest::Approx(-31.25));
 }

@@ -173,6 +173,17 @@ std::vector<SettingRow> make_rows() {
                         &Settings::turn_holds_switches));
 
     const char* G = "Gaze";
+    r.push_back(boolean("eye_tracking", G, "Eye tracking",
+                        "VR: the gaze follows your eyes if the headset tracks them (OpenXR), else your head.",
+                        &Settings::eye_tracking));
+    r.push_back(number("eye_min_cutoff_hz", G, "  eye smoothing (Hz)",
+                       "Lower: steadier gaze on a knob, but it follows slow eye moves later.",
+                       &Settings::eye_min_cutoff_hz, 0.1, 0.1, 30));
+    r.push_back(number("eye_beta", G, "  eye speed response",
+                       "Higher: less lag when the eyes jump to another control.", &Settings::eye_beta, 0.5, 0, 50));
+    r.push_back(number("eye_hold_s", G, "  blink hold (s)",
+                       "While the eyes are lost (blink), the last eye direction is kept this long.",
+                       &Settings::eye_hold_s, 0.05, 0, 2));
     r.push_back(number("occlusion_tolerance_m", G, "Occlusion tolerance (m)",
                        "A hotspot counts as visible if cockpit geometry is at most this much closer.",
                        &Settings::occlusion_tolerance_m, 0.005, 0, 0.2));

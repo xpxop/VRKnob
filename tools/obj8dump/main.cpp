@@ -323,6 +323,11 @@ int main(int argc, char** argv) {
             controls = true;
             if (snap.head && !have_gaze) {
                 for (int k = 0; k < 5; ++k) gaze[k] = (*snap.head)[static_cast<std::size_t>(k)];
+                if (snap.gaze) { // eye tracking: the eyes' direction from the head position
+                    gaze[3] = (*snap.gaze)[0];
+                    gaze[4] = (*snap.gaze)[1];
+                    std::fprintf(stderr, "snapshot: gaze from the eyes (psi %.2f, the %.2f)\n", gaze[3], gaze[4]);
+                }
                 snapshot_gaze = true;
             }
         }

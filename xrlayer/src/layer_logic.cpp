@@ -45,6 +45,19 @@ XrBridgePose to_bridge(const XrPosef& p) {
             p.orientation.y, p.orientation.z, p.orientation.w};
 }
 
+bool has_extension(const char* const* names, std::size_t count, std::string_view ext) {
+    for (std::size_t i = 0; names && i < count; ++i)
+        if (names[i] && ext == names[i]) return true;
+    return false;
+}
+
+std::vector<const char*> with_extension(const char* const* names, std::size_t count, const char* ext) {
+    std::vector<const char*> out;
+    if (names) out.assign(names, names + count);
+    if (!has_extension(names, count, ext)) out.push_back(ext);
+    return out;
+}
+
 bool location_valid(XrSpaceLocationFlags flags) {
     return (flags & XR_SPACE_LOCATION_POSITION_VALID_BIT) && (flags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT);
 }

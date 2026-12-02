@@ -16,9 +16,13 @@ void XrHands::update(const Settings& s, float now, std::vector<Press>& out) {
     if (ok_ && (state_.flags != logged_flags_ || logged_status_ != state_.status)) {
         logged_flags_ = state_.flags;
         logged_status_ = state_.status;
-        log("XR layer: {}{}{}{}runtime \"{}\": {}", state_.flags & kXrInstance ? "instance, " : "",
+        log("XR layer: {}{}{}{}{}runtime \"{}\": {}", state_.flags & kXrInstance ? "instance, " : "",
             state_.flags & kXrAttached ? "attached, " : "", state_.flags & kXrSessionRunning ? "running, " : "",
-            state_.flags & kXrDisabled ? "DISABLED, " : "", state_.runtime, state_.status);
+            state_.flags & kXrDisabled ? "DISABLED, " : "",
+            state_.flags & kXrEyeGazeReady
+                ? (state_.flags & kXrEyeGazeSupported ? "eye gaze, " : "eye gaze (not reported by the system), ")
+                : (state_.flags & kXrEyeExtension ? "eye extension, " : ""),
+            state_.runtime, state_.status);
     }
     // Poses stay in the layer when X-Plane stops rendering VR frames: only fresh ones count.
     if (ok_ && state_.frame != last_frame_) {

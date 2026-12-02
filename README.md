@@ -89,6 +89,22 @@ works the control it points at, while your gaze keeps working with your joystick
 - Tested with the Oculus/Meta Touch controllers through Virtual Desktop (which reports Quest
   controllers as Touch). Other controllers point, touch and lock, but their buttons aren't read yet.
 
+### Eye tracking (new, not tested in a headset yet)
+
+With a headset that tracks your eyes, the gaze follows **your eyes** instead of the centre of your view:
+look at a knob without turning your head, and turn. VRKnob asks the OpenXR runtime for eye gaze
+(`XR_EXT_eye_gaze_interaction`) through its OpenXR layer (Windows), and falls back to the head
+direction when the headset has no eye tracking or loses your eyes for longer than a blink.
+
+- **Settings > Gaze > Eye tracking** switches it off (asking the runtime happens at X-Plane start;
+  switching it off works at once).
+- **eye smoothing** and **eye speed response** tune the filter (1€ filter): steadier on a knob versus
+  less lag when your eyes jump. **blink hold** keeps the last eye direction during a blink.
+- Virtual Desktop: eye tracking must be enabled in Virtual Desktop and the headset (e.g. Quest Pro:
+  "Forward tracking data to PC").
+- The gaze cross then follows your eyes; switch it off (**Settings > Display > Gaze cross**) if it
+  distracts you. The highlight shows what you look at.
+
 Everything else is in the **Plugins > VRKnob** menu and the settings window: highlight colours and
 size, lock timeout, gaze cone, encoder acceleration, joystick axis instead of an encoder.
 

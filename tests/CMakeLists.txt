@@ -11,6 +11,7 @@ FetchContent_MakeAvailable(doctest)
 
 add_executable(vrknob_tests
     test_main.cpp
+    test_eye_gaze.cpp
     test_version.cpp
     test_math.cpp
     test_obj8.cpp

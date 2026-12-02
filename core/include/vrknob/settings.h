@@ -161,6 +161,13 @@ struct Settings {
     bool xr_verbose_log = false;
     HandTargeting xr_targeting = HandTargeting::Laser;
     double xr_touch_reach_m = 0.02; ///< touch mode: the tip may be this far outside a control
+    // Eye tracking (VR; XR_EXT_eye_gaze_interaction through the OpenXR layer, see vrknob/eye_gaze.h)
+    /// The gaze follows the eyes when the headset delivers eye gaze, else the head. Asking the
+    /// runtime for eye gaze (layer) happens at X-Plane start; switching it off works at once.
+    bool eye_tracking = true;
+    double eye_min_cutoff_hz = 1.0; ///< 1€ filter: cutoff while the eyes rest (lower = steadier, more lag)
+    double eye_beta = 2.0;          ///< 1€ filter: cutoff rise per rad/s of eye speed (higher = less lag)
+    double eye_hold_s = 0.3;        ///< blinks: the last eye direction is kept this long, then the head's
     // Vibration of the controller that works a control (OpenXR layer).
     bool xr_haptic_lock = true;      ///< when it locks a control
     bool xr_haptic_ticks = true;     ///< on every step of a turn, like a detent

@@ -14,6 +14,7 @@ std::string snapshot_text(const Snapshot& s) {
     if (s.head)
         out += std::format("head {:.4f} {:.4f} {:.4f} {:.3f} {:.3f}\n", (*s.head)[0], (*s.head)[1], (*s.head)[2],
                            (*s.head)[3], (*s.head)[4]);
+    if (s.gaze) out += std::format("gaze {:.3f} {:.3f}\n", (*s.gaze)[0], (*s.gaze)[1]);
     for (const auto& [k, v] : s.values) out += std::format("value {} {:.6f}\n", k, v);
     for (const auto& m : s.missing) out += std::format("missing {}\n", m);
     return out;
@@ -62,6 +63,10 @@ Snapshot parse_snapshot(std::string_view text, std::vector<std::string>& warning
             for (int k = 0; k < 5; ++k) ok = ok && to_double(f[static_cast<std::size_t>(k + 1)], h[static_cast<std::size_t>(k)]);
             if (ok) s.head = h;
             else warnings.push_back(std::format("line {}: bad head pose", n));
+        } else if (f[0] == "gaze" && f.size() == 3) {
+            std::array<double, 2> g{};
+            if (to_double(f[1], g[0]) && to_double(f[2], g[1])) s.gaze = g;
+            else warnings.push_back(std::format("line {}: bad gaze direction", n));
         } else if (f[0] == "value" && f.size() == 3) {
             double v = 0;
             if (to_double(f[2], v)) s.values[std::string(f[1])] = v;

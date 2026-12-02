@@ -81,6 +81,8 @@ struct Layer {
     PFN_xrApplyHapticFeedback next_ApplyHaptic = nullptr;
     PFN_xrGetCurrentInteractionProfile next_GetProfile = nullptr;
     PFN_xrPollEvent next_PollEvent = nullptr;
+    PFN_xrGetSystem next_GetSystem = nullptr;                     ///< optional (eye gaze support)
+    PFN_xrGetSystemProperties next_GetSystemProperties = nullptr; ///< optional
 
     XrActionSet set = XR_NULL_HANDLE;
     XrAction aim = XR_NULL_HANDLE;
@@ -122,6 +124,16 @@ struct Layer {
     int claim_logs = 0, warn_logs = 0;
     bool raw_seen = false; ///< own input actions were active at least once
 
+    // Eye gaze (XR_EXT_eye_gaze_interaction; layer_eye.cpp).
+    bool eye_ext = false;       ///< the extension is enabled on the instance
+    bool eye_ext_added = false; ///< ... by VRKnob (the app didn't ask for it)
+    XrAction eye = XR_NULL_HANDLE;
+    XrPath eye_profile = XR_NULL_PATH, eye_pose_path = XR_NULL_PATH;
+    bool eye_bound = false;     ///< the runtime took the eye gaze binding (in the app's or an own suggestion)
+    XrSpace eye_space = XR_NULL_HANDLE;
+    std::uint32_t eye_logged_flags = ~0u;
+    int eye_flag_logs = 0;
+
     XrSession session = XR_NULL_HANDLE; ///< session with the own action set attached
     XrSpace hand_space[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
     XrSpace view_space = XR_NULL_HANDLE;
@@ -149,6 +161,21 @@ template <class F> bool resolve(F& fn, const char* name) {
     fn = reinterpret_cast<F>(f);
     return true;
 }
+
+// ---- layer_eye.cpp ---------------------------------------------------------------------------------
+
+/// Paths and optional functions for the eye gaze (after the instance exists, before the action set).
+void setup_eye(XrInstance instance);
+/// The eye gaze pose action in the own action set (if the extension is enabled).
+void create_eye_action(XrActionSet set);
+/// The app suggests the eye gaze profile itself: its bindings plus VRKnob's.
+XrResult suggest_eye_with_app(XrInstance instance, const XrInteractionProfileSuggestedBinding* s);
+/// Before the own action set is attached: suggests the eye gaze binding unless the app's suggestion carried it.
+void suggest_eye_before_attach();
+/// After the attach: the eye gaze space (XR_NULL_HANDLE without eye gaze) and the system's support.
+XrSpace create_eye_space(XrSession session);
+/// In xrWaitFrame: locates the eye gaze in `view` and stores it in the bridge state.
+void locate_eye(XrSpace eye, XrSpace view, XrTime time);
 
 // ---- layer_input.cpp ------------------------------------------------------------------------------
 

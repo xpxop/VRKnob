@@ -15,6 +15,7 @@
 #include "vrknob/cockpit.h"
 #include "vrknob/axis.h"
 #include "vrknob/encoder.h"
+#include "vrknob/eye_gaze.h"
 #include "vrknob/frames.h"
 #include "vrknob/lock.h"
 #include "vrknob/obj_writer.h"
@@ -399,6 +400,16 @@ struct Controller::Impl {
     int stat_n = 0;
     float stat_t0 = 0;
 
+    // Eye tracking: the gaze source's direction (eyes or head), see vrknob/eye_gaze.h.
+    EyeGaze eye_gaze;
+    bool eye_was = false;     ///< the last frame's gaze came from the eyes
+    bool eye_ready_was = false;
+    int eye_switch_logs = 0;  ///< eyes <-> head lines in the log (the first ones only)
+    int stat_eye_n = 0, stat_eye_switches = 0;
+    void log_eye_source();
+    /// The gaze ray as the gaze source sees it now (eyes or head), for add_control.
+    [[nodiscard]] Ray current_gaze_ray();
+
     explicit Impl(XPLMMenuID m);
     ~Impl();
 
@@ -516,7 +527,7 @@ Controller::Impl::Impl(XPLMMenuID m) : menu(m) {
         plugin_dir = fs::path(normalize_separators(xpl)).parent_path().parent_path();
     }
     load_settings();
-    log("{}", settings.xr_layer ? enable_xr_layer(plugin_dir, settings.xr_verbose_log) : std::string("OpenXR layer: off (settings: xr_layer)"));
+    log("{}", settings.xr_layer ? enable_xr_layer(plugin_dir, settings.xr_verbose_log, settings.eye_tracking) : std::string("OpenXR layer: off (settings: xr_layer)"));
 
     cmd_reload = XPLMCreateCommand("vrknob/reload", "VRKnob: reload settings.json and the aircraft profile");
     XPLMRegisterCommandHandler(cmd_reload, command_cb, 1, this);
@@ -861,9 +872,40 @@ void Controller::Impl::set_focus_logged(const Vec3& head, double hpsi, double ht
     }
     const GazeResult& f = g.focus;
     const Control& c = cockpit->controls[static_cast<std::size_t>(f.control)];
-    log("FOCUS #{} \"{}\" {} part={} angle={:.2f} dist={:.3f} head={:.4f} {:.4f} {:.4f} {:.2f} {:.2f}", f.control,
+    // With the eyes: gaze= is the direction used (obj8dump --gaze <head x y z> <gaze psi the> replays it).
+    std::string eyes;
+    if (eye_gaze.eyes()) {
+        const auto [gpsi, gthe] = heading_pitch(g.ray.dir);
+        eyes = std::format(" eyes={:.1f} {:.1f}{} gaze={:.2f} {:.2f}", eye_gaze.eye_yaw_deg(), eye_gaze.eye_pitch_deg(),
+                           eye_gaze.source() == GazeSource::EyeHeld ? " (held)" : "", gpsi, gthe);
+    }
+    log("FOCUS #{} \"{}\" {} part={} angle={:.2f} dist={:.3f} head={:.4f} {:.4f} {:.4f} {:.2f} {:.2f}{}", f.control,
         c.label, f.direct ? "direct" : "cone", f.part, f.angle_deg, f.hit ? f.hit_distance : 0.0, head.x, head.y,
-        head.z, hpsi, hthe);
+        head.z, hpsi, hthe, eyes);
+}
+
+void Controller::Impl::log_eye_source() {
+    const bool ready = hands.eye_ready();
+    if (ready != eye_ready_was) {
+        eye_ready_was = ready;
+        if (ready)
+            log("EYE tracking: eye gaze available{}", settings.eye_tracking ? "" : " (off in the settings: eye_tracking)");
+        else
+            log("EYE tracking: no eye gaze (VR left or the layer stopped); head direction");
+    }
+    const bool eyes = eye_gaze.eyes();
+    if (eyes == eye_was) return;
+    eye_was = eyes;
+    ++stat_eye_switches;
+    if (eye_switch_logs >= 20) return;
+    if (++eye_switch_logs == 20) log("EYE tracking: further eyes/head switches only in the GAZE statistics");
+    else if (eyes) log("EYE tracking: following the eyes");
+    else log("EYE tracking: eyes lost for more than {:.2f} s; head direction", settings.eye_hold_s);
+}
+
+Ray Controller::Impl::current_gaze_ray() {
+    if (eye_gaze.eyes()) return gz().ray; // this frame's (filtered) eye ray
+    return gaze_ray({head_x.get(), head_y.get(), head_z.get()}, head_psi.get(), head_the.get(), cockpit->cg_offset);
 }
 
 void Controller::Impl::log_hand_focus(Source& s) {
@@ -906,7 +948,10 @@ void Controller::Impl::update() {
     if (targeting()) {
         const Vec3 head{head_x.get(), head_y.get(), head_z.get()};
         const double hpsi = head_psi.get(), hthe = head_the.get();
-        g.ray = gaze_ray(head, hpsi, hthe, cockpit->cg_offset);
+        g.ray = eye_gaze.update(settings, now, hands.eye(), HeadPose{head, hpsi, hthe, head_phi.get()},
+                                cockpit->cg_offset);
+        log_eye_source();
+        if (eye_gaze.eyes()) ++stat_eye_n;
 
         const auto t0 = std::chrono::steady_clock::now();
         g.focus = g.resolver->resolve(g.ray);
@@ -925,17 +970,23 @@ void Controller::Impl::update() {
         ++stat_n;
         if (now - stat_t0 >= kStatsInterval) {
             if (stat_n > 0)
-                log("GAZE {} samples, resolve avg {:.0f} us, max {:.0f} us; moving parts avg {:.0f} us",
-                    stat_n, stat_sum_us / stat_n, stat_max_us, stat_dyn_sum_us / stat_n);
+                log("GAZE {} samples{}, resolve avg {:.0f} us, max {:.0f} us; moving parts avg {:.0f} us", stat_n,
+                    hands.eye_ready() || stat_eye_n > 0
+                        ? std::format(" ({}% eyes, {} eyes/head switches)", 100 * stat_eye_n / stat_n, stat_eye_switches)
+                        : std::string(),
+                    stat_sum_us / stat_n, stat_max_us, stat_dyn_sum_us / stat_n);
             stat_sum_us = stat_max_us = stat_dyn_sum_us = 0;
-            stat_n = 0;
+            stat_n = stat_eye_n = stat_eye_switches = 0;
             stat_t0 = now;
         }
         set_focus_logged(head, hpsi, hthe);
-    } else if (g.focus.control >= 0 || g.logged_focus >= 0) {
-        g.focus = {};
-        if (g.resolver) g.resolver->reset();
-        set_focus_logged({}, 0, 0);
+    } else {
+        eye_gaze.reset();
+        if (g.focus.control >= 0 || g.logged_focus >= 0) {
+            g.focus = {};
+            if (g.resolver) g.resolver->reset();
+            set_focus_logged({}, 0, 0);
+        }
     }
     // Hands: resolved after the moving parts were posed.
     for (std::size_t i = kLeft; i <= kRight; ++i) {
@@ -1620,9 +1671,9 @@ void Controller::Impl::add_control() {
         log("ADD: no aircraft cockpit yet");
         return;
     }
-    // Where the gaze meets the cockpit: the visible surface (past the near zone: own seat), else a hotspot.
-    const Vec3 head{head_x.get(), head_y.get(), head_z.get()};
-    const Ray r = gaze_ray(head, head_psi.get(), head_the.get(), cockpit->cg_offset);
+    // Where the gaze (eyes or head) meets the cockpit: the visible surface (past the near zone: own
+    // seat), else a hotspot.
+    const Ray r = current_gaze_ray();
     const Ray past_near{r.origin + r.dir * settings.occlusion_near_m, r.dir};
     std::optional<Vec3> at;
     if (const auto h = cockpit->scene.raycast(past_near)) at = past_near.origin + past_near.dir * h->t;
@@ -1814,6 +1865,10 @@ void Controller::Impl::write_snapshot() {
     snap.version = full_version();
     snap.acf = last_model->acf_path.generic_string();
     snap.head = std::array<double, 5>{head_x.get(), head_y.get(), head_z.get(), head_psi.get(), head_the.get()};
+    if (eye_gaze.eyes()) {
+        const auto [gpsi, gthe] = heading_pitch(gz().ray.dir);
+        snap.gaze = std::array<double, 2>{gpsi, gthe};
+    }
     for (const auto& d : referenced_datarefs(*last_model)) {
         if (XPLMFindDataRef(d.name.c_str())) snap.values[d.to_string()] = read_dataref(d);
         else snap.missing.push_back(d.to_string());

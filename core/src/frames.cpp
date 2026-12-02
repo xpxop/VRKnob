@@ -13,6 +13,13 @@ Vec3 dir_from_heading_pitch(double heading_deg, double pitch_deg) {
     return {std::sin(h) * std::cos(p), std::sin(p), -std::cos(h) * std::cos(p)};
 }
 
+std::pair<double, double> heading_pitch(const Vec3& dir) {
+    const double l = length(dir);
+    if (l == 0) return {0.0, 0.0};
+    const Vec3 d = dir / l;
+    return {rad_to_deg(std::atan2(d.x, -d.z)), rad_to_deg(std::asin(std::clamp(d.y, -1.0, 1.0)))};
+}
+
 double angle_between_deg(const Vec3& a, const Vec3& b) {
     const double la = length(a), lb = length(b);
     if (la == 0 || lb == 0) return 0;

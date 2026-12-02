@@ -83,3 +83,15 @@ TEST_CASE("head centre lies between the two eyes") {
     CHECK(cr.x == doctest::Approx(0).epsilon(1e-6));
     CHECK(head_center(left, kDrawMono, ipd) == left.position);
 }
+
+TEST_CASE("heading_pitch inverts dir_from_heading_pitch") {
+    for (double h : {-170.0, -45.0, 0.0, 30.0, 135.0})
+        for (double p : {-60.0, -10.0, 0.0, 25.0, 80.0}) {
+            const auto [h2, p2] = heading_pitch(dir_from_heading_pitch(h, p) * 3.0);
+            CHECK(h2 == doctest::Approx(h));
+            CHECK(p2 == doctest::Approx(p));
+        }
+    const auto [h0, p0] = heading_pitch({0, 0, 0});
+    CHECK(h0 == 0.0);
+    CHECK(p0 == 0.0);
+}
