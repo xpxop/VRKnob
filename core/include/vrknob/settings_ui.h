@@ -11,6 +11,7 @@
 
 #include "vrknob/settings.h"
 
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <vector>
@@ -77,8 +78,16 @@ struct UiItem {
 inline constexpr int kSettingsWidth = 640;
 inline constexpr int kSettingsRowHeight = 26;
 
+/// What the window knows beyond the settings: each hand's controller (XrControllerKind, 0 = none),
+/// so the hand pages name its buttons ("Upper button (B)").
+struct SettingsContext {
+    std::uint32_t controller[2] = {0, 0};
+};
+
 /// Items of page `group`. `hover_row` selects the help text shown in the bottom line.
-std::vector<UiItem> settings_page(const Settings& s, int group, int hover_row);
+std::vector<UiItem> settings_page(const Settings& s, int group, int hover_row, const SettingsContext& ctx = {});
+/// A row's label with the detected controller's button name where it applies.
+std::string row_label(const SettingRow& row, const SettingsContext& ctx);
 /// Window height that fits the longest page.
 int settings_window_height();
 /// Index of the clickable item at (x, y), -1 if none.

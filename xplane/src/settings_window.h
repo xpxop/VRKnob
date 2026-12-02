@@ -25,6 +25,11 @@ public:
 
     void toggle(bool vr);
     void place(bool vr); ///< VR window or free desktop window
+    /// Each hand's controller (XrControllerKind), for the button names on the hand pages.
+    void set_controllers(std::uint32_t left, std::uint32_t right) {
+        ctx_.controller[0] = left;
+        ctx_.controller[1] = right;
+    }
 
 private:
     static void draw_cb(XPLMWindowID id, void* refcon);
@@ -42,6 +47,7 @@ private:
     int hover_item_ = -1;
     int hover_row_ = -1;
     std::vector<UiItem> items_; ///< as last drawn
+    SettingsContext ctx_;
 };
 
 } // namespace vrknob::xp

@@ -36,7 +36,13 @@ void XrHands::update(const Settings& s, float now, std::vector<Press>& out) {
     }
 
     // Mapping -> layer: on change, and once a second (a new OpenXR instance starts unconfigured).
-    const XrBridgeConfig c = xr_config(s);
+    const auto k = kinds();
+    for (std::size_t h = 0; h < 2; ++h)
+        if (k[h] != logged_kind_[h]) {
+            logged_kind_[h] = k[h];
+            if (k[h] != kXrKindNone) log("XR {} controller: {} (buttons read)", h ? "right" : "left", controller_name(k[h]));
+        }
+    const XrBridgeConfig c = xr_config(s, k.data());
     const bool changed = std::memcmp(&c, &sent_, sizeof c) != 0;
     if (changed || now - sent_at_ > 1.0f) {
         const bool accepted = layer_.configure(c);
@@ -51,7 +57,7 @@ void XrHands::update(const Settings& s, float now, std::vector<Press>& out) {
     for (std::size_t h = 0; h < 2; ++h) {
         if (!inputs_ready()) { // not reading (session ended): release what VRKnob holds
             for (auto& b : held_[h])
-                if (b > 0) out.push_back({h, std::exchange(b, 0) - 1, false});
+                if (b != HandButton::None) out.push_back({h, std::exchange(b, HandButton::None), false});
             presses_[h].reset();
             continue;
         }
@@ -59,20 +65,26 @@ void XrHands::update(const Settings& s, float now, std::vector<Press>& out) {
         presses_[h].update(state_.input[h], ev);
         for (const auto& e : ev) {
             if (e.input == kXrGrip || e.input == kXrStick) continue; // modifier / axis, not buttons
-            int& held = held_[h][e.input];
+            HandButton& held = held_[h][e.input];
             if (e.press) {
-                const int b = hand_button(s, h, e.input);
-                held = b + 1; // the release goes to the button the press started, even if remapped meanwhile
-                if (b >= 0) out.push_back({h, b, true});
-            } else if (held > 0) {
-                out.push_back({h, std::exchange(held, 0) - 1, false});
+                // Vive circle mode: a trackpad click acts by where the thumb is (d-pad).
+                const HandButton b = hand_action(s, h, k[h], e.input, state_.input[h].stick_x, state_.input[h].stick_y);
+                held = b; // the release goes to what the press started, even if remapped meanwhile
+                if (b != HandButton::None) out.push_back({h, b, true});
+                if (k[h] == kXrKindVive && e.input == kXrStickClick && pad_circle(s, k[h]))
+                    log("XR {} trackpad click {}: {}", h ? "right" : "left",
+                        pad_dir_name(pad_direction(state_.input[h].stick_x, state_.input[h].stick_y,
+                                                   s.xr_vive_dpad_center, s.xr_vive_dpad == DpadWays::Eight)),
+                        b == HandButton::None ? "nothing" : b == HandButton::Swap ? "swap" : "button");
+            } else if (held != HandButton::None) {
+                out.push_back({h, std::exchange(held, HandButton::None), false});
             }
         }
     }
 }
 
 bool XrHands::button_held(std::size_t hand) const {
-    return std::any_of(held_[hand].begin(), held_[hand].end(), [](int b) { return b > 0; });
+    return std::any_of(held_[hand].begin(), held_[hand].end(), [](HandButton b) { return b != HandButton::None; });
 }
 
 void XrHands::haptic(const Settings& s, std::size_t hand, bool lock) const {

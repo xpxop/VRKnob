@@ -2,6 +2,7 @@
 // Copyright (c) 2026 xpxop
 
 #include "vrknob/settings_ui.h"
+#include "vrknob/xr_mapping.h"
 
 #include <algorithm>
 #include <cmath>
@@ -30,8 +31,8 @@ SettingRow boolean(const char* key, const char* group, const char* label, const 
     return r;
 }
 
-template <class E> SettingRow choice(const char* key, const char* group, const char* label, const char* help,
-                                     E Settings::* m, std::vector<std::pair<E, const char*>> names,
+template <class E> SettingRow choice(const char* key, const char* group, const std::string& label,
+                                     const std::string& help, E Settings::* m, std::vector<std::pair<E, const char*>> names,
                                      bool rebuild = false) {
     SettingRow r;
     r.key = key, r.group = group, r.label = label, r.help = help, r.kind = RowKind::Choice, r.rebuild = rebuild;
@@ -272,28 +273,30 @@ std::vector<SettingRow> make_rows() {
     r.push_back(boolean("xr_verbose_log", V, "Verbose VR log",
                         "More detail in Log.txt and openxr/VRKnob_xr.log (the layer part from the next X-Plane start).",
                         &Settings::xr_verbose_log));
-    const std::vector<std::pair<HandButton, const char*>> buttons{{HandButton::None, "none"},
-                                                                  {HandButton::Push, "push"},
-                                                                  {HandButton::Pull, "pull"},
-                                                                  {HandButton::PushLeft, "push_left"},
-                                                                  {HandButton::PushRight, "push_right"}};
+    const std::vector<std::pair<HandButton, const char*>> buttons{
+        {HandButton::None, "none"},          {HandButton::Push, "push"},
+        {HandButton::Pull, "pull"},          {HandButton::PushLeft, "push_left"},
+        {HandButton::PushRight, "push_right"}, {HandButton::Swap, "swap"}};
+    const char* kButtonHelp = "1 push, 2 pull, 3 push_left, 4 push_right; swap: turns drive the other (inner/outer) knob";
     for (const bool left : {true, false}) {
         const char* H = left ? "Left hand" : "Right hand";
         r.push_back(boolean(left ? "xr_left_buttons" : "xr_right_buttons", H, "Controller buttons",
                             "While the grip is held, the buttons/stick below work VRKnob and X-Plane doesn't see them "
                             "(nor the grip).",
                             left ? &Settings::xr_left_buttons : &Settings::xr_right_buttons));
-        r.push_back(choice(left ? "xr_left_y" : "xr_right_b", H, left ? "  Y button" : "  B button",
-                           "VRKnob button for it (1 push, 2 pull, 3 push_left, 4 push_right).",
-                           left ? &Settings::xr_left_y : &Settings::xr_right_b, buttons));
-        r.push_back(choice(left ? "xr_left_x" : "xr_right_a", H, left ? "  X button" : "  A button",
-                           "VRKnob button for it (1 push, 2 pull, 3 push_left, 4 push_right).",
-                           left ? &Settings::xr_left_x : &Settings::xr_right_a, buttons));
+        r.push_back(choice(left ? "xr_left_upper" : "xr_right_upper", H, "  Upper button",
+                           std::string("Touch/HP: ") + (left ? "Y" : "B") + ", Index: B, WMR: menu. " + kButtonHelp,
+                           left ? &Settings::xr_left_upper : &Settings::xr_right_upper, buttons));
+        r.push_back(choice(left ? "xr_left_lower" : "xr_right_lower", H, "  Lower button",
+                           std::string("Touch/HP: ") + (left ? "X" : "A") + ", Index: A, WMR: trackpad click. " +
+                               kButtonHelp,
+                           left ? &Settings::xr_left_lower : &Settings::xr_right_lower, buttons));
         r.push_back(choice(left ? "xr_left_stick_click" : "xr_right_stick_click", H, "  Stick click",
-                           "VRKnob button for pressing the thumbstick.",
+                           std::string("Pressing the thumbstick (Vive wand: see the Vive tab). ") + kButtonHelp,
                            left ? &Settings::xr_left_stick_click : &Settings::xr_right_stick_click, buttons));
         r.push_back(choice(left ? "xr_left_trigger" : "xr_right_trigger", H, "  Trigger",
-                           "VRKnob button for the trigger (only while the grip is held; else X-Plane's click).",
+                           "Only while the grip is held (else X-Plane's click); all controllers. " +
+                               std::string(kButtonHelp),
                            left ? &Settings::xr_left_trigger : &Settings::xr_right_trigger, buttons));
         r.push_back(boolean(left ? "xr_left_highlight" : "xr_right_highlight", H, "Highlight",
                             "Highlight the control this controller points at / has locked.",
@@ -301,12 +304,46 @@ std::vector<SettingRow> make_rows() {
         color(r, left ? "xr_left_color" : "xr_right_color", H, "Cross / laser colour",
               "Colour of this controller's cross and laser.", left ? &Settings::xr_left_color : &Settings::xr_right_color);
         stick_rows(r, left ? "xr_left_stick_lr" : "xr_right_stick_lr", H, "Stick left/right",
-                   "What pushing the stick right (cw) / left (ccw) turns: turn = the knob, turn2 = the inner knob.",
+                   "Stick (Vive trackpad in stick mode) right = cw / left = ccw: turn = the knob, turn2 = inner knob.",
                    left ? &Settings::xr_left_stick_lr : &Settings::xr_right_stick_lr);
         stick_rows(r, left ? "xr_left_stick_ud" : "xr_right_stick_ud", H, "Stick up/down",
-                   "What pushing the stick up (cw) / down (ccw) turns: turn = the knob, turn2 = the inner knob.",
+                   "Stick (Vive trackpad in stick mode) up = cw / down = ccw: turn = the knob, turn2 = inner knob.",
                    left ? &Settings::xr_left_stick_ud : &Settings::xr_right_stick_ud);
     }
+
+    const char* W = "Vive";
+    r.push_back(choice("xr_vive_pad", W, "Trackpad",
+                       "HTC Vive wand. stick: finger position turns (like a thumbstick); circle: circle your thumb "
+                       "to turn, click = d-pad.",
+                       &Settings::xr_vive_pad, {{VivePad::Stick, "stick"}, {VivePad::Circle, "circle"}}));
+    r.push_back(number("xr_vive_circle_step_deg", W, "  circle: degrees per step",
+                       "Circle mode: one knob step per this much thumb travel around the pad.",
+                       &Settings::xr_vive_circle_step_deg, 5, 5, 90));
+    r.push_back(choice("xr_vive_menu", W, "Menu button", std::string("Grip held. ") + kButtonHelp,
+                       &Settings::xr_vive_menu, buttons));
+    r.push_back(choice("xr_vive_pad_click", W, "Trackpad click (stick mode)",
+                       std::string("Stick mode: clicking the pad anywhere. ") + kButtonHelp, &Settings::xr_vive_pad_click,
+                       buttons));
+    r.push_back(choice("xr_vive_dpad", W, "D-pad (circle mode)",
+                       "Circle mode: a pad click by where the thumb is: 4 directions or 8 (with diagonals), plus the "
+                       "centre.",
+                       &Settings::xr_vive_dpad, {{DpadWays::Four, "4"}, {DpadWays::Eight, "8"}}));
+    r.push_back(number("xr_vive_dpad_center", W, "  centre size",
+                       "Radius of the centre zone (the pad's radius = 1).", &Settings::xr_vive_dpad_center, 0.05, 0.1,
+                       0.9));
+    const std::pair<const char*, HandButton Settings::*> clicks[] = {
+        {"centre", &Settings::xr_vive_click_center},       {"up", &Settings::xr_vive_click_up},
+        {"down", &Settings::xr_vive_click_down},           {"left", &Settings::xr_vive_click_left},
+        {"right", &Settings::xr_vive_click_right},         {"up-left", &Settings::xr_vive_click_up_left},
+        {"up-right", &Settings::xr_vive_click_up_right},   {"down-left", &Settings::xr_vive_click_down_left},
+        {"down-right", &Settings::xr_vive_click_down_right}};
+    static constexpr const char* click_keys[] = {
+        "xr_vive_click_center",    "xr_vive_click_up",        "xr_vive_click_down",
+        "xr_vive_click_left",      "xr_vive_click_right",     "xr_vive_click_up_left",
+        "xr_vive_click_up_right",  "xr_vive_click_down_left", "xr_vive_click_down_right"};
+    for (std::size_t i = 0; i < std::size(clicks); ++i)
+        r.push_back(choice(click_keys[i], W, std::string("  click ") + clicks[i].first,
+                           std::string(i >= 5 ? "8-way d-pad only. " : "") + kButtonHelp, clicks[i].second, buttons));
 
     const char* E = "Encoder";
     r.push_back(choice("encoder_preset", E, "Preset", "Sets all values below; default or the TCA Boeing AP knob.",
@@ -448,7 +485,26 @@ int max_rows() {
 
 int settings_window_height() { return kRowsTop + max_rows() * kSettingsRowHeight + 34; }
 
-std::vector<UiItem> settings_page(const Settings& s, int group, int hover_row) {
+std::string row_label(const SettingRow& row, const SettingsContext& ctx) {
+    const bool left = row.key.starts_with("xr_left_"), right = row.key.starts_with("xr_right_");
+    if (!left && !right) return row.label;
+    const std::size_t hand = left ? 0 : 1;
+    const std::uint32_t kind = ctx.controller[hand];
+    if (kind == kXrKindNone) return row.label;
+    const std::string_view role = std::string_view(row.key).substr(left ? 8 : 9);
+    if (role == "buttons") return row.label + " (" + controller_name(kind) + ")";
+    std::uint32_t input = kXrInputCount;
+    if (role == "upper") input = kXrUpper;
+    else if (role == "lower") input = kXrLower;
+    else if (role == "stick_click") input = kXrStickClick;
+    else if (role == "trigger") input = kXrTrigger;
+    if (input == kXrInputCount) return row.label;
+    if (kind == kXrKindVive && input != kXrTrigger) return row.label + " (Vive: see Vive tab)";
+    const std::string name = controller_button(kind, hand, input);
+    return name.empty() ? row.label + " (-)" : row.label + " (" + name + ")";
+}
+
+std::vector<UiItem> settings_page(const Settings& s, int group, int hover_row, const SettingsContext& ctx) {
     std::vector<UiItem> items;
     const auto& groups = setting_groups();
     group = std::clamp(group, 0, static_cast<int>(groups.size()) - 1);
@@ -471,7 +527,7 @@ std::vector<UiItem> settings_page(const Settings& s, int group, int hover_row) {
         if (r.group != groups[static_cast<std::size_t>(group)]) continue;
         const int ri = static_cast<int>(i), b = y + kSettingsRowHeight - 3;
         if (ri == hover_row) help = r.help;
-        items.push_back({UiItem::Kind::Label, {kMargin, y, kValueL - 4, b}, r.label, ri});
+        items.push_back({UiItem::Kind::Label, {kMargin, y, kValueL - 4, b}, row_label(r, ctx), ri});
         if (r.kind == RowKind::Command) {
             items.push_back({UiItem::Kind::Run, {kValueL, y, kPlusR, b}, "learn: click, then move the stick", ri});
         } else {

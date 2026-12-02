@@ -407,6 +407,7 @@ struct Controller::Impl {
     int eye_switch_logs = 0;  ///< eyes <-> head lines in the log (the first ones only)
     int stat_eye_n = 0, stat_eye_switches = 0;
     void log_eye_source();
+    void tick_pad_circle(Source& s, std::size_t hand);
     /// The gaze ray as the gaze source sees it now (eyes or head), for add_control.
     [[nodiscard]] Ray current_gaze_ray();
 
@@ -1069,8 +1070,25 @@ void Controller::Impl::update() {
 void Controller::Impl::update_pointers(float now) {
     hand_presses.clear();
     hands.update(settings, now, hand_presses);
-    for (const auto& p : hand_presses) handle_button(src[kLeft + p.hand], p.button, p.press);
-    const XrBridgeConfig cfg = xr_config(settings);
+    for (const auto& p : hand_presses) {
+        Source& h = src[kLeft + p.hand];
+        if (p.action == HandButton::Swap) {
+            if (!p.press) continue;
+            h.swapped = !h.swapped;
+            log("{}SWAP: turns drive the {} knob", h.prefix, h.swapped ? "other (cw2/ccw2)" : "normal (cw/ccw)");
+            haptic(h, false);
+            continue;
+        }
+        if (const int b = button_index(p.action); b >= 0) handle_button(h, b, p.press);
+    }
+    for (std::size_t i = kLeft; i <= kRight; ++i) // a swap lasts while the grip is held
+        if (src[i].swapped && !hands.grip_down(i - kLeft)) {
+            src[i].swapped = false;
+            log("{}SWAP: back to the normal knob (grip released)", src[i].prefix);
+        }
+    const auto kinds = hands.kinds();
+    if (settings_window) settings_window->set_controllers(kinds[0], kinds[1]);
+    const XrBridgeConfig cfg = xr_config(settings, kinds.data());
     for (std::size_t h = 0; h < 2; ++h) grip_lock(h, hands.inputs_ready() && cfg.enabled[h], now);
     for (std::size_t i = kLeft; i <= kRight; ++i) {
         Source& h = src[i];
@@ -1318,7 +1336,8 @@ void Controller::Impl::tick_axes(float now) {
                 // Controllers: the thumbstick direction that drives this channel, through the layer
                 // while VRKnob holds the stick (grip held); otherwise centred, which ends a drive.
                 const std::size_t h = si - kLeft;
-                const int dir = stick_for_channel(settings, h, k);
+                if (k == 0 && pad_circle(settings, hands.kind(h))) tick_pad_circle(s, h);
+                const int dir = stick_for_channel(settings, h, k, hands.kind(h));
                 if (dir < 0) continue;
                 a = stick_response(stick(settings, h, dir == 1));
                 if (hands.stick_held(h)) raw = 0.5 + 0.5 * hands.stick(h, dir == 1);
@@ -1343,11 +1362,24 @@ void Controller::Impl::tick_axes(float now) {
             }
             if (step != 0) {
                 ++s.axis_steps[k];
-                handle_input(s, k == 0 ? Channel::Primary : Channel::Secondary, step > 0 ? Input::Cw : Input::Ccw, 1.0,
+                const bool primary = (k == 0) != s.swapped;
+                handle_input(s, primary ? Channel::Primary : Channel::Secondary, step > 0 ? Input::Cw : Input::Ccw, 1.0,
                              /*quiet=*/true);
             }
         }
     }
+}
+
+void Controller::Impl::tick_pad_circle(Source& s, std::size_t h) {
+    // Vive trackpad, circle mode: thumb travel around the pad -> steps, one per frame.
+    const bool touched = hands.stick_held(h);
+    const int before = s.pad.steps();
+    s.pad.update(touched, hands.stick(h, false), hands.stick(h, true), settings.xr_vive_circle_step_deg);
+    if (!touched && before > 0) log("{}PAD circle: {} steps", s.prefix, before);
+    const int step = s.pad.take();
+    if (step == 0 || !source_enabled(s) || s.target() < 0) return;
+    handle_input(s, s.swapped ? Channel::Secondary : Channel::Primary, step > 0 ? Input::Cw : Input::Ccw, 1.0,
+                 /*quiet=*/true);
 }
 
 void Controller::Impl::finish_learning(int index) {

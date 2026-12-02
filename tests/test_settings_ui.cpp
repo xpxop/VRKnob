@@ -4,6 +4,7 @@
 
 #include "vrknob/settings_io.h"
 #include "vrknob/settings_ui.h"
+#include "vrknob/xr_bridge.h"
 
 #include <doctest/doctest.h>
 
@@ -58,7 +59,7 @@ TEST_CASE("settings ui: every settings.json key has a row") {
             CHECK_MESSAGE((d >= r.min && d <= r.max), r.key);
         }
     }
-    CHECK(setting_groups().size() == 8); // Targeting, Gaze, Display, VR, Left hand, Right hand, Encoder, Axis
+    CHECK(setting_groups().size() == 9); // Targeting, Gaze, Display, VR, Left hand, Right hand, Vive, Encoder, Axis
 }
 
 TEST_CASE("settings ui: adjusting values") {
@@ -194,4 +195,37 @@ TEST_CASE("settings ui: saving keeps foreign keys") {
     CHECK(back.axis_turn.index == 26);
     CHECK(w.size() == 1); // "something" is unknown
     CHECK(merge_settings_text("not json", s) == settings_json(s));
+}
+
+TEST_CASE("settings: renamed controller button keys (1.1.0 names) still load") {
+    Settings s;
+    std::vector<std::string> w;
+    REQUIRE(parse_settings(R"({"xr_left_y": "none", "xr_right_a": "push_right", "xr_right_b": "swap",
+                               "xr_right_upper": "pull"})",
+                           s, w));
+    CHECK(w.empty());
+    CHECK(s.xr_left_upper == HandButton::None);
+    CHECK(s.xr_right_lower == HandButton::PushRight);
+    CHECK(s.xr_right_upper == HandButton::Pull); // the new key wins over the old one
+    const std::string text = merge_settings_text(R"({"xr_left_y": "none"})", s);
+    CHECK(text.find("xr_left_y") == std::string::npos);
+    CHECK(text.find("\"xr_left_upper\": \"none\"") != std::string::npos);
+}
+
+TEST_CASE("settings ui: hand pages name the detected controller's buttons") {
+    const auto& rows = setting_rows();
+    auto row = [&](const char* key) -> const SettingRow& {
+        const auto it = std::find_if(rows.begin(), rows.end(), [&](const SettingRow& r) { return r.key == key; });
+        REQUIRE(it != rows.end());
+        return *it;
+    };
+    SettingsContext ctx;
+    CHECK(row_label(row("xr_right_upper"), ctx) == "  Upper button"); // no controller yet
+    ctx.controller[1] = kXrKindTouch;
+    ctx.controller[0] = kXrKindVive;
+    CHECK(row_label(row("xr_right_upper"), ctx) == "  Upper button (B)");
+    CHECK(row_label(row("xr_right_buttons"), ctx) == "Controller buttons (Touch)");
+    CHECK(row_label(row("xr_left_upper"), ctx) == "  Upper button (Vive: see Vive tab)");
+    CHECK(row_label(row("xr_left_trigger"), ctx) == "  Trigger (trigger)");
+    CHECK(row_label(row("xr_vive_menu"), ctx) == "Menu button");
 }

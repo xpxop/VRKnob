@@ -151,9 +151,10 @@ void renew_action_set() {
         std::lock_guard lk(l.mu);
         old = l.set;
         l.set = XR_NULL_HANDLE;
-        l.aim = l.in_stick = l.haptic = l.eye = XR_NULL_HANDLE;
+        l.aim = l.in_stick = l.in_touch = l.haptic = l.eye = XR_NULL_HANDLE;
         for (auto& a : l.in_bool) a = XR_NULL_HANDLE;
         l.suggested = l.inputs_bound = l.eye_bound = false;
+        l.input_profiles.clear();
         l.aim_profiles = 0;
         l.profiles.clear();
         l.state.profiles[0] = '\0';
@@ -231,7 +232,7 @@ XrResult XRAPI_CALL hook_SuggestInteractionProfileBindings(XrInstance instance,
                                                            const XrInteractionProfileSuggestedBinding* s) {
     Layer& l = L();
     const std::string profile = s ? path_string(s->interactionProfile) : std::string();
-    const bool touch = s && l.touch_profile != XR_NULL_PATH && s->interactionProfile == l.touch_profile;
+    const ProfileInputs* pin = profile_inputs(profile);
     {
         std::lock_guard lk(l.mu);
         add_word(l.profiles, profile);
@@ -243,7 +244,7 @@ XrResult XRAPI_CALL hook_SuggestInteractionProfileBindings(XrInstance instance,
                 list.emplace_back(s->suggestedBindings[i].action, s->suggestedBindings[i].binding);
         }
     }
-    if (touch && l.verbose) { // which X-Plane action reads which Touch input
+    if (pin && l.verbose) { // which X-Plane action reads which controller input
         for (uint32_t i = 0; i < s->countSuggestedBindings; ++i) {
             std::string name;
             {
@@ -262,12 +263,9 @@ XrResult XRAPI_CALL hook_SuggestInteractionProfileBindings(XrInstance instance,
     auto bindings = with_aim_bindings(s->suggestedBindings, s->countSuggestedBindings, l.aim,
                                       l.aim_path[0], l.aim_path[1]);
     const std::size_t aim_count = bindings.size();
-    if (touch && l.in_stick != XR_NULL_HANDLE) {
-        for (int h = 0; h < 2; ++h) {
-            for (int k = 0; k < 5; ++k) bindings.push_back({l.in_bool[k], l.in_path[h][k]});
-            bindings.push_back({l.in_stick, l.in_path[h][5]});
-            bindings.push_back({l.haptic, l.haptic_path[h]});
-        }
+    if (pin) {
+        const auto in = input_bindings(instance, *pin);
+        bindings.insert(bindings.end(), in.begin(), in.end());
     }
     XrInteractionProfileSuggestedBinding mine = *s;
     for (int attempt = 0; attempt < 2; ++attempt) {
@@ -287,7 +285,10 @@ XrResult XRAPI_CALL hook_SuggestInteractionProfileBindings(XrInstance instance,
         l.suggested = true;
         ++l.aim_profiles;
         const bool inputs = bindings.size() > aim_count;
-        if (inputs) l.inputs_bound = true;
+        if (inputs) {
+            l.inputs_bound = true;
+            l.input_profiles[s->interactionProfile] = pin->kind;
+        }
         note_locked(false, "aim%s bindings added to %s (%u app bindings)", inputs ? " + button" : "",
                     profile.c_str(), s->countSuggestedBindings);
         return r;
@@ -449,6 +450,7 @@ XrResult XRAPI_CALL hook_DestroySession(XrSession session) {
             l.attached = false;
             l.state.flags &= ~(kXrAttached | kXrSessionRunning | kXrInputsReady | kXrEyeGazeReady);
             l.state.hand_valid[0] = l.state.hand_valid[1] = 0;
+            l.state.input[0].kind = l.state.input[1].kind = kXrKindNone;
             l.state.eye_flags = 0;
             l.claims[0].reset();
             l.claims[1].reset();
@@ -482,8 +484,9 @@ XrResult XRAPI_CALL hook_DestroyInstance(XrInstance instance) {
     l.profiles.clear();
     l.aim_profiles = 0;
     l.inputs_bound = l.raw_seen = false;
-    l.in_stick = l.haptic = l.eye = XR_NULL_HANDLE;
+    l.in_stick = l.in_touch = l.haptic = l.eye = XR_NULL_HANDLE;
     for (auto& a : l.in_bool) a = XR_NULL_HANDLE;
+    l.input_profiles.clear();
     l.eye_ext = l.eye_ext_added = l.eye_bound = false;
     l.eye_profile = l.eye_pose_path = XR_NULL_PATH;
     l.next_GetSystem = nullptr;

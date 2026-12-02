@@ -140,7 +140,9 @@ TEST_CASE("xr layer: text helpers and location flags") {
 
 TEST_CASE("xr layer logic: binding paths -> claimable inputs") {
     using namespace vrknob::xrlayer;
-    auto in = [](const char* p) { return bound_input(p); };
+    const ProfileInputs* touch = profile_inputs("/interaction_profiles/oculus/touch_controller");
+    REQUIRE(touch);
+    auto in = [&](const char* p) { return bound_input(touch, p); };
     CHECK(in("/user/hand/right/input/a/click").hand == 1);
     CHECK(in("/user/hand/right/input/a/click").input == kXrLower);
     CHECK(in("/user/hand/left/input/x").input == kXrLower);
@@ -157,6 +159,47 @@ TEST_CASE("xr layer logic: binding paths -> claimable inputs") {
         CHECK_MESSAGE(in(no).input == -1, no);
         CHECK(in(no).hand == -1);
     }
+    CHECK(bound_input(nullptr, "/user/hand/right/input/a/click").input == -1); // unknown controller
+
+    // HTC Vive wand: menu = upper, trackpad click = stick click, trackpad (+ touch) = stick.
+    const ProfileInputs* vive = profile_inputs("/interaction_profiles/htc/vive_controller");
+    REQUIRE(vive);
+    CHECK(vive->kind == kXrKindVive);
+    auto v = [&](const char* p) { return bound_input(vive, p).input; };
+    CHECK(v("/user/hand/left/input/menu/click") == kXrUpper);
+    CHECK(v("/user/hand/left/input/trackpad/click") == kXrStickClick);
+    CHECK(v("/user/hand/left/input/trackpad") == kXrStick);
+    CHECK(v("/user/hand/right/input/trackpad/x") == kXrStick);
+    CHECK(v("/user/hand/right/input/trackpad/touch") == kXrStick);
+    CHECK(v("/user/hand/right/input/squeeze/click") == kXrGrip);
+    CHECK(v("/user/hand/right/input/trigger/value") == kXrTrigger);
+    CHECK(v("/user/hand/right/input/system/click") == -1);
+
+    // WMR: menu = upper, trackpad click = lower; the trackpad itself stays the app's.
+    const ProfileInputs* wmr = profile_inputs("/interaction_profiles/microsoft/motion_controller");
+    REQUIRE(wmr);
+    auto w = [&](const char* p) { return bound_input(wmr, p).input; };
+    CHECK(w("/user/hand/left/input/menu/click") == kXrUpper);
+    CHECK(w("/user/hand/left/input/trackpad/click") == kXrLower);
+    CHECK(w("/user/hand/left/input/trackpad") == -1);
+    CHECK(w("/user/hand/left/input/trackpad/touch") == -1);
+    CHECK(w("/user/hand/left/input/thumbstick/click") == kXrStickClick);
+    CHECK(w("/user/hand/left/input/thumbstick") == kXrStick);
+
+    // Index: B / A on both hands; any squeeze component is the grip; the trackpad stays the app's.
+    const ProfileInputs* index = profile_inputs("/interaction_profiles/valve/index_controller");
+    REQUIRE(index);
+    auto x = [&](const char* p) { return bound_input(index, p).input; };
+    CHECK(x("/user/hand/left/input/b/click") == kXrUpper);
+    CHECK(x("/user/hand/left/input/a/click") == kXrLower);
+    CHECK(x("/user/hand/right/input/squeeze/value") == kXrGrip);
+    CHECK(x("/user/hand/right/input/squeeze/force") == kXrGrip);
+    CHECK(x("/user/hand/right/input/trackpad") == -1);
+    CHECK(x("/user/hand/right/input/a/touch") == -1);
+
+    CHECK(profile_inputs("/interaction_profiles/hp/mixed_reality_controller")->kind == kXrKindHp);
+    CHECK(profile_inputs("/interaction_profiles/varjo/xr-4_controller") == nullptr);
+    CHECK(profile_inputs(kXrKindIndex) == index);
 }
 
 TEST_CASE("xr layer logic: claims start on press edges with the modifier held") {
@@ -221,11 +264,15 @@ TEST_CASE("xr layer logic: changedSinceLastSync follows what the app was shown")
 
 TEST_CASE("xr mapping: defaults, layer configuration, stick directions") {
     Settings s;
-    CHECK(hand_button(s, 1, kXrUpper) == 0); // B = push
-    CHECK(hand_button(s, 1, kXrLower) == 1); // A = pull
-    CHECK(hand_button(s, 0, kXrStickClick) == 2);
-    CHECK(hand_button(s, 0, kXrTrigger) == 3);
-    CHECK(hand_button(s, 0, kXrGrip) == -1);
+    CHECK(hand_action(s, 1, kXrKindTouch, kXrUpper) == HandButton::Push); // B
+    CHECK(hand_action(s, 1, kXrKindTouch, kXrLower) == HandButton::Pull); // A
+    CHECK(hand_action(s, 0, kXrKindNone, kXrStickClick) == HandButton::PushLeft);
+    CHECK(hand_action(s, 0, kXrKindIndex, kXrTrigger) == HandButton::PushRight);
+    CHECK(hand_action(s, 0, kXrKindTouch, kXrGrip) == HandButton::None);
+    CHECK(button_index(HandButton::Push) == 0);
+    CHECK(button_index(HandButton::PushRight) == 3);
+    CHECK(button_index(HandButton::Swap) == -1);
+    CHECK(button_index(HandButton::None) == -1);
     CHECK(stick_for_channel(s, 0, 0) == 0); // left/right turns
     CHECK(stick_for_channel(s, 0, 1) == 1); // up/down turns the inner knob
     XrBridgeConfig c = xr_config(s);
@@ -235,7 +282,7 @@ TEST_CASE("xr mapping: defaults, layer configuration, stick directions") {
     CHECK(c.modifier[1] == kXrGrip);
     CHECK(c.stick_threshold[1] == doctest::Approx(0.1f));
 
-    s.xr_right_b = HandButton::None;
+    s.xr_right_upper = HandButton::None;
     s.xr_right_stick_lr.drives = StickAxis::None;
     s.xr_right_stick_ud.drives = StickAxis::None;
     s.xr_left_stick_ud.deadzone = 0.3;
@@ -254,6 +301,97 @@ TEST_CASE("xr mapping: defaults, layer configuration, stick directions") {
     const AxisSettings a = stick_response(s.xr_left_stick_lr);
     CHECK(a.invert);
     CHECK(a.index == -1);
+}
+
+TEST_CASE("xr mapping: HTC Vive wand (stick and circle mode, d-pad)") {
+    Settings s;
+    const std::uint32_t vive[2] = {kXrKindVive, kXrKindVive};
+    // Stick mode (default): pad click = push, menu = pull, the pad is the stick.
+    CHECK(hand_action(s, 1, kXrKindVive, kXrStickClick, 0.9, 0.0) == HandButton::Push);
+    CHECK(hand_action(s, 1, kXrKindVive, kXrUpper) == HandButton::Pull);
+    CHECK(hand_action(s, 1, kXrKindVive, kXrLower) == HandButton::None);
+    CHECK(hand_action(s, 1, kXrKindVive, kXrTrigger) == HandButton::PushRight);
+    CHECK(stick_for_channel(s, 1, 0, kXrKindVive) == 0);
+    CHECK_FALSE(pad_circle(s, kXrKindVive));
+    XrBridgeConfig c = xr_config(s, vive);
+    CHECK(c.mapped[1] == ((1u << kXrUpper) | (1u << kXrStickClick) | (1u << kXrTrigger) | (1u << kXrStick)));
+
+    // Circle mode: the click is a d-pad; the pad no longer acts as a stick.
+    s.xr_vive_pad = VivePad::Circle;
+    CHECK(pad_circle(s, kXrKindVive));
+    CHECK_FALSE(pad_circle(s, kXrKindTouch));
+    CHECK(stick_for_channel(s, 1, 0, kXrKindVive) == -1);
+    CHECK(stick_for_channel(s, 1, 1, kXrKindVive) == -1);
+    CHECK(stick_for_channel(s, 1, 0, kXrKindTouch) == 0);
+    CHECK(hand_action(s, 1, kXrKindVive, kXrStickClick, 0.1, 0.1) == HandButton::Swap);   // centre
+    CHECK(hand_action(s, 1, kXrKindVive, kXrStickClick, 0.2, 0.9) == HandButton::Push);   // up
+    CHECK(hand_action(s, 1, kXrKindVive, kXrStickClick, -0.3, -0.8) == HandButton::Pull); // down
+    CHECK(hand_action(s, 1, kXrKindVive, kXrStickClick, 0.9, 0.1) == HandButton::None);   // right: off by default
+    s.xr_vive_click_left = HandButton::PushLeft;
+    s.xr_vive_click_right = HandButton::PushRight;
+    CHECK(hand_action(s, 1, kXrKindVive, kXrStickClick, 0.9, 0.1) == HandButton::PushRight);
+    CHECK(hand_action(s, 0, kXrKindVive, kXrStickClick, -0.7, 0.6) == HandButton::PushLeft); // 4-way: left wins
+    s.xr_vive_dpad = DpadWays::Eight;
+    CHECK(hand_action(s, 0, kXrKindVive, kXrStickClick, -0.7, 0.6) == HandButton::None); // up-left, unmapped
+    c = xr_config(s, vive);
+    CHECK((c.mapped[0] & (1u << kXrStick)));
+    CHECK((c.mapped[0] & (1u << kXrStickClick)));
+
+    CHECK(pad_direction(0, 1, 0.35, false) == PadDir::Up);
+    CHECK(pad_direction(1, 0, 0.35, false) == PadDir::Right);
+    CHECK(pad_direction(0, -1, 0.35, false) == PadDir::Down);
+    CHECK(pad_direction(-1, 0, 0.35, false) == PadDir::Left);
+    CHECK(pad_direction(0.7, 0.7, 0.35, true) == PadDir::UpRight);
+    CHECK(pad_direction(0.7, -0.7, 0.35, true) == PadDir::DownRight);
+    CHECK(pad_direction(-0.7, -0.7, 0.35, true) == PadDir::DownLeft);
+    CHECK(pad_direction(-0.2, 0.2, 0.35, true) == PadDir::Center);
+    CHECK(std::string(pad_dir_name(PadDir::UpLeft)) == "up-left");
+
+    CHECK(std::string(controller_name(kXrKindVive)) == "Vive wand");
+    CHECK(std::string(controller_button(kXrKindTouch, 0, kXrUpper)) == "Y");
+    CHECK(std::string(controller_button(kXrKindWmr, 1, kXrLower)) == "trackpad click");
+    CHECK(std::string(controller_button(kXrKindVive, 1, kXrLower)).empty());
+}
+
+TEST_CASE("xr mapping: trackpad circle -> paced steps") {
+    PadCircle p;
+    auto at = [](double deg) { // position on the rim, clockwise from up
+        const double r = deg * 3.14159265358979 / 180;
+        return std::pair{std::sin(r), std::cos(r)};
+    };
+    // Clockwise 50 deg in 5 deg samples: 2 steps of 20 deg.
+    for (int d = 0; d <= 50; d += 5) {
+        const auto [x, y] = at(d);
+        p.update(true, x, y, 20);
+    }
+    CHECK(p.steps() == 2);
+    CHECK(p.take() == 1);
+    CHECK(p.take() == 1);
+    CHECK(p.take() == 0);
+    // Back across "up" (wrap-around) counter-clockwise: 75 deg -> 3 steps ccw (10 deg left over before).
+    for (int d = 50; d >= -25; d -= 5) {
+        const auto [x, y] = at(d);
+        p.update(true, x, y, 20);
+    }
+    int sum = 0;
+    for (int v; (v = p.take()) != 0;) sum += v;
+    CHECK(sum == -3);
+    // Near the centre: ignored, no jump when the thumb comes back out elsewhere.
+    p.update(true, 0.05, 0.0, 20);
+    const auto [x, y] = at(170);
+    p.update(true, x, y, 20);
+    CHECK(p.take() == 0);
+    // Lifted: the count starts again.
+    p.update(false, 0, 0, 20);
+    CHECK(p.steps() == 0);
+    // Spinning fast: at most 10 pending steps.
+    for (int d = 0; d <= 720; d += 10) {
+        const auto [a, b] = at(d);
+        p.update(true, a, b, 20);
+    }
+    sum = 0;
+    for (int v; (v = p.take()) != 0;) sum += v;
+    CHECK(sum == 10);
 }
 
 TEST_CASE("xr mapping: claimed press counters -> ordered events") {

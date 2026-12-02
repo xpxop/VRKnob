@@ -18,7 +18,7 @@
 
 namespace vrknob {
 
-inline constexpr std::uint32_t kXrBridgeVersion = 3;
+inline constexpr std::uint32_t kXrBridgeVersion = 4;
 inline constexpr const char* kXrLayerName = "XR_APILAYER_VRKNOB_input";
 inline constexpr const char* kXrLayerDll = "VRKnob_xr.dll";
 inline constexpr const char* kXrGetStateExport = "vrknob_xr_get_state";
@@ -49,15 +49,31 @@ inline constexpr std::uint32_t kXrLocPositionValid = 0x2;
 inline constexpr std::uint32_t kXrLocOrientationTracked = 0x4;
 inline constexpr std::uint32_t kXrLocPositionTracked = 0x8;
 
-/// Controller inputs the layer reads per hand (bit = 1 << id). Touch: upper = B / Y, lower = A / X.
+/// Controller inputs the layer reads per hand (bit = 1 << id), by role. Which physical input has
+/// which role depends on the controller (xrlayer/src/layer_logic.cpp, profile_inputs()):
+///   Touch / HP Reverb G2: upper = B / Y, lower = A / X, stick click, trigger, grip, thumbstick;
+///   Valve Index: upper = B, lower = A, stick click, trigger, grip = squeeze force, thumbstick;
+///   WMR: upper = menu, lower = trackpad click, stick click, trigger, grip, thumbstick;
+///   HTC Vive wand: upper = menu, stick click = trackpad click, trigger, grip, stick = trackpad.
 enum XrInputId : std::uint32_t {
     kXrUpper = 0,
     kXrLower = 1,
     kXrStickClick = 2,
     kXrTrigger = 3,
     kXrGrip = 4,
-    kXrStick = 5, ///< "down" = deflected beyond the hand's stick threshold
+    kXrStick = 5, ///< "down" = deflected beyond the hand's stick threshold (trackpad: touched)
     kXrInputCount = 6,
+};
+
+/// The controller of a hand (its current interaction profile), as far as VRKnob reads its buttons.
+enum XrControllerKind : std::uint32_t {
+    kXrKindNone = 0, ///< no controller, or a profile without VRKnob's input bindings
+    kXrKindTouch = 1,
+    kXrKindIndex = 2,
+    kXrKindVive = 3, ///< trackpad instead of a thumbstick
+    kXrKindWmr = 4,
+    kXrKindHp = 5,
+    kXrKindCount = 6,
 };
 
 /// One hand's inputs. Claimed inputs are hidden from X-Plane; their presses are counted for VRKnob.
@@ -66,7 +82,8 @@ struct XrBridgeHandInput {
     std::uint32_t claimed = 0; ///< inputs hidden from X-Plane now (bits)
     std::uint32_t presses[kXrInputCount] = {};  ///< claimed presses since the session started
     std::uint32_t releases[kXrInputCount] = {}; ///< their releases
-    float stick_x = 0, stick_y = 0;             ///< raw thumbstick, -1..1 (+x right, +y up)
+    float stick_x = 0, stick_y = 0;             ///< raw thumbstick / trackpad, -1..1 (+x right, +y up)
+    std::uint32_t kind = kXrKindNone;           ///< XrControllerKind of the hand's current profile
 };
 
 struct XrBridgeState {

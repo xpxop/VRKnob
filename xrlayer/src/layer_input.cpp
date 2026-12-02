@@ -15,21 +15,9 @@ namespace vrknob::xrlayer {
 
 void setup_inputs(XrInstance instance, bool functions) {
     Layer& l = L();
-    bool inputs = functions;
-    static constexpr const char* hand_names[2] = {"left", "right"};
-    static constexpr std::array<const char*, 2> upper{"y", "b"}, lower{"x", "a"};
-    for (int h = 0; h < 2 && inputs; ++h) {
-        const std::string base = std::string("/user/hand/") + hand_names[h];
-        const std::string comps[6] = {base + "/input/" + upper[static_cast<std::size_t>(h)] + "/click",
-                                      base + "/input/" + lower[static_cast<std::size_t>(h)] + "/click",
-                                      base + "/input/thumbstick/click", base + "/input/trigger/value",
-                                      base + "/input/squeeze/value", base + "/input/thumbstick"};
-        for (int k = 0; k < 6 && inputs; ++k)
-            inputs = XR_SUCCEEDED(l.next_StringToPath(instance, comps[k].c_str(), &l.in_path[h][k]));
-        inputs = inputs && XR_SUCCEEDED(l.next_StringToPath(instance, (base + "/output/haptic").c_str(), &l.haptic_path[h]));
-    }
-    inputs = inputs &&
-             XR_SUCCEEDED(l.next_StringToPath(instance, "/interaction_profiles/oculus/touch_controller", &l.touch_profile));
+    bool inputs = functions &&
+                  XR_SUCCEEDED(l.next_StringToPath(instance, "/user/hand/left/output/haptic", &l.haptic_path[0])) &&
+                  XR_SUCCEEDED(l.next_StringToPath(instance, "/user/hand/right/output/haptic", &l.haptic_path[1]));
     auto make = [&](XrActionType type, const char* name, const char* label, XrAction* out) {
         XrActionCreateInfo ai{};
         ai.type = XR_TYPE_ACTION_CREATE_INFO;
@@ -44,12 +32,33 @@ void setup_inputs(XrInstance instance, bool functions) {
     for (int k = 0; k < 5 && inputs; ++k)
         inputs = make(XR_ACTION_TYPE_BOOLEAN_INPUT, names[k], names[k], &l.in_bool[k]);
     inputs = inputs && make(XR_ACTION_TYPE_VECTOR2F_INPUT, "thumbstick", "thumbstick", &l.in_stick) &&
+             make(XR_ACTION_TYPE_BOOLEAN_INPUT, "pad_touch", "trackpad touch", &l.in_touch) &&
              make(XR_ACTION_TYPE_VIBRATION_OUTPUT, "haptic", "VRKnob click", &l.haptic);
     if (!inputs) {
-        l.in_stick = l.haptic = XR_NULL_HANDLE;
+        l.in_stick = l.in_touch = l.haptic = XR_NULL_HANDLE;
         for (auto& a : l.in_bool) a = XR_NULL_HANDLE;
         NOTE("setup: no controller input actions; VR controller buttons stay with the app");
     }
+}
+
+std::vector<XrActionSuggestedBinding> input_bindings(XrInstance instance, const ProfileInputs& p) {
+    Layer& l = L();
+    std::vector<XrActionSuggestedBinding> out;
+    if (l.in_stick == XR_NULL_HANDLE) return out;
+    static constexpr const char* sides[2] = {"/user/hand/left/input/", "/user/hand/right/input/"};
+    auto add = [&](XrAction a, int h, const char* comp) {
+        XrPath path = XR_NULL_PATH;
+        if (comp && XR_SUCCEEDED(l.next_StringToPath(instance, (std::string(sides[h]) + comp).c_str(), &path)))
+            out.push_back({a, path});
+    };
+    for (int h = 0; h < 2; ++h) {
+        for (int k = 0; k < 4; ++k) add(l.in_bool[k], h, p.button[k][h]);
+        add(l.in_bool[kXrGrip], h, p.grip);
+        add(l.in_stick, h, p.stick);
+        add(l.in_touch, h, p.touch);
+        out.push_back({l.haptic, l.haptic_path[h]});
+    }
+    return out;
 }
 
 XrResult XRAPI_CALL hook_CreateAction(XrActionSet set, const XrActionCreateInfo* ci, XrAction* action) {
@@ -120,25 +129,34 @@ void refresh_profiles(XrSession session) {
         if (prof[0] == l.current_profile[0] && prof[1] == l.current_profile[1]) return;
         l.current_profile[0] = prof[0];
         l.current_profile[1] = prof[1];
-        for (int h = 0; h < 2; ++h)
+        for (int h = 0; h < 2; ++h) {
             if (const auto it = l.app_bindings.find(prof[h]); it != l.app_bindings.end()) list[h] = it->second;
+            const auto k = l.input_profiles.find(prof[h]);
+            l.state.input[h].kind = k != l.input_profiles.end() ? k->second : kXrKindNone;
+        }
     }
     // Path strings outside the lock (xrPathToString goes to the runtime).
     std::vector<std::pair<XrAction, std::string>> paths[2];
     for (int h = 0; h < 2; ++h)
         for (const auto& [a, p] : list[h]) paths[h].emplace_back(a, path_string(p));
     const std::string names[2] = {path_string(prof[0]), path_string(prof[1])};
+    const ProfileInputs* inputs[2] = {profile_inputs(names[0]), profile_inputs(names[1])};
     std::lock_guard lk(l.mu);
     for (auto& [a, info] : l.app_actions) info.bound[0] = info.bound[1] = 0;
     for (int h = 0; h < 2; ++h)
         for (const auto& [a, path] : paths[h]) {
-            const BoundInput b = bound_input(path);
+            const BoundInput b = bound_input(inputs[h], path);
             const auto it = l.app_actions.find(a);
             if (b.hand != h || it == l.app_actions.end()) continue; // a hand's own profile only
             it->second.bound[b.hand] |= 1u << b.input;
         }
-    note_locked(false, "current profiles: left %s, right %s", names[0].empty() ? "none" : names[0].c_str(),
-                names[1].empty() ? "none" : names[1].c_str());
+    auto buttons = [&](int h) {
+        if (names[h].empty()) return "";
+        if (l.state.input[h].kind != kXrKindNone) return " (buttons read)";
+        return inputs[h] ? " (buttons NOT bound)" : " (no VRKnob buttons for it)";
+    };
+    note_locked(false, "current profiles: left %s%s, right %s%s", names[0].empty() ? "none" : names[0].c_str(),
+                buttons(0), names[1].empty() ? "none" : names[1].c_str(), buttons(1));
     for (const auto& [a, info] : l.app_actions)
         if (l.verbose && (info.bound[0] | info.bound[1]))
             note_locked(false, "  app action %s reads claimable inputs left 0x%x, right 0x%x", info.name.c_str(),
@@ -158,10 +176,15 @@ void after_sync(XrSession session) {
     float sx[2] = {0, 0}, sy[2] = {0, 0};
     bool active = false;
     float threshold[2];
+    bool pad[2];
     {
         std::lock_guard lk(l.mu);
         threshold[0] = l.cfg.stick_threshold[0];
         threshold[1] = l.cfg.stick_threshold[1];
+        for (int h = 0; h < 2; ++h) {
+            const ProfileInputs* p = profile_inputs(static_cast<XrControllerKind>(l.state.input[h].kind));
+            pad[h] = p && p->touch;
+        }
     }
     for (int h = 0; h < 2; ++h) {
         for (int k = 0; k < 5; ++k) {
@@ -185,7 +208,17 @@ void after_sync(XrSession session) {
         if (XR_SUCCEEDED(l.next_GetVec2(session, &gi, &st)) && st.isActive) {
             sx[h] = st.currentState.x;
             sy[h] = st.currentState.y;
-            if (std::hypot(sx[h], sy[h]) > threshold[h]) down[h] |= 1u << kXrStick;
+            if (!pad[h] && std::hypot(sx[h], sy[h]) > threshold[h]) down[h] |= 1u << kXrStick;
+        }
+        if (pad[h]) { // trackpad: "down" while touched; no position without a finger on it
+            XrActionStateGetInfo ti = gi;
+            ti.action = l.in_touch;
+            XrActionStateBoolean ts{};
+            ts.type = XR_TYPE_ACTION_STATE_BOOLEAN;
+            if (XR_SUCCEEDED(l.next_GetBool(session, &ti, &ts)) && ts.isActive && ts.currentState)
+                down[h] |= 1u << kXrStick;
+            else
+                sx[h] = sy[h] = 0;
         }
     }
     Layer::Pulse pulse[2];

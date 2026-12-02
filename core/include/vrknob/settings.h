@@ -41,7 +41,15 @@ struct AxisSettings {
 };
 
 /// What a VR controller button does: VRKnob's buttons 1-4 (vrknob/push, pull, push_left, push_right).
-enum class HandButton { None, Push, Pull, PushLeft, PushRight };
+/// What a VR controller button does: a VRKnob button (push, pull, push_left, push_right), or Swap:
+/// that hand's turn inputs drive the other knob of a concentric pair (outer <-> inner) until the
+/// grip is released.
+enum class HandButton { None, Push, Pull, PushLeft, PushRight, Swap };
+/// HTC Vive wand trackpad (no thumbstick): like a stick (finger position = direction and speed) or
+/// a scroll wheel (circle the thumb around the pad; clicks are a d-pad).
+enum class VivePad { Stick, Circle };
+/// Vive trackpad d-pad: 4 directions (90 deg each) or 8 (with diagonals), plus the centre.
+enum class DpadWays { Four, Eight };
 /// What a thumbstick direction drives (left/right, up/down).
 enum class StickAxis { None, Turn, Turn2 };
 /// A thumbstick direction (left/right or up/down) of a VR controller: what it drives and how.
@@ -180,13 +188,29 @@ struct Settings {
     /// The controller's own buttons and thumbstick (OpenXR layer): while the grip is held, the mapped
     /// inputs work VRKnob and X-Plane doesn't see them (nor the grip); otherwise they're X-Plane's.
     bool xr_left_buttons = true, xr_right_buttons = true;
-    HandButton xr_left_y = HandButton::Push, xr_left_x = HandButton::Pull;
-    HandButton xr_right_b = HandButton::Push, xr_right_a = HandButton::Pull;
+    /// Buttons by role (vrknob/xr_bridge.h): upper = B/Y (Touch, HP), B (Index), menu (WMR);
+    /// lower = A/X, A, trackpad click (WMR). The Vive wand has its own settings (xr_vive_*).
+    HandButton xr_left_upper = HandButton::Push, xr_left_lower = HandButton::Pull;
+    HandButton xr_right_upper = HandButton::Push, xr_right_lower = HandButton::Pull;
     HandButton xr_left_stick_click = HandButton::PushLeft, xr_right_stick_click = HandButton::PushLeft;
     HandButton xr_left_trigger = HandButton::PushRight, xr_right_trigger = HandButton::PushRight;
     StickSettings xr_left_stick_lr{}, xr_right_stick_lr{};
     StickSettings xr_left_stick_ud{.drives = StickAxis::Turn2}, xr_right_stick_ud{.drives = StickAxis::Turn2};
     Rgba xr_left_color{0.55f, 0.80f, 1.0f, 1.0f}, xr_right_color{0.55f, 0.80f, 1.0f, 1.0f}; ///< light blue
+    // HTC Vive wands (both hands; trigger and grip as for every controller). Stick mode: the trackpad
+    // works like the thumbstick (xr_<hand>_stick_lr / _ud). Circle mode: circling the thumb turns
+    // (one step per xr_vive_circle_step_deg), and a click is a d-pad by where the thumb is.
+    VivePad xr_vive_pad = VivePad::Stick;
+    double xr_vive_circle_step_deg = 20;
+    HandButton xr_vive_menu = HandButton::Pull;
+    HandButton xr_vive_pad_click = HandButton::Push; ///< stick mode
+    DpadWays xr_vive_dpad = DpadWays::Four;          ///< circle mode
+    double xr_vive_dpad_center = 0.35;               ///< centre zone radius (pad radius = 1)
+    HandButton xr_vive_click_center = HandButton::Swap, xr_vive_click_up = HandButton::Push,
+               xr_vive_click_down = HandButton::Pull, xr_vive_click_left = HandButton::None,
+               xr_vive_click_right = HandButton::None, xr_vive_click_up_left = HandButton::None,
+               xr_vive_click_up_right = HandButton::None, xr_vive_click_down_left = HandButton::None,
+               xr_vive_click_down_right = HandButton::None;
 };
 
 /// Sets the encoder fields of `s` to the preset's values (and records the preset).

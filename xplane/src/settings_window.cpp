@@ -76,7 +76,7 @@ void SettingsWindow::draw_cb(XPLMWindowID id, void* refcon) {
     auto* self = static_cast<SettingsWindow*>(refcon);
     int l = 0, t = 0, r = 0, b = 0;
     XPLMGetWindowGeometry(id, &l, &t, &r, &b);
-    self->items_ = settings_page(self->settings_, self->group_, self->hover_row_);
+    self->items_ = settings_page(self->settings_, self->group_, self->hover_row_, self->ctx_);
     draw_ui_items(self->items_, l, t, self->hover_item_);
 }
 
@@ -96,7 +96,7 @@ int SettingsWindow::click_cb(XPLMWindowID, int x, int y, XPLMMouseStatus status,
     if (status != xplm_MouseDown) return 1;
     int lx = 0, ly = 0;
     self->local(x, y, lx, ly);
-    const auto items = settings_page(self->settings_, self->group_, self->hover_row_);
+    const auto items = settings_page(self->settings_, self->group_, self->hover_row_, self->ctx_);
     const int i = hit_item(items, lx, ly);
     if (i >= 0) self->apply(click_item(self->settings_, items[static_cast<std::size_t>(i)]));
     return 1;
@@ -108,7 +108,7 @@ int SettingsWindow::wheel_cb(XPLMWindowID, int x, int y, int wheel, int clicks, 
     int lx = 0, ly = 0;
     self->local(x, y, lx, ly);
     // Wheel anywhere on a row steps its value (desktop convenience).
-    for (const auto& it : settings_page(self->settings_, self->group_, -1)) {
+    for (const auto& it : settings_page(self->settings_, self->group_, -1, self->ctx_)) {
         if (it.row < 0 || ly < it.rect.t || ly >= it.rect.b) continue;
         const auto kind = setting_rows()[static_cast<std::size_t>(it.row)].kind;
         if (kind == RowKind::Command) return 1;

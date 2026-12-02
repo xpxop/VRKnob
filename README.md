@@ -65,14 +65,26 @@ works the control it points at, while your gaze keeps working with your joystick
 
 **Hold the grip**, and that controller's buttons and thumbstick work VRKnob instead of X-Plane:
 
-| Input (grip held) | Default |
-| --- | --- |
-| thumbstick right / left | turn the knob cw / ccw (the further you push, the faster) |
-| thumbstick up / down | turn the inner knob (cw2 / ccw2) |
-| B / Y | button 1 (push) |
-| A / X | button 2 (pull) |
-| stick click | button 3 |
-| trigger | button 4 |
+| Grip held | Touch, HP Reverb G2 | Valve Index | WMR | HTC Vive wand |
+| --- | --- | --- | --- | --- |
+| turn the knob cw / ccw (further = faster) | stick right / left | stick right / left | stick right / left | trackpad (see below) |
+| turn the inner knob (cw2 / ccw2) | stick up / down | stick up / down | stick up / down | trackpad |
+| button 1 (push) | B / Y | B | menu | trackpad click |
+| button 2 (pull) | A / X | A | trackpad click | menu |
+| button 3 | stick click | stick click | stick click | – |
+| button 4 | trigger | trigger | trigger | trigger |
+
+The Index's grip needs a real squeeze (force sensor), so holding the controller loosely doesn't count.
+Any button can also be set to **swap**: while the grip stays held, that hand's turns drive the other
+knob of a concentric pair (outer ↔ inner).
+
+**HTC Vive wand trackpad** (Settings > Vive):
+- `stick` (default): the trackpad works like a thumbstick: thumb right of the centre = cw, further
+  out = faster, up/down = inner knob; lift the thumb to stop. Clicking the pad = button 1.
+- `circle`: run your thumb around the pad like a scroll wheel, one step every 20° (adjustable).
+  Clicks become a d-pad by where your thumb is: **centre = swap inner/outer knob, up = button 1
+  (push), down = button 2 (pull)**; left / right (e.g. buttons 3 / 4) and, with an 8-way d-pad, the
+  diagonals can be assigned too.
 
 - **Without the grip, everything is X-Plane's** as usual: click, teleport, turn, menus.
 - A press that starts with the grip held stays VRKnob's until you let go of it, and the other way round.
@@ -84,10 +96,13 @@ works the control it points at, while your gaze keeps working with your joystick
 - **Laser:** while the grip is held, a laser shows what that controller works on (crosses optional).
 - **Touch mode** (Settings > VR > Controller targeting mode: `touch`): reach out and touch the knob
   with the tip of the controller instead of pointing at it.
-- **Settings > Left hand / Right hand:** the button mapping, what each stick direction turns, and its
-  response (invert, deadzone, speed, expo), the highlight, and the laser colour.
-- Tested with the Oculus/Meta Touch controllers through Virtual Desktop (which reports Quest
-  controllers as Touch). Other controllers point, touch and lock, but their buttons aren't read yet.
+- **Settings > Left hand / Right hand:** the button mapping (by role: upper / lower button, stick
+  click, trigger; the window shows the detected controller's button names), what each stick direction
+  turns, and its response (invert, deadzone, speed, expo), the highlight, and the laser colour.
+- Tested with Meta Touch controllers through Virtual Desktop (which reports Quest controllers as Touch)
+  and HTC Vive wands through SteamVR. Index, WMR and HP Reverb G2 buttons follow the OpenXR
+  specification but are untested. Other controllers (Vive Cosmos/Focus, Pico, …) work through
+  whichever of these the runtime presents them as; any controller points, touches and locks.
 
 ### Eye tracking (new, not tested in a headset yet)
 

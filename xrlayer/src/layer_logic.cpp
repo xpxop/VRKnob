@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <utility>
 
 namespace vrknob::xrlayer {
 
@@ -80,44 +81,101 @@ void add_word(std::string& list, std::string_view word) {
     list += word;
 }
 
-BoundInput bound_input(std::string_view path) {
+namespace {
+
+// Roles per controller (vrknob/xr_bridge.h). Component paths from the OpenXR specification,
+// "Interaction Profiles" (and XR_EXT_hp_mixed_reality_controller for the HP Reverb G2).
+const ProfileInputs kProfiles[] = {
+    {kXrKindTouch, "/interaction_profiles/oculus/touch_controller", "Touch",
+     {{"y/click", "b/click"}, {"x/click", "a/click"}, {"thumbstick/click", "thumbstick/click"},
+      {"trigger/value", "trigger/value"}},
+     "squeeze/value", "thumbstick", nullptr},
+    {kXrKindHp, "/interaction_profiles/hp/mixed_reality_controller", "HP Reverb G2",
+     {{"y/click", "b/click"}, {"x/click", "a/click"}, {"thumbstick/click", "thumbstick/click"},
+      {"trigger/value", "trigger/value"}},
+     "squeeze/value", "thumbstick", nullptr},
+    // Index: squeeze/value follows the fingers around the handle (always "held" with the strap);
+    // the force sensor needs a real squeeze.
+    {kXrKindIndex, "/interaction_profiles/valve/index_controller", "Valve Index",
+     {{"b/click", "b/click"}, {"a/click", "a/click"}, {"thumbstick/click", "thumbstick/click"},
+      {"trigger/click", "trigger/click"}},
+     "squeeze/force", "thumbstick", nullptr},
+    {kXrKindWmr, "/interaction_profiles/microsoft/motion_controller", "Windows Mixed Reality",
+     {{"menu/click", "menu/click"}, {"trackpad/click", "trackpad/click"}, {"thumbstick/click", "thumbstick/click"},
+      {"trigger/value", "trigger/value"}},
+     "squeeze/click", "thumbstick", nullptr},
+    {kXrKindVive, "/interaction_profiles/htc/vive_controller", "HTC Vive wand",
+     {{"menu/click", "menu/click"}, {nullptr, nullptr}, {"trackpad/click", "trackpad/click"},
+      {"trigger/click", "trigger/click"}},
+     "squeeze/click", "trackpad", "trackpad/touch"},
+};
+
+/// "a/click" -> ("a", "click"); "thumbstick" -> ("thumbstick", "").
+std::pair<std::string_view, std::string_view> split_component(std::string_view c) {
+    const auto slash = c.find('/');
+    if (slash == std::string_view::npos) return {c, {}};
+    return {c.substr(0, slash), c.substr(slash + 1)};
+}
+
+/// True if the app's component `rest` reads the role's component `role`.
+bool reads(std::string_view rest, const char* role) {
+    if (!role) return false;
+    const auto [rid, rcomp] = split_component(role);
+    const auto [id, comp] = split_component(rest);
+    if (id != rid) return false;
+    if (rid == "thumbstick" || rid == "trackpad") return comp == rcomp; // click only; x/y are the stick's
+    return comp.empty() || comp == "click" || comp == "value" || comp == "force"; // not touch
+}
+
+} // namespace
+
+const ProfileInputs* profile_inputs(std::string_view profile) {
+    for (const auto& p : kProfiles)
+        if (profile == p.profile) return &p;
+    return nullptr;
+}
+
+const ProfileInputs* profile_inputs(XrControllerKind kind) {
+    for (const auto& p : kProfiles)
+        if (p.kind == kind) return &p;
+    return nullptr;
+}
+
+BoundInput bound_input(const ProfileInputs* p, std::string_view path) {
     BoundInput b;
+    if (!p) return b;
     std::string_view rest;
+    int hand = -1;
     if (path.starts_with("/user/hand/left/input/")) {
-        b.hand = 0;
+        hand = 0;
         rest = path.substr(22);
     } else if (path.starts_with("/user/hand/right/input/")) {
-        b.hand = 1;
+        hand = 1;
         rest = path.substr(23);
     } else {
-        return {};
+        return b;
     }
-    auto is = [&](std::string_view id, std::initializer_list<std::string_view> comps) {
-        if (rest == id) return true;
-        for (std::string_view c : comps)
-            if (rest.size() == id.size() + 1 + c.size() && rest.starts_with(id) && rest[id.size()] == '/' &&
-                rest.ends_with(c))
-                return true;
-        return false;
-    };
-    if (is("a", {"click"}) || is("x", {"click"})) b.input = kXrLower;
-    else if (is("b", {"click"}) || is("y", {"click"})) b.input = kXrUpper;
-    else if (is("thumbstick", {"click"}) && rest != "thumbstick") b.input = kXrStickClick;
-    else if (is("thumbstick", {"x", "y"})) b.input = kXrStick;
-    else if (is("trigger", {"value", "click"})) b.input = kXrTrigger;
-    else if (is("squeeze", {"value", "click", "force"})) b.input = kXrGrip;
-    if (b.input < 0) b.hand = -1;
+    const auto h = static_cast<std::size_t>(hand);
+    for (int k = 0; k < 4 && b.input < 0; ++k)
+        if (reads(rest, p->button[k][h])) b.input = k;
+    if (b.input < 0 && reads(rest, p->grip)) b.input = kXrGrip;
+    if (b.input < 0 && p->stick) {
+        const auto [id, comp] = split_component(rest);
+        if (id == p->stick && (comp.empty() || comp == "x" || comp == "y" || (p->touch && comp == "touch")))
+            b.input = kXrStick;
+    }
+    if (b.input >= 0) b.hand = hand;
     return b;
 }
 
 const char* input_name(int input) {
     switch (input) {
-    case kXrUpper: return "upper (B/Y)";
-    case kXrLower: return "lower (A/X)";
-    case kXrStickClick: return "stick click";
+    case kXrUpper: return "upper (B/Y, menu)";
+    case kXrLower: return "lower (A/X, trackpad click)";
+    case kXrStickClick: return "stick / trackpad click";
     case kXrTrigger: return "trigger";
     case kXrGrip: return "grip";
-    case kXrStick: return "thumbstick";
+    case kXrStick: return "thumbstick / trackpad";
     default: return "?";
     }
 }

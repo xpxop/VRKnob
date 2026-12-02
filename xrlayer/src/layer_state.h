@@ -94,13 +94,12 @@ struct Layer {
     bool input_fns = false; ///< the runtime has the state / haptic functions for the controller buttons
     int app_sets = 0;       ///< action sets of the app alive (xrCreateActionSet - xrDestroyActionSet)
 
-    // Controller inputs (Touch).
+    // Controller inputs (per controller profile: profile_inputs() in layer_logic.cpp).
     XrAction in_bool[5] = {}; ///< upper, lower, stick click, trigger, grip (= XrInputId 0..4)
-    XrAction in_stick = XR_NULL_HANDLE, haptic = XR_NULL_HANDLE;
-    XrPath in_path[2][6] = {};    ///< per hand: the five buttons + thumbstick
+    XrAction in_stick = XR_NULL_HANDLE, in_touch = XR_NULL_HANDLE, haptic = XR_NULL_HANDLE;
     XrPath haptic_path[2] = {};
-    XrPath touch_profile = XR_NULL_PATH;
-    bool inputs_bound = false;    ///< the Touch profile took the input bindings
+    bool inputs_bound = false;    ///< at least one profile took the input bindings
+    std::map<XrPath, XrControllerKind> input_profiles; ///< profiles that took the input bindings
     struct AppAction {
         std::string name;
         XrActionType type = XR_ACTION_TYPE_BOOLEAN_INPUT;
@@ -182,6 +181,8 @@ void locate_eye(XrSpace eye, XrSpace view, XrTime time);
 /// Creates the input actions (Touch buttons, thumbstick, haptic) in the own action set; without
 /// them (or `functions` false: the runtime lacks a state/haptic function) the buttons stay the app's.
 void setup_inputs(XrInstance instance, bool functions);
+/// VRKnob's input bindings (buttons, stick / trackpad, haptic; both hands) on controller profile `p`.
+std::vector<XrActionSuggestedBinding> input_bindings(XrInstance instance, const ProfileInputs& p);
 /// After a successful xrSyncActions: raw inputs -> claims; pending vibrations.
 void after_sync(XrSession session);
 XrResult XRAPI_CALL hook_CreateAction(XrActionSet set, const XrActionCreateInfo* ci, XrAction* action);

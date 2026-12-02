@@ -67,6 +67,23 @@ template <class E> Field choice(E Settings::* m, std::vector<std::pair<E, const 
             }};
 }
 
+Field hand_button(HandButton Settings::* m) {
+    return choice(m, {{HandButton::None, "none"},
+                      {HandButton::Push, "push"},
+                      {HandButton::Pull, "pull"},
+                      {HandButton::PushLeft, "push_left"},
+                      {HandButton::PushRight, "push_right"},
+                      {HandButton::Swap, "swap"}});
+}
+
+/// Keys of older versions -> their new names (read when the new key is missing; dropped on save).
+constexpr std::pair<std::string_view, std::string_view> kRenamed[] = {
+    {"xr_left_y", "xr_left_upper"},
+    {"xr_left_x", "xr_left_lower"},
+    {"xr_right_b", "xr_right_upper"},
+    {"xr_right_a", "xr_right_lower"},
+};
+
 Field axis(AxisSettings Settings::* m) {
     return {[m](const Settings& s) {
                 const AxisSettings& a = s.*m;
@@ -197,22 +214,37 @@ const std::vector<std::pair<const char*, Field>>& fields() {
         {"xr_haptic_lock_ms", plain(&Settings::xr_haptic_lock_ms)},
         {"xr_left_highlight", plain(&Settings::xr_left_highlight)},
         {"xr_left_buttons", plain(&Settings::xr_left_buttons)},
-        {"xr_left_y", choice(&Settings::xr_left_y, {{HandButton::None, "none"}, {HandButton::Push, "push"}, {HandButton::Pull, "pull"}, {HandButton::PushLeft, "push_left"}, {HandButton::PushRight, "push_right"}})},
-        {"xr_left_x", choice(&Settings::xr_left_x, {{HandButton::None, "none"}, {HandButton::Push, "push"}, {HandButton::Pull, "pull"}, {HandButton::PushLeft, "push_left"}, {HandButton::PushRight, "push_right"}})},
-        {"xr_left_stick_click", choice(&Settings::xr_left_stick_click, {{HandButton::None, "none"}, {HandButton::Push, "push"}, {HandButton::Pull, "pull"}, {HandButton::PushLeft, "push_left"}, {HandButton::PushRight, "push_right"}})},
-        {"xr_left_trigger", choice(&Settings::xr_left_trigger, {{HandButton::None, "none"}, {HandButton::Push, "push"}, {HandButton::Pull, "pull"}, {HandButton::PushLeft, "push_left"}, {HandButton::PushRight, "push_right"}})},
+        {"xr_left_upper", hand_button(&Settings::xr_left_upper)},
+        {"xr_left_lower", hand_button(&Settings::xr_left_lower)},
+        {"xr_left_stick_click", hand_button(&Settings::xr_left_stick_click)},
+        {"xr_left_trigger", hand_button(&Settings::xr_left_trigger)},
         {"xr_left_stick_lr", stick(&Settings::xr_left_stick_lr)},
         {"xr_left_stick_ud", stick(&Settings::xr_left_stick_ud)},
         {"xr_left_color", color(&Settings::xr_left_color)},
         {"xr_right_highlight", plain(&Settings::xr_right_highlight)},
         {"xr_right_buttons", plain(&Settings::xr_right_buttons)},
-        {"xr_right_b", choice(&Settings::xr_right_b, {{HandButton::None, "none"}, {HandButton::Push, "push"}, {HandButton::Pull, "pull"}, {HandButton::PushLeft, "push_left"}, {HandButton::PushRight, "push_right"}})},
-        {"xr_right_a", choice(&Settings::xr_right_a, {{HandButton::None, "none"}, {HandButton::Push, "push"}, {HandButton::Pull, "pull"}, {HandButton::PushLeft, "push_left"}, {HandButton::PushRight, "push_right"}})},
-        {"xr_right_stick_click", choice(&Settings::xr_right_stick_click, {{HandButton::None, "none"}, {HandButton::Push, "push"}, {HandButton::Pull, "pull"}, {HandButton::PushLeft, "push_left"}, {HandButton::PushRight, "push_right"}})},
-        {"xr_right_trigger", choice(&Settings::xr_right_trigger, {{HandButton::None, "none"}, {HandButton::Push, "push"}, {HandButton::Pull, "pull"}, {HandButton::PushLeft, "push_left"}, {HandButton::PushRight, "push_right"}})},
+        {"xr_right_upper", hand_button(&Settings::xr_right_upper)},
+        {"xr_right_lower", hand_button(&Settings::xr_right_lower)},
+        {"xr_right_stick_click", hand_button(&Settings::xr_right_stick_click)},
+        {"xr_right_trigger", hand_button(&Settings::xr_right_trigger)},
         {"xr_right_stick_lr", stick(&Settings::xr_right_stick_lr)},
         {"xr_right_stick_ud", stick(&Settings::xr_right_stick_ud)},
         {"xr_right_color", color(&Settings::xr_right_color)},
+        {"xr_vive_pad", choice(&Settings::xr_vive_pad, {{VivePad::Stick, "stick"}, {VivePad::Circle, "circle"}})},
+        {"xr_vive_circle_step_deg", plain(&Settings::xr_vive_circle_step_deg)},
+        {"xr_vive_menu", hand_button(&Settings::xr_vive_menu)},
+        {"xr_vive_pad_click", hand_button(&Settings::xr_vive_pad_click)},
+        {"xr_vive_dpad", choice(&Settings::xr_vive_dpad, {{DpadWays::Four, "4"}, {DpadWays::Eight, "8"}})},
+        {"xr_vive_dpad_center", plain(&Settings::xr_vive_dpad_center)},
+        {"xr_vive_click_center", hand_button(&Settings::xr_vive_click_center)},
+        {"xr_vive_click_up", hand_button(&Settings::xr_vive_click_up)},
+        {"xr_vive_click_down", hand_button(&Settings::xr_vive_click_down)},
+        {"xr_vive_click_left", hand_button(&Settings::xr_vive_click_left)},
+        {"xr_vive_click_right", hand_button(&Settings::xr_vive_click_right)},
+        {"xr_vive_click_up_left", hand_button(&Settings::xr_vive_click_up_left)},
+        {"xr_vive_click_up_right", hand_button(&Settings::xr_vive_click_up_right)},
+        {"xr_vive_click_down_left", hand_button(&Settings::xr_vive_click_down_left)},
+        {"xr_vive_click_down_right", hand_button(&Settings::xr_vive_click_down_right)},
     };
     return f;
 }
@@ -256,8 +288,12 @@ bool parse_settings(std::string_view text, Settings& s, std::vector<std::string>
         const auto it = std::find_if(f.begin(), f.end(), [](const auto& p) { return std::string_view(p.first) == "encoder_preset"; });
         if (it->second.set(root["encoder_preset"], tmp).empty()) apply_encoder_preset(s, tmp.encoder_preset);
     }
-    for (const auto& [key, v] : root.items()) {
-        if (key.starts_with("_")) continue;
+    for (const auto& [read_key, v] : root.items()) {
+        if (read_key.starts_with("_")) continue;
+        std::string key = read_key;
+        for (const auto& [old_key, new_key] : kRenamed)
+            if (key == old_key) key = root.contains(std::string(new_key)) ? std::string() : std::string(new_key);
+        if (key.empty()) continue; // old key next to its new one: the new one counts
         const auto& f = fields();
         const auto it = std::find_if(f.begin(), f.end(), [&](const auto& p) { return key == p.first; });
         if (it == f.end()) {
@@ -279,6 +315,7 @@ std::string settings_json(const Settings& s) {
 std::string merge_settings_text(std::string_view text, const Settings& s) {
     ordered_json root = ordered_json::parse(text, nullptr, false, true);
     if (root.is_discarded() || !root.is_object()) return settings_json(s);
+    for (const auto& [old_key, new_key] : kRenamed) root.erase(std::string(old_key));
     for (const auto& [key, f] : fields()) root[key] = f.get(s);
     return root.dump(2) + "\n";
 }

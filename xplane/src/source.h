@@ -10,6 +10,7 @@
 #include "vrknob/lock.h"
 #include "vrknob/resolver.h"
 #include "vrknob/settings.h"
+#include "vrknob/xr_mapping.h"
 
 #include <XPLMInstance.h>
 #include <XPLMScenery.h>
@@ -45,6 +46,8 @@ struct Source {
     std::array<DriveLog, 2> drive_log{};
     std::array<AxisStepper, 2> axis_steppers{};
     std::array<int, 2> axis_steps{};
+    bool swapped = false; ///< controllers: turns drive the other knob (Swap button) until the grip is released
+    PadCircle pad;        ///< controllers: Vive trackpad in circle mode
     std::array<double, 4> trace_press{-1, -1, -1, -1}; ///< press time per turn command
     std::array<int, 4> trace_press_frame{};
     XPLMInstanceRef hl_inst = nullptr, ring_inst = nullptr, cross_inst = nullptr, laser_inst = nullptr;

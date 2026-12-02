@@ -2,7 +2,7 @@
 
 > **Living document.** Claude updates the status sections whenever a step finishes, a test result comes in, or the plan changes, and tells the user each time. Working rules and build commands are in `CLAUDE.md`.
 
-## Status at a glance (last updated 2026-12-02, version 1.1.0 released; **M3 eye tracking Step 1 works in VR**; next: buttons of other VR controllers)
+## Status at a glance (last updated 2026-12-02, version 1.1.0 released; M3 eye tracking Step 1 works in VR; **buttons of other VR controllers built, Vive wand test pending**)
 
 | Step | What | State |
 | --- | --- | --- |
@@ -13,13 +13,13 @@
 | 5 | Milestone 2: M2a settings + profiles, M2b encoder handling, M2c moving parts, M2d remaining types, M2e Zibo 737 stress test | ✅ done: M2a–M2e; Zibo 737 stress test passed (buttons, axis input, example profile, `zibo_smoke.txt` 15/15) |
 | 6 | Milestone 5: M5a settings window, M5b control editor, M5d distribution (M5c sound dropped) | ✅ M5a, M5b (editor, list, ignore/activate all, groups), M5d (release zip, version, community profiles); MIT licence; on GitHub (xpxop/VRKnob); **release v1.0.2** (tag + GitHub release; v1.0.1 before) |
 | 6b | Plugin-driven cockpits (ToLiss A321): added controls, dataref_values, scene refresh, diagnostics snapshot | ✅ done: tested in VR (added controls, rename, paste, static_datarefs for the ToLiss panels); profiles carry the aircraft identity (1.0.2) |
-| 7 | M6 VR controllers + M3 eye tracking via VRKnob's OpenXR layer | ✅ M6 controllers verified in VR (pointing, per-hand locks, buttons/stick via the layer while the grip is held, vibration, touch mode); cleanup and VR re-entry fix verified; merged into master, **release v1.1.0**; ✅ M3 eye gaze Step 1 verified (Pimax, SteamVR: gaze follows the eyes, 1€ filter, blink hold, head fallback); ⬜ buttons of other controllers (Vive wands: poses yes, buttons no) |
+| 7 | M6 VR controllers + M3 eye tracking via VRKnob's OpenXR layer | ✅ M6 controllers verified in VR (pointing, per-hand locks, buttons/stick via the layer while the grip is held, vibration, touch mode); cleanup and VR re-entry fix verified; merged into master, **release v1.1.0**; ✅ M3 eye gaze Step 1 verified (Pimax, SteamVR: gaze follows the eyes, 1€ filter, blink hold, head fallback); ▶ buttons of Index / WMR / HP / Vive wand built (Vive trackpad stick + circle mode with d-pad); waiting for the Vive test |
 | 7+ | M4 MSFS | ⏸ |
 | – | MSFS 2024 adapter | ⏸ on hold |
 
 **Next action:**
 0. **User:** GitHub Sponsors for `xpxop` waits for GitHub's approval; until then the README link and the Sponsor button lead nowhere. Optional: Ko-fi for people without a GitHub account.
-1. **Decide with the user:** default button mappings for the other controller profiles X-Plane suggests (§8 M6 "Other controllers"), then build them. **No push to origin** until the user says so (2026-12-02); the Knobster mode waits for feedback before the next release.
+1. **User (Vive wands, SteamVR):** test the wand buttons (§8 M6 "Other controllers", Test). **No push to origin** until the user says so (2026-12-02); the Knobster mode waits for feedback before the next release.
 2. **Later:** M3 Step 2 tuning (§8 M3).
 
 ### Status log
@@ -906,6 +906,9 @@
   - X-Plane enables `XR_EXT_eye_gaze_interaction` itself and, with this runtime, suggests the eye gaze profile too: the layer merged its binding into X-Plane's suggestion (the path no fake test had seen in a real runtime). System support yes; location flags 0xf (orientation and position valid + tracked), sample time set.
   - 100 % of the gaze samples came from the eyes, no eyes/head switches; 55 locks; FOCUS: 120 direct hits, 243 cone picks (cone angles up to the 2° limit: material for Step 2 tuning). Resolve 13 µs average.
   - **Vive wands:** poses, lasers and locks work; buttons are not read (VRKnob's input bindings exist for the Touch profile only). Next: the other profiles' buttons.
+- **2026-12-02:** **Other controllers' buttons built** (user: agreed defaults, stick mode default plus circle option, d-pad by thumb position in circle mode: centre = swap inner/outer, up = push, down = pull, left/right optional for buttons 3/4).
+  - Layer (bridge v4): per-profile role table (`profile_inputs()`: Touch, HP Reverb G2, Index with grip = squeeze force, WMR, Vive wand) for VRKnob's bindings and for masking X-Plane's (`bound_input(profile, path)`); Vive trackpad = the stick, "down" while touched (own `pad_touch` action), no position without a finger; `kind` per hand in the bridge. Fake-runtime test with X-Plane-like Vive bindings.
+  - Plugin: roles in the settings (`xr_<hand>_upper/lower`, old keys still load), `HandButton::Swap` (any button), Vive tab (`xr_vive_pad` stick/circle, circle step 20°, menu = pull, pad click = push, d-pad 4/8 ways, centre zone 0.35, nine click directions), `PadCircle` (one step per frame, ≤ 10 pending), d-pad by thumb position at the click, swap lasts while the grip is held; hand pages show the controller's button names. 141 tests; Linux + Windows build.
 
 ---
 
@@ -1236,7 +1239,12 @@ Split so that **target selection is tested in the sim before anything is actuate
     - Poses: own action set with the aim poses in VIEW space → `pointer_ray()` with `pilots_head_*`. One `Source` per hand (focus, lock, inputs, overlays) next to the gaze.
     - Buttons: own actions on the Touch profile; a press or stick deflection that starts while the grip is held is VRKnob's until it ends, and the layer's `xrGetActionState*` hooks hide it (and the grip) from X-Plane. Mapping and stick response per hand in the settings; vibration on lock and per step; touch mode; grip lock (off / hold / release).
     - Never break the app: rejected additions → the app's original call; nothing is hidden until the plugin configures the layer.
-  - **Other controllers (open):** X-Plane itself handles any controller (one action per input path). VRKnob's own input bindings exist only for `oculus/touch_controller` (also what VDXR reports for Quest controllers). Poses, lasers, touch mode and locks work with every controller profile; buttons need a per-profile table of VRKnob's bindings (Index: a/b, thumbstick, trigger, squeeze; Vive wands: trackpad as stick, trackpad click, menu, squeeze click; WMR: thumbstick + trackpad, menu; HP Reverb G2: like Touch) and role-based settings ("upper/lower button" instead of "B/A"), with the detected controller's button names in the settings window. About 1 day + fake-runtime tests; users with those controllers would test.
+  - **Other controllers (▶ built 2026-12-02):** buttons by role for Touch, HP Reverb G2, Index, WMR and the Vive wand (table in README; layout from the OpenXR spec "Interaction Profiles"). X-Plane suggests only these (+ Varjo XR-4, refused by VDXR and SteamVR; hand interaction): runtimes present other controllers as one of them. Index/WMR/HP untested (no hardware).
+    - **Test (user, Vive wands, SteamVR, C172):**
+      1. `Log.txt`: `XR left controller: Vive wand (buttons read)`; `VRKnob_xr.log`: `current profiles: … htc/vive_controller (buttons read)`.
+      2. Stick mode: grip + thumb on the pad right/left of the centre turns the heading bug (further = faster), up/down the inner knob; pad click = push, menu = pull, trigger = button 4. Without the grip the pad is X-Plane's.
+      3. Settings > Vive > Trackpad `circle`: circle the thumb (one step per 20°); click centre (log `SWAP`), circle again (inner knob), click up/down (push/pull); release the grip (swap ends).
+      4. The hand pages show "Upper button (Vive: see Vive tab)" and "Controller buttons (Vive wand)".
   - **Before merging into master:** version bump, changelog, release (on request).
 - **M5, polish** (plan 2026-11-15 in the status log; M5a ✅, M5b ✅ + control list ▶ built): a settings file + UI for everything in `vrknob::Settings` (enable, mode, timeout, colours, highlight/cross on-off, concentric primary, moving parts occlude, cone, global smoothing/acceleration/repeat defaults, …), a profile editor (perhaps in the VR window: "invert this knob", "ignore this control"), sounds, community profiles, CI, macOS build.
 

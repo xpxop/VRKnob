@@ -21,10 +21,10 @@ namespace vrknob::xp {
 
 class XrHands {
 public:
-    /// A VRKnob button (0..3 = push, pull, push_left, push_right) pressed or released on a hand.
+    /// A controller button pressed or released on a hand, as what it does (a VRKnob button or Swap).
     struct Press {
         std::size_t hand;
-        int button;
+        HandButton action;
         bool press;
     };
 
@@ -48,7 +48,10 @@ public:
     [[nodiscard]] bool stick_held(std::size_t hand) const {
         return inputs_ready() && (state_.input[hand].claimed & (1u << kXrStick));
     }
-    /// Thumbstick deflection -1..1 (+ = right / up).
+    /// The hand's controller as far as VRKnob reads its buttons (XrControllerKind).
+    [[nodiscard]] std::uint32_t kind(std::size_t hand) const { return ok_ ? state_.input[hand].kind : kXrKindNone; }
+    [[nodiscard]] std::array<std::uint32_t, 2> kinds() const { return {kind(0), kind(1)}; }
+    /// Thumbstick deflection -1..1 (+ = right / up); Vive trackpad: the finger position (0 untouched).
     [[nodiscard]] double stick(std::size_t hand, bool up_down) const {
         return up_down ? state_.input[hand].stick_y : state_.input[hand].stick_x;
     }
@@ -75,7 +78,8 @@ private:
     XrBridgeConfig sent_{};
     float sent_at_ = -1;
     std::array<ClaimedPresses, 2> presses_;
-    std::array<std::array<int, kXrInputCount>, 2> held_{}; ///< VRKnob button + 1 per held input, 0 = none
+    std::array<std::array<HandButton, kXrInputCount>, 2> held_{}; ///< action of each held input (None = not held)
+    std::array<std::uint32_t, 2> logged_kind_{kXrKindNone, kXrKindNone};
 };
 
 } // namespace vrknob::xp

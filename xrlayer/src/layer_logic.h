@@ -49,13 +49,29 @@ void add_word(std::string& list, std::string_view word);
 
 // ---- controller inputs (button interception) -----------------------------------------------------
 
-/// Hand (0 left, 1 right, -1 other) and claimable input (XrInputId, -1 = not claimable) of a
-/// binding path such as "/user/hand/right/input/a/click". Touch sensors are not claimable.
+/// VRKnob's inputs on one controller profile: components below /user/hand/<side>/input/ per role
+/// (XrInputId), nullptr = the controller has none. See vrknob/xr_bridge.h for the roles.
+struct ProfileInputs {
+    XrControllerKind kind = kXrKindNone;
+    const char* profile = "";          ///< /interaction_profiles/...
+    const char* name = "";             ///< for the log
+    const char* button[4][2] = {};     ///< upper, lower, stick click, trigger: [role][hand] (boolean)
+    const char* grip = nullptr;        ///< boolean (a float input is thresholded by the runtime)
+    const char* stick = nullptr;       ///< vector2: thumbstick, or the Vive trackpad
+    const char* touch = nullptr;       ///< stick "down" while touched (trackpad), else by deflection
+};
+/// The table entry of a profile, nullptr for profiles without VRKnob input bindings.
+const ProfileInputs* profile_inputs(std::string_view profile);
+const ProfileInputs* profile_inputs(XrControllerKind kind);
+
+/// Hand (0 left, 1 right, -1 other) and claimable input (XrInputId, -1 = not claimable) of an app
+/// binding path such as "/user/hand/right/input/a/click" on controller `p` (nullptr: nothing is
+/// claimable). Touch sensors are not claimable, except the trackpad touch where the trackpad is the stick.
 struct BoundInput {
     int hand = -1;
     int input = -1;
 };
-BoundInput bound_input(std::string_view path);
+BoundInput bound_input(const ProfileInputs* p, std::string_view path);
 
 /// Name of an input for the log ("upper (B/Y)", ...).
 const char* input_name(int input);

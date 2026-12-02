@@ -49,6 +49,7 @@ struct Fake {
     // Like VDXR: bindings can't be suggested while an action set that was attached is still alive.
     std::vector<XrActionSet> attached;
     int sets_destroyed = 0;
+    std::string profile = "/interaction_profiles/oculus/touch_controller"; ///< current profile of both hands
     // Eye gaze: the runtime has XR_EXT_eye_gaze_interaction (else the instance is refused with it).
     bool eye = false;
     bool eye_enabled = false; ///< the instance was created with the extension
@@ -89,7 +90,7 @@ XrResult XRAPI_CALL f_Suggest(XrInstance, const XrInteractionProfileSuggestedBin
 std::vector<std::string> bound_paths(const XrActionStateGetInfo* info) {
     std::vector<std::string> out;
     const std::string hand = info->subactionPath ? g.names[info->subactionPath] + "/" : std::string();
-    for (const auto& b : g.bindings["/interaction_profiles/oculus/touch_controller"])
+    for (const auto& b : g.bindings[g.profile])
         if (b.action == info->action && g.names[b.binding].starts_with(hand)) out.push_back(g.names[b.binding]);
     return out;
 }
@@ -127,7 +128,7 @@ XrResult XRAPI_CALL f_ApplyHaptic(XrSession, const XrHapticActionInfo* info, con
     return XR_SUCCESS;
 }
 XrResult XRAPI_CALL f_GetProfile(XrSession, XrPath, XrInteractionProfileState* st) {
-    st->interactionProfile = g.paths["/interaction_profiles/oculus/touch_controller"];
+    st->interactionProfile = g.paths[g.profile];
     return XR_SUCCESS;
 }
 XrResult XRAPI_CALL f_PollEvent(XrInstance, XrEventDataBuffer*) { return XR_EVENT_UNAVAILABLE; }
@@ -643,6 +644,128 @@ TEST_CASE("xr layer (fake runtime): controller buttons are VRKnob's while the gr
     CHECK(layer.configure(&cfg) == 1);
     frame();
     CHECK(app_float(grab, hands[1]) == doctest::Approx(1.0f));
+    end(layer, inst, session);
+}
+
+TEST_CASE("xr layer (fake runtime): HTC Vive wand: trackpad as stick (touch), menu, trackpad click") {
+    setenv("VRKNOB_XR_ANY_PROCESS", "1", 1);
+    g = Fake{};
+    g.profile = "/interaction_profiles/htc/vive_controller";
+    LoadedLayer layer;
+    const XrInstance inst = layer.create_instance();
+    auto path = [&](const char* s) {
+        XrPath p = 0;
+        f_StringToPath(inst, s, &p);
+        return p;
+    };
+    const auto create = layer.fn<PFN_xrCreateAction>(inst, "xrCreateAction");
+    const XrActionSet app_set = new_handle<XrActionSet>();
+    auto action = [&](const char* name, XrActionType type) {
+        XrActionCreateInfo ci{};
+        ci.type = XR_TYPE_ACTION_CREATE_INFO;
+        ci.actionType = type;
+        std::strcpy(ci.actionName, name);
+        XrAction a = XR_NULL_HANDLE;
+        REQUIRE(create(app_set, &ci, &a) == XR_SUCCESS);
+        return a;
+    };
+    // Like X-Plane: one action per physical input path, no subaction paths.
+    const XrAction pad = action("_user_hand_right_input_trackpad", XR_ACTION_TYPE_VECTOR2F_INPUT);
+    const XrAction pad_click = action("_user_hand_right_input_trackpad_click", XR_ACTION_TYPE_BOOLEAN_INPUT);
+    const XrAction menu = action("_user_hand_right_input_menu_click", XR_ACTION_TYPE_BOOLEAN_INPUT);
+    const XrAction grip = action("_user_hand_right_input_squeeze_click", XR_ACTION_TYPE_BOOLEAN_INPUT);
+    const XrActionSuggestedBinding app_bindings[] = {{pad, path("/user/hand/right/input/trackpad")},
+                                                     {pad_click, path("/user/hand/right/input/trackpad/click")},
+                                                     {menu, path("/user/hand/right/input/menu/click")},
+                                                     {grip, path("/user/hand/right/input/squeeze/click")}};
+    XrInteractionProfileSuggestedBinding sb{};
+    sb.type = XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING;
+    sb.interactionProfile = path("/interaction_profiles/htc/vive_controller");
+    sb.countSuggestedBindings = 4;
+    sb.suggestedBindings = app_bindings;
+    REQUIRE(layer.fn<PFN_xrSuggestInteractionProfileBindings>(inst, "xrSuggestInteractionProfileBindings")(inst, &sb) ==
+            XR_SUCCESS);
+    // app's 4 + 2 aim + per hand: menu, trackpad click, trigger, grip, trackpad, trackpad touch, haptic
+    CHECK(g.suggested["/interaction_profiles/htc/vive_controller"] == 4 + 2 + 14);
+    const XrSession session = new_handle<XrSession>();
+    XrSessionActionSetsAttachInfo ai{};
+    ai.type = XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO;
+    ai.countActionSets = 1;
+    ai.actionSets = &app_set;
+    REQUIRE(layer.fn<PFN_xrAttachSessionActionSets>(inst, "xrAttachSessionActionSets")(session, &ai) == XR_SUCCESS);
+    const auto sync = layer.fn<PFN_xrSyncActions>(inst, "xrSyncActions");
+    const auto get_bool = layer.fn<PFN_xrGetActionStateBoolean>(inst, "xrGetActionStateBoolean");
+    const auto get_vec2 = layer.fn<PFN_xrGetActionStateVector2f>(inst, "xrGetActionStateVector2f");
+    auto frame = [&] {
+        const XrActiveActionSet active{app_set, XR_NULL_PATH};
+        XrActionsSyncInfo si{};
+        si.type = XR_TYPE_ACTIONS_SYNC_INFO;
+        si.countActiveActionSets = 1;
+        si.activeActionSets = &active;
+        REQUIRE(sync(session, &si) == XR_SUCCESS);
+    };
+    auto info = [](XrAction a) {
+        XrActionStateGetInfo gi{};
+        gi.type = XR_TYPE_ACTION_STATE_GET_INFO;
+        gi.action = a;
+        return gi;
+    };
+    auto app_bool = [&](XrAction a) {
+        const auto gi = info(a);
+        XrActionStateBoolean st{};
+        st.type = XR_TYPE_ACTION_STATE_BOOLEAN;
+        REQUIRE(get_bool(session, &gi, &st) == XR_SUCCESS);
+        return st.currentState != XR_FALSE;
+    };
+    auto app_pad = [&] {
+        const auto gi = info(pad);
+        XrActionStateVector2f st{};
+        st.type = XR_TYPE_ACTION_STATE_VECTOR2F;
+        REQUIRE(get_vec2(session, &gi, &st) == XR_SUCCESS);
+        return st.currentState;
+    };
+    XrBridgeConfig cfg;
+    cfg.enabled[1] = 1;
+    cfg.mapped[1] = (1u << kXrUpper) | (1u << kXrStickClick) | (1u << kXrStick);
+    CHECK(layer.configure(&cfg) == 1);
+
+    // A finger resting on the pad without the grip: X-Plane's; the layer reports the position.
+    const char* touch = "/user/hand/right/input/trackpad/touch";
+    g.value[touch] = 1;
+    g.stick["/user/hand/right/input/trackpad"] = {0.3f, 0.6f};
+    frame();
+    XrBridgeState s = layer.state();
+    CHECK(s.input[1].kind == kXrKindVive);
+    CHECK(s.input[0].kind == kXrKindVive);
+    CHECK((s.input[1].down & (1u << kXrStick)));
+    CHECK(s.input[1].claimed == (1u << kXrGrip));
+    CHECK(app_pad().y == doctest::Approx(0.6f));
+
+    // Lift, grip, touch again: VRKnob's (even near the centre: a touch is a "deflection").
+    g.value[touch] = 0;
+    frame();
+    CHECK(layer.state().input[1].stick_x == 0.0f); // no finger, no position
+    g.value["/user/hand/right/input/squeeze/click"] = 1;
+    frame();
+    CHECK_FALSE(app_bool(grip));
+    g.value[touch] = 1;
+    g.stick["/user/hand/right/input/trackpad"] = {0.05f, -0.02f};
+    frame();
+    s = layer.state();
+    CHECK((s.input[1].claimed & (1u << kXrStick)));
+    CHECK(s.input[1].presses[kXrStick] == 1);
+    CHECK(s.input[1].stick_x == doctest::Approx(0.05f));
+    CHECK(app_pad().x == 0.0f);
+
+    // Click the pad and the menu button: VRKnob's.
+    g.value["/user/hand/right/input/trackpad/click"] = 1;
+    g.value["/user/hand/right/input/menu/click"] = 1;
+    frame();
+    s = layer.state();
+    CHECK(s.input[1].presses[kXrStickClick] == 1);
+    CHECK(s.input[1].presses[kXrUpper] == 1);
+    CHECK_FALSE(app_bool(pad_click));
+    CHECK_FALSE(app_bool(menu));
     end(layer, inst, session);
 }
 

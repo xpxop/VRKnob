@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **More VR controllers:** buttons and stick for the Valve Index, Windows Mixed Reality and HP Reverb
+  G2 controllers (untested) and the HTC Vive wands (tested). Vive trackpad: `stick` mode (like a
+  thumbstick, default) or `circle` mode (circle the thumb to turn; clicks are a d-pad: centre = swap
+  inner/outer, up = push, down = pull, left/right and diagonals assignable). New settings tab "Vive".
+- Controller buttons can be set to **swap** (turns drive the other knob of a concentric pair while
+  the grip is held).
+- Button settings are named by role ("Upper button", "Lower button"; `xr_left_upper` etc., the old
+  `xr_left_y` / `xr_right_b` keys still load); the hand pages show the detected controller's button names.
 - **Eye tracking** (VR, Windows; untested in a headset so far): with a headset that tracks the eyes
   (OpenXR `XR_EXT_eye_gaze_interaction`), the gaze follows your eyes instead of the head. Smoothed with
   a 1€ filter; blinks keep the last eye direction; without eye gaze the head direction as before.
