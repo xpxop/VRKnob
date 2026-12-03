@@ -19,7 +19,11 @@ One mode covers every knob in the cockpit, instead of one KnobXP mode per radio.
 ## Setup
 
 1. Install KnobXP (Sim Innovations; Knobster V2 only, not together with Air Manager / Air Player).
-2. Copy `VRKnob.json` to your KnobXP modes folder: on Windows `C:\Users\<your name>\KnobXP\modes\`.
+2. Copy `VRKnob.json` to the KnobXP **modes** folder, next to the predefined modes (`.json` files).
+   The KnobXP documentation gives it as `C:\Users\<your name>\KnobXP\modes\` on Windows; that is
+   not the plugin itself, which X-Plane loads from `X-Plane 12/Resources/plugins/KnobXP/`. The
+   documentation gives no modes path for macOS / Linux: look for a `modes` folder inside the plugin
+   folder there (and on Windows, if there is none in your user folder).
 3. In X-Plane: **Plugins > KnobXP > Settings**, switch the mode "VRKnob (look at a knob)" on for the
    aircraft (KnobXP stores this per aircraft) and select it (click it, or hold the Knobster button
    for half a second).

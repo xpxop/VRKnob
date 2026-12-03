@@ -19,7 +19,7 @@
 
 **Next action:**
 0. **User:** GitHub Sponsors for `xpxop` waits for GitHub's approval; until then the README link and the Sponsor button lead nowhere. Optional: Ko-fi for people without a GitHub account.
-1. **Feedback:** Knobster mode and Index / WMR / HP buttons are untested (marked in README/CHANGELOG); fix or confirm when users report.
+1. **Feedback:** Knobster mode (modes folder: the KnobXP docs say `C:\Users\<name>\KnobXP\modes\` on Windows, the user expected it in `Resources/plugins/KnobXP/`; README now names both, confirm with a Knobster owner) and Index / WMR / HP buttons are untested (marked in README/CHANGELOG); fix or confirm when users report.
 2. **Later:** M3 Step 2 tuning (§8 M3).
 
 ### Status log
