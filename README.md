@@ -128,8 +128,9 @@ direction when the headset has no eye tracking or loses your eyes for longer tha
   distracts you. The highlight shows what you look at.
 
 Everything else is in the **Plugins > VRKnob** menu and the settings window: the highlight (tab
-**Highlight**: style, colours, ring size and width; one global look, or an own look for the gaze and
-each controller), lock timeout, gaze cone, encoder acceleration, joystick axis instead of an encoder.
+**Highlight**: style — ring, brackets, dashed, dither, halo, light dot, dotted shell, mesh, shell —,
+colours, ring size relative to the control or one absolute diameter, line width, the glow and
+flashlight switches; one global look, or an own look for the gaze and each controller), lock timeout, gaze cone, encoder acceleration, joystick axis instead of an encoder.
 
 ### Knobster (Sim Innovations)
 

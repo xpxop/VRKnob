@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.3.0 (2026-12-12)
+
+**More highlight styles, glow and flashlight, an own look per source.**
 
 - **Highlight styles:** besides `ring`, `mesh` and `shell` now `brackets` (the ring's corners),
   `dashed`, `dither` (checkerboard ring), `halo` (glowing light dots, or one glow on the control),

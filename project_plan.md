@@ -2,7 +2,7 @@
 
 > **Living document.** Claude updates the status sections whenever a step finishes, a test result comes in, or the plan changes, and tells the user each time. Working rules and build commands are in `CLAUDE.md`.
 
-## Status at a glance (last updated 2026-12-12, **version 1.2.0 released**: eye tracking, Vive wands, Index/WMR/HP buttons (untested); highlight styles, glow/flashlight, absolute ring size, light_dot/dotted_shell and the overlay-only rebuild tested; pre-release review fixes built, short sim check pending; next: 1.3.0)
+## Status at a glance (last updated 2026-12-12, **version 1.3.0 released**: highlight styles (brackets, dashed, dither, halo, light_dot, dotted_shell), glow and flashlight switches, absolute ring size, own look per source, overlay-only rebuild on settings changes; 1.2.0: eye tracking, Vive wands, Index/WMR/HP buttons (untested))
 
 | Step | What | State |
 | --- | --- | --- |
@@ -19,7 +19,7 @@
 
 **Next action:**
 0. **User:** GitHub Sponsors for `xpxop` waits for GitHub's approval; until then the README link and the Sponsor button lead nowhere. Optional: Ko-fi for people without a GitHub account.
-1. **User: short sim check of the review fixes** (status log 2026-12-12 (night)): change a highlight setting a few times; only the newest `generated/ctl/g<n>` folder remains, the highlight still shows. Then **release 1.3.0** (plan agreed: CHANGELOG/README, version bump, `./build.sh release`, tag, `gh release create`; defaults unchanged).
+1. **Feedback on 1.3.0** highlight styles from users; maybe pick new highlight defaults (1.3.0 keeps ring, light blue, glow and flashlight off).
 2. **Feedback:** Knobster mode (modes folder: the KnobXP docs say `C:\Users\<name>\KnobXP\modes\` on Windows, the user expected it in `Resources/plugins/KnobXP/`; README now names both, confirm with a Knobster owner) and Index / WMR / HP buttons are untested (marked in README/CHANGELOG); fix or confirm when users report.
 3. **Later:** M3 Step 2 tuning (§8 M3).
 
@@ -1053,6 +1053,7 @@ Neither sim gives plugins eye gaze. An OpenXR API layer would read `XR_EXT_eye_g
   - Stale comments (spill/glass names, the Milestone 5 header in `settings.h`, an unused variable); the test-build name note removed from `profiles/README.md` (conversions stay in code).
   - Not done (optional, touches tested code): shared helper for the ring/flashlight placement, one loop for the per-control objects in `write_overlays`.
   - Tests: 148 pass.
+- **2026-12-12 (night):** Sim check of the review fixes passed (only the newest overlay folders remain, highlight fine). **Released 1.3.0** (user: "pls release"): CHANGELOG/README, version bump, `./build.sh release`, tag `v1.3.0`, GitHub release with both zips. Highlight defaults unchanged.
 - **Lock state machine:**
   - `IDLE`: highlight the current candidate.
   - First tick or press: lock and pass the input through.
