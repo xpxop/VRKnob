@@ -59,7 +59,7 @@ TEST_CASE("settings ui: every settings.json key has a row") {
             CHECK_MESSAGE((d >= r.min && d <= r.max), r.key);
         }
     }
-    CHECK(setting_groups().size() == 9); // Targeting, Gaze, Display, VR, Left hand, Right hand, Vive, Encoder, Axis
+    CHECK(setting_groups().size() == 10); // Targeting, Gaze, Display, Highlight, VR, Left/Right hand, Vive, Encoder, Axis
 }
 
 TEST_CASE("settings ui: adjusting values") {
@@ -86,10 +86,10 @@ TEST_CASE("settings ui: adjusting values") {
 
     const auto& style = row("highlight_style");
     adjust_row(s, style, -1); // wraps: ring -> shell
-    CHECK(s.highlight_style == HighlightStyle::Shell);
+    CHECK(s.look.style == HighlightStyle::Shell);
     CHECK(row_value_text(s, style) == "shell");
     adjust_row(s, style, +1);
-    CHECK(s.highlight_style == HighlightStyle::Ring);
+    CHECK(s.look.style == HighlightStyle::Ring);
 
     // Encoder preset sets the preset's values.
     adjust_row(s, row("encoder_preset"), +1);
@@ -103,10 +103,10 @@ TEST_CASE("settings ui: adjusting values") {
     CHECK(row_value_text(s, fc) == "light blue");
     adjust_row(s, fc, +1);
     CHECK(row_value_text(s, fc) == "pale blue");
-    CHECK(s.focus_color.a == doctest::Approx(0.15f));
+    CHECK(s.look.focus_color.a == doctest::Approx(0.15f));
     adjust_row(s, row("focus_color.a"), +1);
-    CHECK(s.focus_color.a == doctest::Approx(0.20f));
-    s.focus_color = {0.1f, 0.2f, 0.3f, 0.5f};
+    CHECK(s.look.focus_color.a == doctest::Approx(0.20f));
+    s.look.focus_color = {0.1f, 0.2f, 0.3f, 0.5f};
     CHECK(row_value_text(s, fc) == "custom");
     adjust_row(s, fc, +1);
     CHECK(row_value_text(s, fc) == "light blue");
@@ -228,4 +228,55 @@ TEST_CASE("settings ui: hand pages name the detected controller's buttons") {
     CHECK(row_label(row("xr_left_upper"), ctx) == "  Upper button (Vive: see Vive tab)");
     CHECK(row_label(row("xr_left_trigger"), ctx) == "  Trigger (trigger)");
     CHECK(row_label(row("xr_vive_menu"), ctx) == "Menu button");
+}
+
+TEST_CASE("settings ui: highlight page edits the global look or a source's own look") {
+    Settings s;
+    const int page = static_cast<int>(std::find(setting_groups().begin(), setting_groups().end(), "Highlight") -
+                                      setting_groups().begin());
+    REQUIRE(page < static_cast<int>(setting_groups().size()));
+    auto shown = [&](std::string_view key) {
+        const auto items = settings_page(s, page, -1);
+        return std::any_of(items.begin(), items.end(), [&](const UiItem& it) { return it.row == row_index(key); });
+    };
+    // Global, ring: ring rows, no light / mesh rows; no own-look switch.
+    CHECK(shown("highlight_style"));
+    CHECK(shown("ring_width_mm"));
+    CHECK_FALSE(shown("light_size"));
+    CHECK_FALSE(shown("mesh_period_m"));
+    CHECK_FALSE(shown("gaze_highlight_own"));
+    CHECK_FALSE(shown("gaze_look.style"));
+    // The rows follow the style.
+    s.look.style = HighlightStyle::Halo;
+    CHECK(shown("light_size"));
+    CHECK(shown("halo_dots"));
+    s.look.style = HighlightStyle::Spill;
+    CHECK_FALSE(shown("ring_width_mm"));
+    s.look.style = HighlightStyle::Ring;
+    s.look.ring_width_mm = 3;
+
+    // The gaze: only the own-look switch until it is on; switching it on copies the global look.
+    adjust_row(s, row("highlight_edit"), +1);
+    CHECK(s.highlight_edit == 1);
+    CHECK(shown("gaze_highlight_own"));
+    CHECK_FALSE(shown("highlight_style"));
+    CHECK_FALSE(shown("gaze_look.style"));
+    UiItem on{UiItem::Kind::Plus, {}, "switch", row_index("gaze_highlight_own")};
+    const ClickResult res = click_item(s, on);
+    CHECK(res.changed);
+    CHECK(res.rebuild);
+    CHECK(s.gaze_highlight_own);
+    CHECK(s.gaze_look.ring_width_mm == doctest::Approx(3.0));
+    CHECK(shown("gaze_look.style"));
+    CHECK(shown("gaze_look.ring_width_mm"));
+    adjust_row(s, row("gaze_look.ring_width_mm"), +1);
+    CHECK(s.gaze_look.ring_width_mm == doctest::Approx(3.1));
+    CHECK(s.look.ring_width_mm == doctest::Approx(3.0)); // the global look is untouched
+    CHECK(source_look(s, 0).ring_width_mm == doctest::Approx(3.1));
+    CHECK(source_look(s, 1).ring_width_mm == doctest::Approx(3.0));
+    // The page fits the window in every state.
+    for (int e = 0; e < 4; ++e) {
+        s.highlight_edit = e;
+        for (const auto& it : settings_page(s, page, -1)) CHECK(it.rect.b <= settings_window_height());
+    }
 }

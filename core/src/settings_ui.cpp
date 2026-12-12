@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <tuple>
 
 namespace vrknob {
 
@@ -57,26 +58,103 @@ int preset_index(const Rgba& c) {
     return -1;
 }
 
+/// Access to a value inside Settings (a member, or a member of the look being edited).
+template <class T> using Access = std::function<T&(Settings&)>;
+template <class T> const T& cget(const Access<T>& a, const Settings& s) { return a(const_cast<Settings&>(s)); }
+
 /// Colour preset row (get/set = preset index, -1 = custom) plus its alpha row.
-void color(std::vector<SettingRow>& rows, const char* key, const char* group, const char* label, const char* help,
-           Rgba Settings::* m) {
+void color(std::vector<SettingRow>& rows, const std::string& key, const char* group, const std::string& label,
+           const char* help, Access<Rgba> m, std::function<bool(const Settings&)> shown = {}) {
     SettingRow r;
     r.key = key, r.group = group, r.label = label, r.help = help, r.kind = RowKind::Color, r.rebuild = true;
-    r.get = [m](const Settings& s) { return static_cast<double>(preset_index(s.*m)); };
+    r.shown = shown;
+    r.get = [m](const Settings& s) { return static_cast<double>(preset_index(cget(m, s))); };
     r.set = [m](Settings& s, double v) {
         const auto& p = color_presets();
         if (v < 0 || v >= static_cast<double>(p.size())) return;
         const auto& c = p[static_cast<std::size_t>(v)];
-        (s.*m).r = c.r, (s.*m).g = c.g, (s.*m).b = c.b;
+        Rgba& x = m(s);
+        x.r = c.r, x.g = c.g, x.b = c.b;
     };
     rows.push_back(std::move(r));
     SettingRow a;
-    a.key = std::string(key) + ".a", a.group = group, a.label = std::string(label) + " opacity";
+    a.key = key + ".a", a.group = group, a.label = label + " opacity";
     a.help = "Opacity of the colour (X-Plane 12 draws plugin objects solid; lower values only darken them).";
-    a.kind = RowKind::Number, a.step = 0.05, a.min = 0, a.max = 1, a.rebuild = true;
-    a.get = [m](const Settings& s) { return static_cast<double>((s.*m).a); };
-    a.set = [m](Settings& s, double v) { (s.*m).a = static_cast<float>(v); };
+    a.kind = RowKind::Number, a.step = 0.05, a.min = 0, a.max = 1, a.rebuild = true, a.shown = std::move(shown);
+    a.get = [m](const Settings& s) { return static_cast<double>(cget(m, s).a); };
+    a.set = [m](Settings& s, double v) { m(s).a = static_cast<float>(v); };
     rows.push_back(std::move(a));
+}
+void color(std::vector<SettingRow>& rows, const char* key, const char* group, const char* label, const char* help,
+           Rgba Settings::* m) {
+    color(rows, key, group, label, help, Access<Rgba>([m](Settings& s) -> Rgba& { return s.*m; }));
+}
+
+/// The look rows of one look (global: flat keys; a source's own look: "<obj>.<key>").
+/// `which` = Settings::highlight_edit value that shows them; `own` = its own-look switch.
+void look_rows(std::vector<SettingRow>& rows, const char* group, int which, const char* obj,
+               HighlightLook Settings::* look, bool Settings::* own) {
+    const Access<HighlightLook> L = [look](Settings& s) -> HighlightLook& { return s.*look; };
+    const auto active = [which, own](const Settings& s) { return s.highlight_edit == which && (!own || s.*own); };
+    auto key = [obj](const char* inner, const char* flat) {
+        return obj ? std::string(obj) + "." + inner : std::string(flat);
+    };
+    using Pred = std::function<bool(HighlightStyle)>;
+    auto num = [&](const char* inner, const char* flat, const char* label, const char* help, auto field, double step,
+                   double lo, double hi, Pred uses) {
+        SettingRow r;
+        r.key = key(inner, flat), r.group = group, r.label = label, r.help = help, r.kind = RowKind::Number;
+        r.step = step, r.min = lo, r.max = hi, r.rebuild = true;
+        r.shown = [active, L, uses](const Settings& s) { return active(s) && uses(cget(L, s).style); };
+        r.get = [L, field](const Settings& s) { return static_cast<double>(cget(L, s).*field); };
+        r.set = [L, field](Settings& s, double v) {
+            using T = std::remove_reference_t<decltype(L(s).*field)>;
+            L(s).*field = static_cast<T>(std::is_integral_v<T> ? std::round(v) : v);
+        };
+        rows.push_back(std::move(r));
+    };
+    {
+        SettingRow r;
+        r.key = key("style", "highlight_style"), r.group = group, r.label = "  Style";
+        r.help = "ring, brackets, dashed, dither, glow (self-lit), halo / spill (lights, experiments), mesh, shell.";
+        r.kind = RowKind::Choice, r.rebuild = true, r.shown = active;
+        for (const char* n : highlight_style_names()) r.choices.emplace_back(n);
+        r.get = [L](const Settings& s) { return static_cast<double>(cget(L, s).style); };
+        r.set = [L](Settings& s, double v) {
+            const double n = static_cast<double>(highlight_style_names().size() - 1);
+            L(s).style = static_cast<HighlightStyle>(static_cast<int>(std::clamp(v, 0.0, n)));
+        };
+        rows.push_back(std::move(r));
+    }
+    color(rows, key("focus_color", "focus_color"), group, "  Focus colour", "Colour of the focused control's highlight.",
+          Access<Rgba>([look](Settings& s) -> Rgba& { return (s.*look).focus_color; }), active);
+    color(rows, key("locked_color", "locked_color"), group, "  Locked colour", "Colour of the locked control's highlight.",
+          Access<Rgba>([look](Settings& s) -> Rgba& { return (s.*look).locked_color; }), active);
+    const Pred facing = [](HighlightStyle st) { return is_facing(st); };
+    const Pred lined = [](HighlightStyle st) { return is_facing(st) && st != HighlightStyle::Spill; };
+    num("ring_gap", "ring_gap", "  Ring gap (x radius)",
+        "Space between control and ring as a fraction of the control's radius (0.10 = ring 10 % larger).",
+        &HighlightLook::ring_gap, 0.02, 0, 2, facing);
+    num("ring_gap_min_mm", "ring_gap_min_mm", "  Ring gap min (mm)", "The gap is at least this wide (small knobs).",
+        &HighlightLook::ring_gap_min_mm, 0.5, 0, 20, facing);
+    num("ring_width_mm", "ring_width_mm", "  Ring width (mm)", "Line width of the ring, the same for every control.",
+        &HighlightLook::ring_width_mm, 0.1, 0.2, 10, lined);
+    num("ring_locked_width", "ring_locked_width", "  Locked width (x)", "The locked ring is this many times wider.",
+        &HighlightLook::ring_locked_width, 0.25, 1, 5, lined);
+    num("dither_cell_mm", "dither_cell_mm", "  Dither cell (mm)",
+        "Checkerboard cell size; small cells look see-through (raise the ring width for a wider band).",
+        &HighlightLook::dither_cell_mm, 0.1, 0.2, 5, [](HighlightStyle st) { return st == HighlightStyle::Dither; });
+    num("glow_luminance", "glow_luminance", "  Glow luminance (nits)",
+        "Brightness of the self-lit ring (GLOBAL_luminance); 0 = X-Plane's default. Experiment.",
+        &HighlightLook::glow_luminance, 100, 0, 10000, [](HighlightStyle st) { return st == HighlightStyle::Glow; });
+    num("halo_dots", "halo_dots", "  Halo lights", "Number of glow lights around the control; 1 = one glow on its centre.",
+        &HighlightLook::halo_dots, 1, 1, 32, [](HighlightStyle st) { return st == HighlightStyle::Halo; });
+    num("light_size", "light_size", "  Light size (x)", "Size factor of the halo lights / reach of the spill light.",
+        &HighlightLook::light_size, 0.1, 0.1, 10, [](HighlightStyle st) { return is_light(st); });
+    num("light_brightness", "light_brightness", "  Light brightness", "Alpha of the halo / spill lights (0..1).",
+        &HighlightLook::light_brightness, 0.05, 0, 1, [](HighlightStyle st) { return is_light(st); });
+    num("mesh_period_m", "mesh_period_m", "  Mesh spacing (m)", "Grid spacing of the mesh highlight.",
+        &HighlightLook::mesh_period_m, 0.001, 0.002, 0.03, [](HighlightStyle st) { return st == HighlightStyle::Mesh; });
 }
 
 /// Invert / deadzone / max steps/s / expo rows of an axis-like struct (AxisSettings, StickSettings),
@@ -204,20 +282,6 @@ std::vector<SettingRow> make_rows() {
                        &Settings::added_control_radius_m, 0.002, 0.004, 0.05, true));
 
     const char* D = "Display";
-    r.push_back(boolean("highlight", D, "Gaze highlight", "Highlight the looked-at / locked control.", &Settings::highlight,
-                        true));
-    r.push_back(choice("highlight_style", D, "Highlight style",
-                       "ring: ring facing you; mesh: see-through grid; shell: solid shell.",
-                       &Settings::highlight_style,
-                       {{HighlightStyle::Ring, "ring"}, {HighlightStyle::Mesh, "mesh"}, {HighlightStyle::Shell, "shell"}},
-                       true));
-    r.push_back(number("mesh_period_m", D, "Mesh spacing (m)", "Grid spacing of the mesh highlight.",
-                       &Settings::mesh_period_m, 0.001, 0.002, 0.03, true));
-    r.push_back(choice("highlight_blend", D, "Highlight blend", "glass has no effect on plugin objects in XP12.",
-                       &Settings::highlight_blend,
-                       {{HighlightBlend::Glass, "glass"}, {HighlightBlend::Plain, "plain"}}, true));
-    color(r, "focus_color", D, "Focus colour", "Colour of the focused control's highlight.", &Settings::focus_color);
-    color(r, "locked_color", D, "Locked colour", "Colour of the locked control's highlight.", &Settings::locked_color);
     r.push_back(boolean("cross", D, "Gaze cross", "Cross where the gaze hits the cockpit.", &Settings::cross,
                         true));
     color(r, "cross_color", D, "Gaze cross colour", "Colour of the gaze cross.", &Settings::cross_color);
@@ -229,6 +293,44 @@ std::vector<SettingRow> make_rows() {
                        0.2, 3));
     r.push_back(boolean("info_window", D, "Info window", "Label / value / lock countdown window.",
                         &Settings::info_window));
+
+    const char* HL = "Highlight";
+    r.push_back(boolean("highlight", HL, "Gaze highlight", "Highlight the looked-at / locked control.",
+                        &Settings::highlight, true));
+    r.push_back(boolean("xr_left_highlight", HL, "Left controller highlight",
+                        "Highlight the control the left controller points at / has locked.",
+                        &Settings::xr_left_highlight));
+    r.push_back(boolean("xr_right_highlight", HL, "Right controller highlight",
+                        "Highlight the control the right controller points at / has locked.",
+                        &Settings::xr_right_highlight));
+    r.push_back(choice("highlight_blend", HL, "Mesh / shell blend", "glass has no effect on plugin objects in XP12.",
+                       &Settings::highlight_blend,
+                       {{HighlightBlend::Glass, "glass"}, {HighlightBlend::Plain, "plain"}}, true));
+    {
+        SettingRow e;
+        e.key = "highlight_edit", e.group = HL, e.label = "Edit the look of";
+        e.help = "global: everyone without an own look; gaze / left / right: switch on their own look below.";
+        e.kind = RowKind::Choice, e.choices = {"global", "gaze", "left controller", "right controller"};
+        e.get = [](const Settings& s) { return static_cast<double>(s.highlight_edit); };
+        e.set = [](Settings& s, double v) { s.highlight_edit = static_cast<int>(std::clamp(v, 0.0, 3.0)); };
+        r.push_back(std::move(e));
+    }
+    const std::tuple<int, const char*, const char*, bool Settings::*, HighlightLook Settings::*> owns[] = {
+        {1, "gaze_highlight_own", "gaze_look", &Settings::gaze_highlight_own, &Settings::gaze_look},
+        {2, "xr_left_highlight_own", "xr_left_look", &Settings::xr_left_highlight_own, &Settings::xr_left_look},
+        {3, "xr_right_highlight_own", "xr_right_look", &Settings::xr_right_highlight_own, &Settings::xr_right_look}};
+    for (const auto& [which, key, obj, own, look] : owns) {
+        SettingRow o = boolean(key, HL, "  Own look", "Off: uses the global look. On: starts as a copy of the global look.",
+                               own, true);
+        o.shown = [which](const Settings& s) { return s.highlight_edit == which; };
+        o.set = [own, look](Settings& s, double v) {
+            if (v != 0 && !(s.*own)) s.*look = s.look; // start from the current global look
+            s.*own = v != 0;
+        };
+        r.push_back(std::move(o));
+    }
+    look_rows(r, HL, 0, nullptr, &Settings::look, nullptr);
+    for (const auto& [which, key, obj, own, look] : owns) look_rows(r, HL, which, obj, look, own);
 
     const char* V = "VR";
     r.push_back(boolean("xr_layer", V, "OpenXR layer (restart)",
@@ -299,9 +401,6 @@ std::vector<SettingRow> make_rows() {
                            "Only while the grip is held (else X-Plane's click); all controllers. " +
                                std::string(kButtonHelp),
                            left ? &Settings::xr_left_trigger : &Settings::xr_right_trigger, buttons));
-        r.push_back(boolean(left ? "xr_left_highlight" : "xr_right_highlight", H, "Highlight",
-                            "Highlight the control this controller points at / has locked.",
-                            left ? &Settings::xr_left_highlight : &Settings::xr_right_highlight));
         color(r, left ? "xr_left_color" : "xr_right_color", H, "Cross / laser colour",
               "Colour of this controller's cross and laser.", left ? &Settings::xr_left_color : &Settings::xr_right_color);
         stick_rows(r, left ? "xr_left_stick_lr" : "xr_right_stick_lr", H, "Stick left/right",
@@ -480,14 +579,29 @@ void reset_row(Settings& s, const SettingRow& row) {
 
 namespace {
 constexpr int kTabTop = 6, kTabBottom = 34, kRowsTop = 44, kMargin = 10;
-constexpr int kValueL = 290, kValueR = 440, kMinusL = 446, kMinusR = 482, kPlusL = 486, kPlusR = 522;
-constexpr int kResetL = 530, kResetR = kSettingsWidth - kMargin;
+constexpr int kValueL = 330, kValueR = 520, kMinusL = 526, kMinusR = 562, kPlusL = 566, kPlusR = 602;
+constexpr int kResetL = 610, kResetR = kSettingsWidth - kMargin;
 
 int max_rows() {
+    // Rows can be hidden (SettingRow::shown): try every look being edited, with its own look on, in
+    // every highlight style.
+    std::vector<Settings> probes;
+    for (int edit = 0; edit < 4; ++edit)
+        for (std::size_t st = 0; st < highlight_style_names().size(); ++st) {
+            Settings s;
+            s.highlight_edit = edit;
+            s.gaze_highlight_own = s.xr_left_highlight_own = s.xr_right_highlight_own = true;
+            for (HighlightLook* l : {&s.look, &s.gaze_look, &s.xr_left_look, &s.xr_right_look})
+                l->style = static_cast<HighlightStyle>(st);
+            probes.push_back(s);
+        }
     int best = 0;
     for (const auto& g : setting_groups())
-        best = std::max(best, static_cast<int>(std::count_if(setting_rows().begin(), setting_rows().end(),
-                                                             [&](const SettingRow& r) { return r.group == g; })));
+        for (const Settings& s : probes)
+            best = std::max(best, static_cast<int>(std::count_if(
+                                      setting_rows().begin(), setting_rows().end(), [&](const SettingRow& r) {
+                                          return r.group == g && (!r.shown || r.shown(s));
+                                      })));
     return best;
 }
 } // namespace
@@ -534,6 +648,7 @@ std::vector<UiItem> settings_page(const Settings& s, int group, int hover_row, c
     for (std::size_t i = 0; i < rows.size(); ++i) {
         const SettingRow& r = rows[i];
         if (r.group != groups[static_cast<std::size_t>(group)]) continue;
+        if (r.shown && !r.shown(s)) continue;
         const int ri = static_cast<int>(i), b = y + kSettingsRowHeight - 3;
         if (ri == hover_row) help = r.help;
         items.push_back({UiItem::Kind::Label, {kMargin, y, kValueL - 4, b}, row_label(r, ctx), ri});

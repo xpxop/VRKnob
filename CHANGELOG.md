@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- **Highlight styles to try:** besides `ring`, `mesh` and `shell` now `brackets` (the ring's corners),
+  `dashed`, `dither` (checkerboard ring), and the experiments `glow` (self-lit ring), `halo` (glowing
+  light dots) and `spill` (a small light on the control). Feedback welcome; styles that don't work
+  will be dropped again.
+- **Ring size and width:** gap to the control (fraction of its radius, with a minimum in mm), line
+  width in mm (the same for every control), locked width factor.
+- **Own highlight per source:** the gaze and each controller can use the global look or their own
+  (style, colours, sizes). New settings tab **Highlight** with all highlight settings; the
+  controller highlight switches moved there from the hand tabs. Your settings keep working.
+- The settings window is a little wider.
+
 ## 1.2.0 (2026-12-02)
 
 **Eye tracking and more VR controllers.**

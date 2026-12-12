@@ -5,10 +5,13 @@
 // All user-tunable behaviour in one place. Defaults only for now; a settings file and UI follow in
 // Milestone 5, so code must read these values instead of hard-coding them.
 
+#include <vector>
+
 namespace vrknob {
 
 struct Rgba {
     float r = 1, g = 1, b = 1, a = 1;
+    bool operator==(const Rgba&) const = default;
 };
 
 /// Encoder tuning presets; explicit keys in settings.json override the preset's values.
@@ -18,10 +21,47 @@ enum class EncoderPreset {
 };
 
 /// What the highlight of the focused / locked control looks like.
+/// Ring to Spill are "facing" styles: one shared object around the control, turned to the eye and
+/// placed every frame. Mesh and Shell copy the control's own geometry and animation.
 enum class HighlightStyle {
-    Ring,  ///< thin ring around the control, facing the viewer (locked = thicker)
-    Mesh,  ///< see-through grid shell that follows the control's animation
-    Shell, ///< solid shell that follows the control's animation (XP12 can't make it translucent)
+    Ring,     ///< thin ring around the control, facing the viewer (locked = thicker)
+    Brackets, ///< the ring's four corners only (4 arcs)
+    Dashed,   ///< dashed ring (12 dashes)
+    Dither,   ///< ring as a fine checkerboard (screen-door see-through)
+    Glow,     ///< ring that lights itself (TEXTURE_LIT on black): not lit by the sun
+    Halo,     ///< light billboards (LIGHT_CUSTOM) around the control: blended glow (experiment)
+    Spill,    ///< a small spot light (LIGHT_SPILL_CUSTOM) that lights the control (experiment)
+    Mesh,     ///< see-through grid shell that follows the control's animation
+    Shell,    ///< solid shell that follows the control's animation (XP12 can't make it translucent)
+};
+/// settings.json names of HighlightStyle, in enum order.
+const std::vector<const char*>& highlight_style_names();
+[[nodiscard]] constexpr bool is_facing(HighlightStyle s) { return s != HighlightStyle::Mesh && s != HighlightStyle::Shell; }
+[[nodiscard]] constexpr bool is_light(HighlightStyle s) { return s == HighlightStyle::Halo || s == HighlightStyle::Spill; }
+
+/// How a highlight looks. One global look (Settings::look); the gaze and each controller can have
+/// their own (Settings::gaze_highlight_own + gaze_look, ...), started as a copy of the global one.
+struct HighlightLook {
+    HighlightStyle style = HighlightStyle::Ring;
+    // Faint "blue glass" (user request 2026-11-15): the knob and its animation must stay easy to
+    // see. The shell is double-sided, so the eye looks through two layers: alpha a appears as
+    // about 1 - (1 - a)^2 (0.15 -> ~28 %, 0.22 -> ~39 %). XP12 draws plugin objects solid, so alpha
+    // only darkens; lights (halo, spill) use only the colour.
+    Rgba focus_color{0.55f, 0.80f, 1.0f, 0.15f};  ///< faint light blue
+    Rgba locked_color{0.70f, 0.90f, 1.0f, 0.22f}; ///< a little brighter and whiter than focus
+    // Facing styles: the ring's inner radius = control radius * (1 + ring_gap), at least
+    // ring_gap_min_mm more than the control's radius.
+    double ring_gap = 0.10;
+    double ring_gap_min_mm = 2.0;
+    double ring_width_mm = 1.5;      ///< line width, the same for every control
+    double ring_locked_width = 2.0;  ///< the locked ring's width = ring_width_mm * this
+    double dither_cell_mm = 0.8;     ///< dither: checkerboard cell size
+    double glow_luminance = 0;       ///< glow: GLOBAL_luminance in nits (0 = X-Plane's default)
+    int halo_dots = 8;               ///< halo: lights around the ring (1 = one glow at the centre)
+    double light_size = 1.0;         ///< halo / spill: size factor
+    double light_brightness = 1.0;   ///< halo / spill: alpha of the lights (0..1)
+    double mesh_period_m = 0.006;    ///< mesh: grid spacing
+    bool operator==(const HighlightLook&) const = default;
 };
 
 /// How highlight objects are drawn.
@@ -136,14 +176,14 @@ struct Settings {
 
     // Visual feedback
     bool highlight = true; ///< gaze highlight (controllers: xr_left_highlight / xr_right_highlight)
-    HighlightStyle highlight_style = HighlightStyle::Ring;
-    double mesh_period_m = 0.006; ///< grid spacing of the mesh highlight
-    HighlightBlend highlight_blend = HighlightBlend::Plain;
-    // Faint "blue glass" (user request 2026-11-15): the knob and its animation must stay easy to
-    // see. The shell is double-sided, so the eye looks through two layers: alpha a appears as
-    // about 1 - (1 - a)^2 (0.15 -> ~28 %, 0.22 -> ~39 %).
-    Rgba focus_color{0.55f, 0.80f, 1.0f, 0.15f};  ///< faint light blue
-    Rgba locked_color{0.70f, 0.90f, 1.0f, 0.22f}; ///< a little brighter and whiter than focus
+    HighlightBlend highlight_blend = HighlightBlend::Plain; ///< mesh / shell
+    HighlightLook look; ///< global highlight look (settings.json: flat keys highlight_style, focus_color, ...)
+    /// Own look per source instead of the global one (gaze, left, right controller).
+    bool gaze_highlight_own = false, xr_left_highlight_own = false, xr_right_highlight_own = false;
+    HighlightLook gaze_look, xr_left_look, xr_right_look;
+    /// Settings window only (not saved): whose look the Highlight page edits, 0 global, 1 gaze,
+    /// 2 left, 3 right controller.
+    int highlight_edit = 0;
     bool cross = true;
     Rgba cross_color{0.16f, 1.0f, 0.16f, 1.0f}; ///< gaze cross
     bool info_window = false; ///< label / value / lock countdown window (moves into VR)
@@ -212,6 +252,16 @@ struct Settings {
                xr_vive_click_up_right = HandButton::None, xr_vive_click_down_left = HandButton::None,
                xr_vive_click_down_right = HandButton::None;
 };
+
+/// The look of source `source` (0 gaze, 1 left, 2 right controller): its own or the global one.
+[[nodiscard]] inline const HighlightLook& source_look(const Settings& s, int source) {
+    switch (source) {
+    case 0: return s.gaze_highlight_own ? s.gaze_look : s.look;
+    case 1: return s.xr_left_highlight_own ? s.xr_left_look : s.look;
+    case 2: return s.xr_right_highlight_own ? s.xr_right_look : s.look;
+    default: return s.look;
+    }
+}
 
 /// Sets the encoder fields of `s` to the preset's values (and records the preset).
 void apply_encoder_preset(Settings& s, EncoderPreset preset);

@@ -144,8 +144,100 @@ Field stick(StickSettings Settings::* m) {
             }};
 }
 
+// --- Highlight look: one table of sub-fields, used flat at the top level (the global look, keys as
+// before 1.3.0: highlight_style, focus_color, ...) and as an object per source (gaze_look, ...).
+
+struct LookField {
+    const char* key;  ///< key inside a look object
+    const char* flat; ///< top-level key of the global look
+    std::function<ordered_json(const HighlightLook&)> get;
+    std::function<std::string(const ordered_json&, HighlightLook&)> set;
+};
+
+template <class T> LookField look_plain(const char* key, const char* flat, T HighlightLook::* m) {
+    return {key, flat, [m](const HighlightLook& l) { return ordered_json(l.*m); },
+            [m](const ordered_json& j, HighlightLook& l) -> std::string {
+                if (!j.is_number()) return "must be a number";
+                l.*m = j.get<T>();
+                return {};
+            }};
+}
+
+LookField look_color(const char* key, Rgba HighlightLook::* m) {
+    return {key, key,
+            [m](const HighlightLook& l) {
+                const Rgba& c = l.*m;
+                return ordered_json::array({c.r, c.g, c.b, c.a});
+            },
+            [m](const ordered_json& j, HighlightLook& l) -> std::string {
+                if (!j.is_array() || j.size() != 4) return "must be [r, g, b, a] with values 0..1";
+                for (const auto& v : j)
+                    if (!v.is_number()) return "must be [r, g, b, a] with values 0..1";
+                l.*m = {j[0].get<float>(), j[1].get<float>(), j[2].get<float>(), j[3].get<float>()};
+                return {};
+            }};
+}
+
+const std::vector<LookField>& look_fields() {
+    static const std::vector<LookField> f{
+        {"style", "highlight_style",
+         [](const HighlightLook& l) { return ordered_json(highlight_style_names()[static_cast<std::size_t>(l.style)]); },
+         [](const ordered_json& j, HighlightLook& l) -> std::string {
+             const auto& n = highlight_style_names();
+             for (std::size_t i = 0; i < n.size(); ++i)
+                 if (j.is_string() && j.get<std::string>() == n[i]) {
+                     l.style = static_cast<HighlightStyle>(i);
+                     return {};
+                 }
+             std::string all;
+             for (const char* x : n) all += std::string(all.empty() ? "" : ", ") + "\"" + x + "\"";
+             return "must be one of " + all;
+         }},
+        look_color("focus_color", &HighlightLook::focus_color),
+        look_color("locked_color", &HighlightLook::locked_color),
+        look_plain("ring_gap", "ring_gap", &HighlightLook::ring_gap),
+        look_plain("ring_gap_min_mm", "ring_gap_min_mm", &HighlightLook::ring_gap_min_mm),
+        look_plain("ring_width_mm", "ring_width_mm", &HighlightLook::ring_width_mm),
+        look_plain("ring_locked_width", "ring_locked_width", &HighlightLook::ring_locked_width),
+        look_plain("dither_cell_mm", "dither_cell_mm", &HighlightLook::dither_cell_mm),
+        look_plain("glow_luminance", "glow_luminance", &HighlightLook::glow_luminance),
+        look_plain("halo_dots", "halo_dots", &HighlightLook::halo_dots),
+        look_plain("light_size", "light_size", &HighlightLook::light_size),
+        look_plain("light_brightness", "light_brightness", &HighlightLook::light_brightness),
+        look_plain("mesh_period_m", "mesh_period_m", &HighlightLook::mesh_period_m),
+    };
+    return f;
+}
+
+/// One sub-field of the global look as a top-level key.
+Field flat_look(const LookField& lf) {
+    return {[&lf](const Settings& s) { return lf.get(s.look); },
+            [&lf](const ordered_json& j, Settings& s) { return lf.set(j, s.look); }};
+}
+
+/// A source's own look as an object {style, focus_color, ...}; missing keys keep their value.
+Field look_object(HighlightLook Settings::* m) {
+    return {[m](const Settings& s) {
+                ordered_json j;
+                for (const auto& lf : look_fields()) j[lf.key] = lf.get(s.*m);
+                return j;
+            },
+            [m](const ordered_json& j, Settings& s) -> std::string {
+                if (!j.is_object()) return "must be an object {style, focus_color, ...}";
+                for (const auto& [k, v] : j.items()) {
+                    if (k.starts_with("_")) continue;
+                    const auto& f = look_fields();
+                    const auto it = std::find_if(f.begin(), f.end(), [&](const LookField& lf) { return k == lf.key; });
+                    if (it == f.end()) return "unknown key \"" + k + "\"";
+                    if (auto err = it->set(v, s.*m); !err.empty()) return "\"" + k + "\" " + err;
+                }
+                return {};
+            }};
+}
+
 const std::vector<std::pair<const char*, Field>>& fields() {
-    static const std::vector<std::pair<const char*, Field>> f{
+    static const std::vector<std::pair<const char*, Field>> f = [] {
+    std::vector<std::pair<const char*, Field>> f{
         {"enabled", plain(&Settings::enabled)},
         {"mode", choice(&Settings::mode, {{TargetingMode::Always, "always"},
                                           {TargetingMode::PushToLock, "push_to_lock"}})},
@@ -179,14 +271,8 @@ const std::vector<std::pair<const char*, Field>>& fields() {
         {"axis_turn", axis(&Settings::axis_turn)},
         {"axis_turn2", axis(&Settings::axis_turn2)},
         {"highlight", plain(&Settings::highlight)},
-        {"highlight_style", choice(&Settings::highlight_style, {{HighlightStyle::Ring, "ring"},
-                                                                {HighlightStyle::Mesh, "mesh"},
-                                                                {HighlightStyle::Shell, "shell"}})},
-        {"mesh_period_m", plain(&Settings::mesh_period_m)},
         {"highlight_blend", choice(&Settings::highlight_blend, {{HighlightBlend::Glass, "glass"},
                                                                 {HighlightBlend::Plain, "plain"}})},
-        {"focus_color", color(&Settings::focus_color)},
-        {"locked_color", color(&Settings::locked_color)},
         {"cross", plain(&Settings::cross)},
         {"cross_color", color(&Settings::cross_color)},
         {"info_window", plain(&Settings::info_window)},
@@ -245,11 +331,30 @@ const std::vector<std::pair<const char*, Field>>& fields() {
         {"xr_vive_click_up_right", hand_button(&Settings::xr_vive_click_up_right)},
         {"xr_vive_click_down_left", hand_button(&Settings::xr_vive_click_down_left)},
         {"xr_vive_click_down_right", hand_button(&Settings::xr_vive_click_down_right)},
+        {"gaze_highlight_own", plain(&Settings::gaze_highlight_own)},
+        {"gaze_look", look_object(&Settings::gaze_look)},
+        {"xr_left_highlight_own", plain(&Settings::xr_left_highlight_own)},
+        {"xr_left_look", look_object(&Settings::xr_left_look)},
+        {"xr_right_highlight_own", plain(&Settings::xr_right_highlight_own)},
+        {"xr_right_look", look_object(&Settings::xr_right_look)},
     };
+    // The global look's keys right after "highlight_blend" (where highlight_style etc. always were).
+    auto at = std::find_if(f.begin(), f.end(), [](const auto& p) { return std::string_view(p.first) == "highlight_blend"; });
+    std::vector<std::pair<const char*, Field>> flat;
+    for (const auto& lf : look_fields()) flat.emplace_back(lf.flat, flat_look(lf));
+    f.insert(at + 1, flat.begin(), flat.end());
+    return f;
+    }();
     return f;
 }
 
 } // namespace
+
+const std::vector<const char*>& highlight_style_names() {
+    static const std::vector<const char*> n{"ring", "brackets", "dashed", "dither", "glow",
+                                            "halo", "spill",    "mesh",   "shell"};
+    return n;
+}
 
 void apply_encoder_preset(Settings& s, EncoderPreset preset) {
     const Settings d; // defaults = the "default" preset

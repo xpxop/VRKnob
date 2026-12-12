@@ -2,7 +2,7 @@
 
 > **Living document.** Claude updates the status sections whenever a step finishes, a test result comes in, or the plan changes, and tells the user each time. Working rules and build commands are in `CLAUDE.md`.
 
-## Status at a glance (last updated 2026-12-02, **version 1.2.0 released**: eye tracking, Vive wands, Index/WMR/HP buttons (untested))
+## Status at a glance (last updated 2026-12-12, **version 1.2.0 released**: eye tracking, Vive wands, Index/WMR/HP buttons (untested); highlight looks/styles built, sim test pending)
 
 | Step | What | State |
 | --- | --- | --- |
@@ -19,8 +19,9 @@
 
 **Next action:**
 0. **User:** GitHub Sponsors for `xpxop` waits for GitHub's approval; until then the README link and the Sponsor button lead nowhere. Optional: Ko-fi for people without a GitHub account.
-1. **Feedback:** Knobster mode (modes folder: the KnobXP docs say `C:\Users\<name>\KnobXP\modes\` on Windows, the user expected it in `Resources/plugins/KnobXP/`; README now names both, confirm with a Knobster owner) and Index / WMR / HP buttons are untested (marked in README/CHANGELOG); fix or confirm when users report.
-2. **Later:** M3 Step 2 tuning (§8 M3).
+1. **User: test the highlight styles** (status log 2026-12-12, steps 1–7): which styles stay, defaults for gap/width.
+2. **Feedback:** Knobster mode (modes folder: the KnobXP docs say `C:\Users\<name>\KnobXP\modes\` on Windows, the user expected it in `Resources/plugins/KnobXP/`; README now names both, confirm with a Knobster owner) and Index / WMR / HP buttons are untested (marked in README/CHANGELOG); fix or confirm when users report.
+3. **Later:** M3 Step 2 tuning (§8 M3).
 
 ### Status log
 - **2026-11-14:** Project laid out. MSFS put on hold, X-Plane first. The SDK docs (`XPSDK430/XPlane-Plugin-SDK.md`) and the C172 files were reviewed, and their findings are folded into this plan (§3, §4). Toolchain set up: clang/lld 20, ninja and xwin. clang 18 was rejected because the current MSVC STL needs clang ≥ 19.
@@ -1000,6 +1001,21 @@ Neither sim gives plugins eye gaze. An OpenXR API layer would read `XR_EXT_eye_g
 ```
 - **2026-12-02:** **Vive wands tested** (SteamVR): both trackpad modes work; the log shows circle steps, centre-click swaps, the swap ending with the grip release, d-pad clicks. User: circle mode is the better one → **default `circle`**, d-pad left = push_left, right = push_right. Button names made consistent in the UI and docs: push (btn 1), pull (btn 2), push_left (btn 3), push_right (btn 4) (settings window values, editor help, command descriptions, README, profiles/README).
 - **2026-12-02:** **Release v1.2.0** (user: "push version … make a release push everything to remote"; the push hold of earlier that day is lifted): eye tracking, Vive wands, Index/WMR/HP buttons (untested), swap, Knobster mode (untested). CHANGELOG 1.2.0, version bump, tag `v1.2.0`, GitHub release with both zips.
+- **2026-12-12:** **Highlight looks: ring size/width, per-source looks, new styles to test** (user: "go for implementation of everything … test them all in one round"; plan of the same day: ring width fixed in mm, gap relative to the control radius; one global look, the gaze and each controller can switch on an own look that starts as a copy of the global one).
+  - **SDK check:** the XPLMInstance API has no draw mode / lighting flag, so alpha blending and "glass lighting" stay out of reach (confirms 2026-11-15). The SDK documents custom light datarefs (`LIGHT_CUSTOM` billboards and `LIGHT_SPILL_CUSTOM`, 9 floats each), which X-Plane blends itself: the one route to real see-through / glow. OBJ details (`TEXTURE_LIT`, `GLOBAL_luminance`, light lines) are from the OBJ8 spec, not the SDK docs, so they're experiments.
+  - **Settings:** `HighlightLook` (style, colours, `ring_gap` 0.10 × radius, `ring_gap_min_mm` 2, `ring_width_mm` 1.5, `ring_locked_width` 2, `dither_cell_mm`, `glow_luminance`, `halo_dots`, `light_size`, `light_brightness`, `mesh_period_m`). Global look = the old flat keys (old files keep working); own looks `gaze_look` / `xr_left_look` / `xr_right_look` (objects) switched by `*_highlight_own`. `source_look(settings, source)`.
+  - **Settings window:** new tab **Highlight** (window 720 px wide for 10 tabs): gaze / left / right highlight on-off, mesh/shell blend, "Edit the look of" (global, gaze, left, right; not saved), own-look switch, then only the rows the chosen style uses (`SettingRow::shown`). The controller highlight switches moved there from the hand tabs.
+  - **Styles** (`core/highlight.{h,cpp}`, "facing": one shared object per look, turned to the eye, 67 sizes 6 mm–15 cm in 5 % steps × focus/locked): `ring`, `brackets` (4 arcs, 40 %), `dashed` (12 dashes), `dither` (ring with an alpha-tested checkerboard texture, one object per colour), `glow` (black base `TEXTURE` + `TEXTURE_LIT` full-alpha palette, optional `GLOBAL_luminance`), `halo` (`LIGHT_CUSTOM` dots around the ring, or one at the centre; texture `halo.png`), `spill` (`LIGHT_SPILL_CUSTOM` spot 2r + 2 cm in front, aimed at the control). Lights name `vrknob/overlay/light`, a float-array dataref that passes X-Plane's values through (registered before any object loads). `mesh` / `shell` unchanged.
+  - **Plugin:** sources with equal looks share objects ("slots", palette cells per slot); the log line `overlay objects loaded: … (highlight style gaze …, left …, right …; N look(s) …)`. `make_obj8_variants` now shares equal vertices (ring object 820 KB for 67 sizes).
+  - Tests: 146 pass (looks round trip, own-look copy, page visibility/height, sizes, arc coverage, every style parses back without warnings and without exponent notation). `./build.sh all` clean.
+  - **To test in the sim (C172, by day and at night, VR):**
+    1. Copy `dist/VRKnob/`. Log: `overlay objects loaded: N of N` and no `I/OBJ` / `E/OBJ` lines about `generated/ctl/look*.obj` (an unknown OBJ directive shows there).
+    2. Settings > Highlight > Style: step through ring, brackets, dashed, dither, glow, halo, spill (each rebuilds in about a second); look at the heading bug and the baro knob, lock one with the encoder (locked look).
+    3. Ring: change Ring gap / gap min / width / locked width.
+    4. Glow: does the sun still light it? Try Glow luminance 0 / 500 / 2000.
+    5. Halo / spill: visible at all by day / night? Calibrate Light size (billboard size is not in metres) and brightness; halo lights 1 vs 8.
+    6. Edit the look of > left controller > Own look on, pick another style: the left controller's highlight differs from the gaze.
+    7. Report per style: works / doesn't / how it looks; send `Log.txt`.
 - **Lock state machine:**
   - `IDLE`: highlight the current candidate.
   - First tick or press: lock and pass the input through.

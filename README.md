@@ -104,7 +104,8 @@ knob of a concentric pair (outer ↔ inner).
   with the tip of the controller instead of pointing at it.
 - **Settings > Left hand / Right hand:** the button mapping (by role: upper / lower button, stick
   click, trigger; the window shows the detected controller's button names), what each stick direction
-  turns, and its response (invert, deadzone, speed, expo), the highlight, and the laser colour.
+  turns, and its response (invert, deadzone, speed, expo), and the laser colour. The controllers'
+  highlights are on the **Highlight** tab.
 - Tested with Meta Touch controllers through Virtual Desktop (which reports Quest controllers as Touch)
   and HTC Vive wands through SteamVR. **Untested:** Valve Index, WMR and HP Reverb G2 (their buttons
   follow the OpenXR specification; reports welcome). Other controllers (Vive Cosmos/Focus, Pico, …) work through
@@ -126,8 +127,9 @@ direction when the headset has no eye tracking or loses your eyes for longer tha
 - The gaze cross then follows your eyes; switch it off (**Settings > Display > Gaze cross**) if it
   distracts you. The highlight shows what you look at.
 
-Everything else is in the **Plugins > VRKnob** menu and the settings window: highlight colours and
-size, lock timeout, gaze cone, encoder acceleration, joystick axis instead of an encoder.
+Everything else is in the **Plugins > VRKnob** menu and the settings window: the highlight (tab
+**Highlight**: style, colours, ring size and width; one global look, or an own look for the gaze and
+each controller), lock timeout, gaze cone, encoder acceleration, joystick axis instead of an encoder.
 
 ### Knobster (Sim Innovations)
 

@@ -279,15 +279,46 @@ positive = cw, negative = ccw. Like encoder clicks, the steps lock the looked-at
 
 ### Highlight
 
+One **global look** (the flat keys below) is used by the gaze and both controllers. The gaze and each
+controller can have an **own look** instead (`gaze_highlight_own` + `gaze_look`, `xr_left_highlight_own`
++ `xr_left_look`, `xr_right_highlight_own` + `xr_right_look`): an object with the same keys, where
+`style` stands for `highlight_style`. In the settings window (tab **Highlight**, "Edit the look of"),
+switching an own look on starts it as a copy of the global look.
+
 | key | default | meaning |
 | --- | --- | --- |
-| `highlight` | true | highlight the focused / locked control |
-| `highlight_style` | `"ring"` | `"ring"`: thin ring around the control, facing you (locked = thicker, brighter). `"mesh"`: see-through grid over the control that follows its animation. `"shell"`: solid shell that follows its animation |
-| `focus_color`, `locked_color` | light blue | `[r, g, b, a]`; X-Plane 12 draws plugin objects opaque, so `a` has no see-through effect (the mesh uses only r, g, b) |
+| `highlight` | true | gaze highlight on/off (controllers: `xr_left_highlight`, `xr_right_highlight`, default off) |
+| `highlight_style` | `"ring"` | see the styles below |
+| `focus_color`, `locked_color` | light blue | `[r, g, b, a]`; X-Plane 12 draws plugin objects opaque, so `a` only darkens (mesh, dither, glow, halo and spill use only r, g, b) |
+| `ring_gap` | 0.10 | space between control and ring as a fraction of the control's radius |
+| `ring_gap_min_mm` | 2.0 | ... but at least this many millimetres |
+| `ring_width_mm` | 1.5 | line width in millimetres, the same for every control |
+| `ring_locked_width` | 2.0 | the locked ring is this many times wider |
+| `dither_cell_mm` | 0.8 | dither: checkerboard cell size |
+| `glow_luminance` | 0 | glow: brightness in nits (`GLOBAL_luminance`); 0 = X-Plane's default |
+| `halo_dots` | 8 | halo: lights around the control; 1 = one glow on its centre |
+| `light_size` | 1.0 | halo / spill: size factor (halo lights) or reach factor (spill light) |
+| `light_brightness` | 1.0 | halo / spill: brightness (alpha) of the lights |
 | `mesh_period_m` | 0.006 | grid spacing of the mesh highlight in metres |
-| `highlight_blend` | `"plain"` | `"glass"` adds BLEND_GLASS; has no effect for plugin objects in X-Plane 12 (experiments only) |
+| `highlight_blend` | `"plain"` | mesh / shell: `"glass"` adds BLEND_GLASS; has no effect for plugin objects in X-Plane 12 (experiments only) |
 
-Change the style, then **Reload settings and profile**.
+Styles (`ring` to `spill` are drawn around the control and turned towards you; `halo`, `spill` and
+`glow` are **experiments**: tell us how they look by day and by night):
+
+| style | look |
+| --- | --- |
+| `"ring"` | thin ring (locked = wider) |
+| `"brackets"` | the ring's four corners only |
+| `"dashed"` | dashed ring |
+| `"dither"` | ring as a fine checkerboard (see-through at a distance; widen it with `ring_width_mm`) |
+| `"glow"` | self-lit ring: not lit by the sun, glows at night |
+| `"halo"` | soft glowing light dots around the control (X-Plane blends lights) |
+| `"spill"` | a small light that shines on the control |
+| `"mesh"` | see-through grid over the control that follows its animation |
+| `"shell"` | solid shell that follows its animation |
+
+Change the style in the settings window (applies within a second), or in the file, then **Reload
+settings and profile**.
 
 ### Encoders
 

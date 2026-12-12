@@ -21,6 +21,7 @@ add_library(vrknob_core STATIC
     src/aircraft.cpp
     src/frames.cpp
     src/obj_writer.cpp
+    src/highlight.cpp
     src/raycast.cpp
     src/cockpit.cpp
     src/resolver.cpp

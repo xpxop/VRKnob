@@ -2,6 +2,7 @@
 // Copyright (c) 2026 xpxop
 
 #include "vrknob/obj8.h"
+#include "vrknob/highlight.h"
 #include "vrknob/obj_writer.h"
 
 #include <doctest/doctest.h>
@@ -18,7 +19,7 @@ TEST_CASE("generated OBJ8 parses back with our own parser") {
     Obj8 obj;
     auto err = parse_obj8(text, obj);
     REQUIRE_MESSAGE(!err, (err ? err->message : ""));
-    CHECK(obj.vertices.size() == 30);
+    CHECK(obj.vertices.size() == 20); // corners shared within each quad
     CHECK(obj.indices.size() == 30);
     REQUIRE(obj.batches.size() == 1);
     CHECK(obj.batches[0].count == 30);
@@ -90,21 +91,77 @@ TEST_CASE("palette cells and cross sizes") {
     CHECK(arm(0) == doctest::Approx(arm(CrossSizes::kCount - 1)));
 }
 
-TEST_CASE("highlight ring: sizes cover the control, locked is thicker") {
-    for (int k = 0; k < RingSizes::kCount; ++k) CHECK(RingSizes::size(RingSizes::radius(k)) == k);
-    CHECK(RingSizes::size(0.001) == 0);
-    CHECK(RingSizes::size(5.0) == RingSizes::kCount - 1);
-    // Rounded up: the chosen ring is never smaller than asked for (within range).
-    for (double r : {0.007, 0.0123, 0.031, 0.09}) CHECK(RingSizes::radius(RingSizes::size(r)) >= r - 1e-12);
-    const auto v = RingSizes::make(palette_uv(1), palette_uv(2));
-    REQUIRE(v.size() == static_cast<std::size_t>(2 * RingSizes::kCount));
-    auto outer = [](const ObjVariant& x) {
-        double m = 0;
-        for (const auto& t : x.tris) m = std::max({m, length(t.a), length(t.b), length(t.c)});
-        return m;
-    };
-    CHECK(outer(v[1]) > outer(v[0])); // locked ring wider
+TEST_CASE("facing highlight: sizes cover the control, gap and width from the look") {
+    for (int k = 0; k < FacingSizes::kCount; ++k) CHECK(FacingSizes::size(FacingSizes::radius(k)) == k);
+    CHECK(FacingSizes::size(0.001) == 0);
+    CHECK(FacingSizes::size(5.0) == FacingSizes::kCount - 1);
+    CHECK(FacingSizes::radius(FacingSizes::kCount - 1) > 0.14);
+    for (double r : {0.007, 0.0123, 0.031, 0.09}) CHECK(FacingSizes::radius(FacingSizes::size(r)) >= r - 1e-12);
+
+    HighlightLook look;
+    look.ring_gap = 0.2, look.ring_gap_min_mm = 3;
+    CHECK(ring_radius(look, 0.05) == doctest::Approx(0.06));  // 20 % of 5 cm
+    CHECK(ring_radius(look, 0.005) == doctest::Approx(0.008)); // at least 3 mm
+    const int v = facing_variant(look, 0.05, false);
+    CHECK(v % 2 == 0);
+    CHECK(facing_variant(look, 0.05, true) == v + 1);
+    CHECK(FacingSizes::radius(v / 2) >= 0.06);
+    CHECK(FacingSizes::radius(v / 2) < 0.06 * FacingSizes::kStep + 1e-9);
+
     CHECK(make_ring(0.01, 0.012, 48).size() == 96);
+    // Arcs: brackets cover 40 % of the circle, dashes half of it; dither every other cell.
+    auto area = [](const std::vector<Triangle>& t) {
+        double a = 0;
+        for (const auto& x : t) a += length(cross(x.b - x.a, x.c - x.a)) / 2;
+        return a;
+    };
+    const double ring = area(make_ring(0.02, 0.022, 64));
+    CHECK(area(make_arcs(0.02, 0.022, 4, 0.4, 45)) == doctest::Approx(0.4 * ring).epsilon(0.02));
+    CHECK(area(make_arcs(0.02, 0.022, 12, 0.5, 0)) == doctest::Approx(0.5 * ring).epsilon(0.02));
+    CHECK(dither_png({1, 0, 0, 1}).size() > 57);
+}
+
+TEST_CASE("facing highlight objects: every style writes a parseable OBJ") {
+    for (std::size_t st = 0; st < highlight_style_names().size(); ++st) {
+        HighlightLook look;
+        look.style = static_cast<HighlightStyle>(st);
+        if (!is_facing(look.style)) continue;
+        look.ring_width_mm = 1.5;
+        look.glow_luminance = 800;
+        FacingFiles files;
+        files.dither = "dither_focus.png";
+        const std::string text = make_facing_object(look, palette_uv(1), palette_uv(2), files,
+                                                    "vrknob/overlay/variant", "vrknob/overlay/light");
+        CAPTURE(highlight_style_names()[st]);
+        CHECK(text.starts_with("I\n800\nOBJ"));
+        CHECK(text.find("e-") == std::string::npos); // no exponent notation
+        CHECK(text.find("e+") == std::string::npos);
+        // One variant block per size and lock state.
+        std::size_t blocks = 0;
+        for (std::size_t p = text.find("ANIM_begin"); p != std::string::npos; p = text.find("ANIM_begin", p + 1)) ++blocks;
+        CHECK(blocks == static_cast<std::size_t>(2 * FacingSizes::kCount));
+        Obj8 obj;
+        const auto err = parse_obj8(text, obj);
+        REQUIRE_MESSAGE(!err, (err ? err->message : ""));
+        CHECK_MESSAGE(obj.warnings.empty(), (obj.warnings.empty() ? "" : obj.warnings[0]));
+        if (is_light(look.style)) {
+            CHECK(text.find(look.style == HighlightStyle::Halo ? "LIGHT_CUSTOM" : "LIGHT_SPILL_CUSTOM") != std::string::npos);
+            CHECK(text.find(" vrknob/overlay/light\n") != std::string::npos);
+        } else {
+            CHECK_FALSE(obj.vertices.empty());
+        }
+        CHECK(text.size() < 2'000'000); // loads in one frame
+        if (look.style == HighlightStyle::Dither) {
+            CHECK(text.find("TEXTURE dither_focus.png\n") != std::string::npos);
+            CHECK(text.find("ATTR_no_blend 0.5\n") != std::string::npos);
+        }
+        if (look.style == HighlightStyle::Glow) {
+            CHECK(text.find("TEXTURE black.png\nTEXTURE_LIT palette_lit.png\nGLOBAL_luminance 800\n") != std::string::npos);
+        }
+    }
+    // Shared vertices: a ring's corners are written once.
+    const std::string ring = make_obj8_variants({{make_ring(0.01, 0.012, 48), palette_uv(1)}}, "p.png", "");
+    CHECK(ring.find("POINT_COUNTS 96 0 0 288") != std::string::npos);
 }
 
 TEST_CASE("mesh highlight: grid texture and per-triangle grid UVs") {

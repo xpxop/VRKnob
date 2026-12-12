@@ -21,7 +21,10 @@ TEST_CASE("settings: round trip, partial files and errors") {
     a.mode = TargetingMode::PushToLock;
     a.lock_timeout_s = 2.25;
     a.concentric_primary = ConcentricPrimary::Gazed;
-    a.focus_color = {0.1f, 0.2f, 0.3f, 0.4f};
+    a.look.focus_color = {0.1f, 0.2f, 0.3f, 0.4f};
+    a.xr_left_highlight_own = true;
+    a.xr_left_look.style = HighlightStyle::Halo;
+    a.xr_left_look.ring_width_mm = 2.5;
     a.moving_parts_occlude = true;
     const std::string text = settings_json(a);
     CHECK(text.find("\"mode\": \"push_to_lock\"") != std::string::npos);
@@ -33,15 +36,27 @@ TEST_CASE("settings: round trip, partial files and errors") {
     CHECK(b.mode == TargetingMode::PushToLock);
     CHECK(b.lock_timeout_s == doctest::Approx(2.25));
     CHECK(b.concentric_primary == ConcentricPrimary::Gazed);
-    CHECK(b.focus_color.b == doctest::Approx(0.3f));
-    CHECK(b.moving_parts_occlude);
+    CHECK(b.look.focus_color.b == doctest::Approx(0.3f));
+    CHECK(b.xr_left_highlight_own);
+    CHECK(b.xr_left_look.style == HighlightStyle::Halo);
+    CHECK(b.xr_left_look.ring_width_mm == doctest::Approx(2.5));
+    CHECK(&source_look(b, 1) == &b.xr_left_look);
+    CHECK(&source_look(b, 0) == &b.look);
+        CHECK(b.moving_parts_occlude);
     Settings h;
     w.clear();
     REQUIRE(parse_settings(R"({ "highlight_style": "mesh", "mesh_period_m": 0.004 })", h, w));
     CHECK(w.empty());
-    CHECK(h.highlight_style == HighlightStyle::Mesh);
-    CHECK(h.mesh_period_m == doctest::Approx(0.004));
-    CHECK(Settings{}.highlight_style == HighlightStyle::Ring);
+    CHECK(h.look.style == HighlightStyle::Mesh);
+    CHECK(h.look.mesh_period_m == doctest::Approx(0.004));
+    CHECK(Settings{}.look.style == HighlightStyle::Ring);
+    // A source's own look: an object; missing keys keep their value, unknown keys are reported.
+    w.clear();
+    REQUIRE(parse_settings(R"({ "gaze_highlight_own": true, "gaze_look": { "style": "glow", "glow_luminance": 800,
+                                "bogus": 1 } })", h, w));
+    CHECK(h.gaze_highlight_own);
+    CHECK(h.gaze_look.style == HighlightStyle::Glow);
+    CHECK(w.size() == 1);
 
     Settings c;
     w.clear();

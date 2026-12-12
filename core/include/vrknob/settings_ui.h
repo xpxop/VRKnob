@@ -30,6 +30,9 @@ struct SettingRow {
     std::vector<std::string> choices;   ///< Choice: names as in settings.json
     std::string command;                ///< Command: X-Plane command the button runs
     bool rebuild = false; ///< the cockpit / overlay objects must be rebuilt to apply a change
+    /// Shown on its page only while this returns true (empty: always); e.g. the look rows of the
+    /// look being edited, the rows the chosen highlight style uses.
+    std::function<bool(const Settings&)> shown;
 
     std::function<double(const Settings&)> get;     ///< Number / Bool (0/1) / Choice (index)
     std::function<void(Settings&, double)> set;
@@ -75,7 +78,7 @@ struct UiItem {
     }
 };
 
-inline constexpr int kSettingsWidth = 640;
+inline constexpr int kSettingsWidth = 720;
 inline constexpr int kSettingsRowHeight = 26;
 
 /// What the window knows beyond the settings: each hand's controller (XrControllerKind, 0 = none),
@@ -88,7 +91,7 @@ struct SettingsContext {
 std::vector<UiItem> settings_page(const Settings& s, int group, int hover_row, const SettingsContext& ctx = {});
 /// A row's label with the detected controller's button name where it applies.
 std::string row_label(const SettingRow& row, const SettingsContext& ctx);
-/// Window height that fits the longest page.
+/// Window height that fits the longest page (with the most rows shown).
 int settings_window_height();
 /// Index of the clickable item at (x, y), -1 if none.
 int hit_item(const std::vector<UiItem>& items, int x, int y);

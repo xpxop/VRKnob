@@ -18,6 +18,7 @@
 #include "vrknob/eye_gaze.h"
 #include "vrknob/frames.h"
 #include "vrknob/lock.h"
+#include "vrknob/highlight.h"
 #include "vrknob/obj_writer.h"
 #include "vrknob/paths.h"
 #include "vrknob/profile.h"
@@ -61,14 +62,25 @@ namespace fs = std::filesystem;
 
 /// Instance dataref selecting the variant of an overlay object (cross size, highlight colour).
 constexpr const char* kVariantRef = "vrknob/overlay/variant";
-// Palette cells: gaze cross, highlight focus/locked, left and right controller (cross + laser).
-constexpr std::size_t kCrossCell = 0, kFocusCell = 1, kLockedCell = 2, kLeftCell = 3, kRightCell = 4;
+/// Float-array dataref named by the halo / spill lights of the facing highlights. X-Plane fills the
+/// array with the light's parameters from the OBJ before it reads it; VRKnob leaves them unchanged.
+constexpr const char* kLightRef = "vrknob/overlay/light";
+// Palette cells: gaze cross, left and right controller (cross + laser), then the focus/locked
+// colours of each highlight look (slot_cell).
+constexpr std::size_t kCrossCell = 0, kLeftCell = 3, kRightCell = 4;
+constexpr std::size_t slot_cell(std::size_t slot, bool locked) {
+    return (slot == 0 ? 1 : 3 + 2 * slot) + (locked ? 1 : 0); // 1,2 | 5,6 | 7,8
+}
 constexpr float kFocusVariant = 0.0f, kLockedVariant = 1.0f;          // highlight colours
 constexpr int kObjectsLoadedPerFrame = 12;
 constexpr float kStatsInterval = 30.0f;
 constexpr int kInfoWidth = 460, kInfoHeight = 190; // state, editing, label, 2 turn + 4 button lines
 
 float variant_read(void*) { return 0.0f; }
+int light_read(void*, float* values, int offset, int max) {
+    if (!values) return 9;
+    return std::clamp(9 - offset, 0, max); // the OBJ's values, unchanged
+}
 
 /// Reads one dataref value (scalar or array element) on the main thread; 0 if missing.
 double read_dataref(const DataRef& d) {
@@ -138,10 +150,17 @@ struct Prepared {
     std::shared_ptr<const AircraftModel> model;
     std::shared_ptr<Cockpit> cockpit;
     std::string dir_rel;                  ///< relative to the X-Plane folder
-    std::vector<std::array<std::string, 2>> highlight_files; ///< per control: focus, locked ("" = same)
+    /// One per distinct highlight look of the three sources (gaze, left, right).
+    struct Slot {
+        HighlightLook look;
+        std::string facing_file; ///< facing styles: one shared object
+        std::string facing_locked_file; ///< dither: the locked colour's object ("" = facing_file)
+        std::vector<std::array<std::string, 2>> control_files; ///< mesh / shell: per control: focus, locked ("" = same)
+    };
+    std::vector<Slot> slots;
+    std::array<int, 3> slot_of{}; ///< per source: index into slots
     std::array<std::string, 3> cross_files; ///< per source (gaze, left, right)
     std::array<std::string, 3> laser_files; ///< per source ("" for the gaze)
-    std::string ring_file;                  ///< ring style only
     std::string error;
     std::vector<std::string> profile_messages; ///< profile file status + parse warnings
     std::string profile_name;                  ///< loaded profile file ("" = none)
@@ -206,9 +225,30 @@ Prepared prepare(int generation, std::shared_ptr<const AircraftModel> model,
         f.write(static_cast<const char*>(data), static_cast<std::streamsize>(size));
         return f.good();
     };
-    const auto png = palette_png({settings.cross_color, settings.focus_color, settings.locked_color,
-                                  settings.xr_left_color, settings.xr_right_color});
-    bool ok = write("palette.png", png.data(), png.size());
+    // Highlight looks: sources with the same look share their objects.
+    for (int i = 0; i < 3; ++i) {
+        const HighlightLook& look = source_look(settings, i);
+        auto it = std::find_if(p.slots.begin(), p.slots.end(), [&](const auto& sl) { return sl.look == look; });
+        if (it == p.slots.end()) {
+            p.slots.push_back(Prepared::Slot{look, {}, {}, {}});
+            it = p.slots.end() - 1;
+        }
+        p.slot_of[static_cast<std::size_t>(i)] = static_cast<int>(it - p.slots.begin());
+    }
+    std::vector<Rgba> colors(9, Rgba{0, 0, 0, 1});
+    colors[kCrossCell] = settings.cross_color;
+    colors[kLeftCell] = settings.xr_left_color;
+    colors[kRightCell] = settings.xr_right_color;
+    for (std::size_t k = 0; k < p.slots.size(); ++k) {
+        colors[slot_cell(k, false)] = p.slots[k].look.focus_color;
+        colors[slot_cell(k, true)] = p.slots[k].look.locked_color;
+    }
+    const auto png = palette_png(colors);
+    std::vector<Rgba> opaque = colors;
+    for (Rgba& c : opaque) c.a = 1;
+    const auto lit_png = palette_png(opaque), black = black_png(), halo = halo_png();
+    bool ok = write("palette.png", png.data(), png.size()) && write("palette_lit.png", lit_png.data(), lit_png.size()) &&
+              write("black.png", black.data(), black.size()) && write("halo.png", halo.data(), halo.size());
     static constexpr std::array<std::size_t, 3> cells{kCrossCell, kLeftCell, kRightCell};
     static constexpr std::array<const char*, 3> names{"", "_left", "_right"};
     for (std::size_t i = 0; i < 3 && ok; ++i) {
@@ -221,38 +261,55 @@ Prepared prepare(int generation, std::shared_ptr<const AircraftModel> model,
         ok = write(p.laser_files[i], laser.data(), laser.size());
     }
 
-    // Highlights. Shell and mesh copy each part's animation chain, so X-Plane moves/hides them with
-    // the original; the ring is one shared object placed every frame.
-    p.highlight_files.resize(cp->controls.size());
+    // Highlights. Facing styles: one shared object per look, placed every frame. Shell and mesh copy
+    // each part's animation chain, so X-Plane moves/hides them with the original.
     const std::string glass = settings.highlight_blend == HighlightBlend::Glass ? kGlassHeader : "";
-    if (settings.highlight_style == HighlightStyle::Ring) {
-        const std::string ring = make_obj8_variants(
-            RingSizes::make(palette_uv(kFocusCell), palette_uv(kLockedCell)), "palette.png", kVariantRef);
-        ok = ok && write("ring.obj", ring.data(), ring.size());
-        p.ring_file = "ring.obj";
-    } else if (settings.highlight_style == HighlightStyle::Mesh) {
-        const auto focus_png = mesh_png(settings.focus_color), locked_png = mesh_png(settings.locked_color);
-        ok = ok && write("mesh_focus.png", focus_png.data(), focus_png.size()) &&
-             write("mesh_locked.png", locked_png.data(), locked_png.size());
-        const ObjStyle mesh{glass, "ATTR_no_blend 0.5\n", settings.mesh_period_m};
-        for (std::size_t i = 0; i < cp->controls.size() && ok; ++i) {
-            const auto groups = highlight_groups(*cp, *model, i, 1.1, 0.002);
-            if (groups.empty()) continue;
-            const std::string f = make_obj8_animated(groups, {UV{}}, "mesh_focus.png", "", mesh);
-            const std::string l = make_obj8_animated(groups, {UV{}}, "mesh_locked.png", "", mesh);
-            const std::string fn = std::format("c{}.obj", i), ln = std::format("c{}L.obj", i);
-            ok = write(fn, f.data(), f.size()) && write(ln, l.data(), l.size());
-            p.highlight_files[i] = {fn, ln};
+    for (std::size_t k = 0; k < p.slots.size() && ok; ++k) {
+        auto& sl = p.slots[k];
+        const UV focus = palette_uv(slot_cell(k, false)), locked = palette_uv(slot_cell(k, true));
+        if (is_facing(sl.look.style)) {
+            FacingFiles files;
+            if (sl.look.style == HighlightStyle::Dither) { // the colour is in the texture: one object per colour
+                files.dither = std::format("look{}_dither_focus.png", k);
+                const auto fp = dither_png(sl.look.focus_color), lp = dither_png(sl.look.locked_color);
+                const std::string lname = std::format("look{}_dither_locked.png", k);
+                ok = write(files.dither, fp.data(), fp.size()) && write(lname, lp.data(), lp.size());
+                FacingFiles lfiles = files;
+                lfiles.dither = lname;
+                const std::string text = make_facing_object(sl.look, focus, locked, lfiles, kVariantRef, kLightRef);
+                sl.facing_locked_file = std::format("look{}L.obj", k);
+                ok = ok && write(sl.facing_locked_file, text.data(), text.size());
+            }
+            const std::string text = make_facing_object(sl.look, focus, locked, files, kVariantRef, kLightRef);
+            sl.facing_file = std::format("look{}.obj", k);
+            ok = ok && write(sl.facing_file, text.data(), text.size());
+            continue;
         }
-    } else {
-        for (std::size_t i = 0; i < cp->controls.size() && ok; ++i) {
-            const auto groups = highlight_groups(*cp, *model, i, 1.1, 0.002);
-            if (groups.empty()) continue;
-            const std::string text = make_obj8_animated(groups, {palette_uv(kFocusCell), palette_uv(kLockedCell)},
-                                                        "palette.png", kVariantRef, ObjStyle{glass, {}, 0});
-            const std::string name = std::format("c{}.obj", i);
-            ok = write(name, text.data(), text.size());
-            p.highlight_files[i] = {name, ""};
+        sl.control_files.resize(cp->controls.size());
+        if (sl.look.style == HighlightStyle::Mesh) {
+            const auto focus_png = mesh_png(sl.look.focus_color), locked_png = mesh_png(sl.look.locked_color);
+            const std::string fp = std::format("look{}_mesh_focus.png", k), lp = std::format("look{}_mesh_locked.png", k);
+            ok = write(fp, focus_png.data(), focus_png.size()) && write(lp, locked_png.data(), locked_png.size());
+            const ObjStyle mesh{glass, "ATTR_no_blend 0.5\n", sl.look.mesh_period_m};
+            for (std::size_t i = 0; i < cp->controls.size() && ok; ++i) {
+                const auto groups = highlight_groups(*cp, *model, i, 1.1, 0.002);
+                if (groups.empty()) continue;
+                const std::string f = make_obj8_animated(groups, {UV{}}, fp, "", mesh);
+                const std::string l = make_obj8_animated(groups, {UV{}}, lp, "", mesh);
+                const std::string fn = std::format("look{}_c{}.obj", k, i), ln = std::format("look{}_c{}L.obj", k, i);
+                ok = write(fn, f.data(), f.size()) && write(ln, l.data(), l.size());
+                sl.control_files[i] = {fn, ln};
+            }
+        } else {
+            for (std::size_t i = 0; i < cp->controls.size() && ok; ++i) {
+                const auto groups = highlight_groups(*cp, *model, i, 1.1, 0.002);
+                if (groups.empty()) continue;
+                const std::string text =
+                    make_obj8_animated(groups, {focus, locked}, "palette.png", kVariantRef, ObjStyle{glass, {}, 0});
+                const std::string name = std::format("look{}_c{}.obj", k, i);
+                ok = write(name, text.data(), text.size());
+                sl.control_files[i] = {name, ""};
+            }
         }
     }
     if (!ok) p.error = "cannot write overlay files to " + dir.string();
@@ -375,10 +432,16 @@ struct Controller::Impl {
     int dyn_missing = 0;
     double stat_dyn_sum_us = 0;
     std::string dir_rel;
-    std::vector<std::array<std::string, 2>> highlight_files;
-    std::vector<std::array<XPLMObjectRef, 2>> highlight_objs; ///< focus, locked (nullptr = use focus)
-    std::string ring_file;
-    XPLMObjectRef ring_obj = nullptr;
+    /// Highlight objects per look (Prepared::Slot); load_list points into them, so they are
+    /// filled once per build.
+    struct SlotObjs {
+        HighlightLook look;
+        XPLMObjectRef facing = nullptr, facing_locked = nullptr; ///< facing_locked: dither only
+        std::vector<std::array<XPLMObjectRef, 2>> objs; ///< per control: focus, locked (nullptr = use focus)
+    };
+    std::vector<SlotObjs> slots;
+    std::array<int, 3> slot_of{};
+    XPLMDataRef light_ref = nullptr;
     std::vector<std::pair<std::string, XPLMObjectRef*>> load_list; ///< file -> where to store it
     std::size_t load_cursor = 0; ///< next entry of load_list
     bool objects_loaded = false;
@@ -506,6 +569,11 @@ Controller::Impl::Impl(XPLMMenuID m) : menu(m) {
                                            variant_read, nullptr, nullptr, nullptr, nullptr,
                                            nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
                                            nullptr);
+    // Before any object loads: the facing highlights' lights name it.
+    light_ref = XPLMRegisterDataAccessor(kLightRef, xplmType_FloatArray, 0, nullptr, nullptr, // int
+                                         nullptr, nullptr, nullptr, nullptr,                   // float, double
+                                         nullptr, nullptr, light_read, nullptr,                // int[], float[]
+                                         nullptr, nullptr, nullptr, nullptr);                  // byte[], refcons
     for (int i = 0; i < 4; ++i) {
         static constexpr const char* names[] = {"vrknob/status/ready", "vrknob/status/focus",
                                                 "vrknob/status/locked", "vrknob/status/lock_remaining"};
@@ -642,6 +710,7 @@ Controller::Impl::~Impl() {
     if (pre_loop) XPLMDestroyFlightLoop(pre_loop);
     if (post_loop) XPLMDestroyFlightLoop(post_loop);
     if (variant_ref) XPLMUnregisterDataAccessor(variant_ref);
+    if (light_ref) XPLMUnregisterDataAccessor(light_ref);
     for (auto* r : status_refs)
         if (r) XPLMUnregisterDataAccessor(r);
     if (window) XPLMDestroyWindow(window);
@@ -660,7 +729,7 @@ void Controller::Impl::destroy_instances() {
             if (*i) XPLMDestroyInstance(*i);
             *i = nullptr;
         }
-        s.hl_obj = nullptr;
+        s.hl_obj = s.ring_obj = nullptr;
         s.hl_control = s.ring_control = -1;
     }
 }
@@ -672,11 +741,15 @@ void Controller::Impl::clear_aircraft() {
         s.logged_lock = -1;
     }
     destroy_instances();
-    for (auto& pair : highlight_objs)
-        for (auto& o : pair)
-            if (o) XPLMUnloadObject(o);
-    highlight_objs.clear();
-    for (XPLMObjectRef* o : {&ring_obj, &src[0].cross_obj, &src[1].cross_obj, &src[2].cross_obj, &src[1].laser_obj,
+    for (auto& sl : slots) {
+        for (auto& pair : sl.objs)
+            for (auto& o : pair)
+                if (o) XPLMUnloadObject(o);
+        if (sl.facing) XPLMUnloadObject(sl.facing);
+        if (sl.facing_locked) XPLMUnloadObject(sl.facing_locked);
+    }
+    slots.clear();
+    for (XPLMObjectRef* o : {&src[0].cross_obj, &src[1].cross_obj, &src[2].cross_obj, &src[1].laser_obj,
                              &src[2].laser_obj}) {
         if (*o) XPLMUnloadObject(*o);
         *o = nullptr;
@@ -691,7 +764,6 @@ void Controller::Impl::clear_aircraft() {
     }
     cockpit.reset();
     model.reset();
-    highlight_files.clear();
     load_cursor = 0;
     objects_loaded = false;
 }
@@ -769,19 +841,28 @@ void Controller::Impl::finish_prepare() {
         edit_after_build.clear();
     }
     dir_rel = p.dir_rel;
-    highlight_files = std::move(p.highlight_files);
-    highlight_objs.assign(highlight_files.size(), {nullptr, nullptr});
-    ring_file = p.error.empty() ? p.ring_file : std::string{};
+    slots.clear();
+    slots.resize(p.slots.size());
+    slot_of = p.slot_of;
     load_list.clear();
     if (p.error.empty())
         for (std::size_t i = 0; i < src.size(); ++i) {
             if (!p.cross_files[i].empty()) load_list.emplace_back(p.cross_files[i], &src[i].cross_obj);
             if (!p.laser_files[i].empty()) load_list.emplace_back(p.laser_files[i], &src[i].laser_obj);
         }
-    if (!ring_file.empty()) load_list.emplace_back(ring_file, &ring_obj);
-    for (std::size_t i = 0; i < highlight_files.size(); ++i)
-        for (std::size_t k = 0; k < 2; ++k)
-            if (!highlight_files[i][k].empty()) load_list.emplace_back(highlight_files[i][k], &highlight_objs[i][k]);
+    for (std::size_t k = 0; k < p.slots.size(); ++k) {
+        SlotObjs& so = slots[k];
+        so.look = p.slots[k].look;
+        if (!p.error.empty()) continue;
+        if (!p.slots[k].facing_file.empty()) load_list.emplace_back(p.slots[k].facing_file, &so.facing);
+        if (!p.slots[k].facing_locked_file.empty())
+            load_list.emplace_back(p.slots[k].facing_locked_file, &so.facing_locked);
+        so.objs.assign(p.slots[k].control_files.size(), {nullptr, nullptr});
+        for (std::size_t i = 0; i < p.slots[k].control_files.size(); ++i)
+            for (std::size_t f = 0; f < 2; ++f)
+                if (!p.slots[k].control_files[i][f].empty())
+                    load_list.emplace_back(p.slots[k].control_files[i][f], &so.objs[i][f]);
+    }
     load_cursor = 0;
     objects_loaded = !p.error.empty(); // nothing to load after a write error
 }
@@ -799,9 +880,13 @@ void Controller::Impl::load_some_objects() {
         objects_loaded = true;
         const auto loaded = std::count_if(load_list.begin(), load_list.end(),
                                           [](const auto& e) { return *e.second != nullptr; });
-        static constexpr const char* styles[] = {"ring", "mesh", "shell"};
-        log("overlay objects loaded: {} of {} (highlight style {}, cross {})", loaded, load_list.size(),
-            styles[static_cast<int>(settings.highlight_style)], gz().cross_obj ? "ok" : "FAILED");
+        auto style = [&](std::size_t i) {
+            const auto k = static_cast<std::size_t>(slot_of[i]);
+            return k < slots.size() ? highlight_style_names()[static_cast<std::size_t>(slots[k].look.style)] : "?";
+        };
+        log("overlay objects loaded: {} of {} (highlight style gaze {}, left {}, right {}; {} look(s); cross {})",
+            loaded, load_list.size(), style(kGaze), style(kLeft), style(kRight), slots.size(),
+            gz().cross_obj ? "ok" : "FAILED");
     }
 }
 
@@ -844,14 +929,22 @@ void Controller::Impl::sync_instances() {
 
     for (std::size_t i = 0; i < src.size(); ++i) {
         Source& so = src[i];
-        // Ring style: one shared object, placed every frame.
-        want_inst(so.ring_inst, shown[i] >= 0 && ring_obj, ring_obj);
+        const auto k = static_cast<std::size_t>(slot_of[i]);
+        SlotObjs* sl = k < slots.size() ? &slots[k] : nullptr;
+        // Facing styles: one shared object, placed every frame (dither: another one while locked).
+        XPLMObjectRef facing = sl ? (locked_shown[i] && sl->facing_locked ? sl->facing_locked : sl->facing) : nullptr;
+        if (shown[i] < 0) facing = nullptr;
+        if (facing != so.ring_obj) {
+            if (so.ring_inst) XPLMDestroyInstance(so.ring_inst);
+            so.ring_inst = facing ? XPLMCreateInstance(facing, datarefs) : nullptr;
+            so.ring_obj = facing;
+        }
         so.ring_control = so.ring_inst ? shown[i] : -1;
 
         // Shell / mesh: one object per control (mesh: a separate object for the locked colour).
         XPLMObjectRef want = nullptr;
-        if (shown[i] >= 0 && static_cast<std::size_t>(shown[i]) < highlight_objs.size()) {
-            const auto& o = highlight_objs[static_cast<std::size_t>(shown[i])];
+        if (sl && shown[i] >= 0 && static_cast<std::size_t>(shown[i]) < sl->objs.size()) {
+            const auto& o = sl->objs[static_cast<std::size_t>(shown[i])];
             want = locked_shown[i] && o[1] ? o[1] : o[0];
         }
         if (want != so.hl_obj) {
@@ -1032,8 +1125,10 @@ void Controller::Impl::update() {
             const Sphere b = cockpit->controls[static_cast<std::size_t>(so.ring_control)].bounds;
             const Vec3 to = b.center - eye;
             const double dist = length(to);
-            if (dist > 1e-6) {
-                const double r = b.radius * 1.05 + 0.003;
+            const auto k = static_cast<std::size_t>(slot_of[i]);
+            if (dist > 1e-6 && k < slots.size()) {
+                const HighlightLook& look = slots[k].look;
+                const double r = ring_radius(look, b.radius);
                 const Vec3 dir = to / dist;
                 const Vec3 p_obj = b.center - dir * std::min(r, 0.5 * dist);
                 const Vec3 wdir = normalize(a2w.transform_dir(dir));
@@ -1041,7 +1136,7 @@ void Controller::Impl::update() {
                 const double pitch = rad_to_deg(std::asin(std::clamp(wdir.y, -1.0, 1.0)));
                 const bool locked_ring = so.lock.locked() && so.ring_control == so.lock.control();
                 place(so.ring_inst, a2w.transform_point(p_obj - cockpit->cg_offset), pitch, heading, 0.0,
-                      static_cast<float>(RingSizes::size(r) * 2 + (locked_ring ? 1 : 0)));
+                      static_cast<float>(facing_variant(look, b.radius, locked_ring)));
             }
         }
         if (so.laser_inst) {

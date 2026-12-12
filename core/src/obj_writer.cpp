@@ -7,31 +7,45 @@
 #include <array>
 #include <cmath>
 #include <format>
+#include <map>
 
 namespace vrknob {
 
 std::string make_obj8_variants(const std::vector<ObjVariant>& variants, const std::string& texture,
-                               const std::string& dataref) {
-    std::size_t n = 0;
-    for (const auto& v : variants) n += v.tris.size() * 3;
-    std::string s =
-        std::format("I\n800\nOBJ\n\nTEXTURE {}\nPOINT_COUNTS {} 0 0 {}\n\n", texture, n, n);
+                               const std::string& dataref, const std::string& header, const std::string& attrs,
+                               double uv_period) {
+    // Shared vertices: rings and arcs reuse each corner several times.
+    std::string vts;
+    std::vector<std::size_t> idx;
+    std::map<std::string, std::size_t> seen;
     for (const auto& v : variants)
         for (const auto& t : v.tris) {
             const Vec3 nrm = normalize(cross(t.b - t.a, t.c - t.a));
-            for (const Vec3& p : {t.a, t.b, t.c})
-                s += std::format("VT {:.6f} {:.6f} {:.6f} {:.4f} {:.4f} {:.4f} {:.4f} {:.4f}\n", p.x,
-                                 p.y, p.z, nrm.x, nrm.y, nrm.z, v.uv.s, v.uv.t);
+            // Near-zero values as 0 (no "-0.0000"), so equal vertices print equally.
+            auto z = [](double x, double eps) { return std::abs(x) < eps ? 0.0 : x; };
+            for (const Vec3& p : {t.a, t.b, t.c}) {
+                const UV uv = uv_period > 0 ? UV{p.x / uv_period, p.y / uv_period} : v.uv;
+                std::string line = std::format("VT {:.6f} {:.6f} {:.6f} {:.4f} {:.4f} {:.4f} {:.4f} {:.4f}\n",
+                                               z(p.x, 5e-7), z(p.y, 5e-7), z(p.z, 5e-7), z(nrm.x, 1e-3),
+                                               z(nrm.y, 1e-3), z(nrm.z, 1e-3), z(uv.s, 5e-5), z(uv.t, 5e-5));
+                auto [it, fresh] = seen.try_emplace(line, seen.size());
+                if (fresh) vts += line;
+                idx.push_back(it->second);
+            }
         }
+    const std::size_t n = idx.size();
+    std::string s = std::format("I\n800\nOBJ\n\nTEXTURE {}\n{}POINT_COUNTS {} 0 0 {}\n\n", texture, header,
+                                seen.size(), n);
+    s += vts;
     s += "\n";
     std::size_t i = 0;
     for (; i + 10 <= n; i += 10) {
         s += "IDX10";
-        for (std::size_t k = i; k < i + 10; ++k) s += std::format(" {}", k);
+        for (std::size_t k = i; k < i + 10; ++k) s += std::format(" {}", idx[k]);
         s += "\n";
     }
-    for (; i < n; ++i) s += std::format("IDX {}\n", i);
-    s += "\nATTR_no_cull\nATTR_no_shadow\n";
+    for (; i < n; ++i) s += std::format("IDX {}\n", idx[i]);
+    s += "\nATTR_no_cull\nATTR_no_shadow\n" + attrs;
 
     std::size_t offset = 0;
     for (std::size_t k = 0; k < variants.size(); ++k) {
@@ -283,32 +297,13 @@ std::vector<std::uint8_t> palette_png(const std::vector<Rgba>& colors) {
 std::vector<Triangle> make_ring(double inner, double outer, int segments) {
     std::vector<Triangle> out;
     for (int i = 0; i < segments; ++i) {
-        const double a0 = 2 * kPi * i / segments, a1 = 2 * kPi * (i + 1) / segments;
+        const double a0 = 2 * kPi * i / segments, a1 = 2 * kPi * ((i + 1) % segments) / segments; // closes exactly
         const Vec3 i0{inner * std::cos(a0), inner * std::sin(a0), 0}, i1{inner * std::cos(a1), inner * std::sin(a1), 0};
         const Vec3 o0{outer * std::cos(a0), outer * std::sin(a0), 0}, o1{outer * std::cos(a1), outer * std::sin(a1), 0};
         out.push_back({i0, o0, o1});
         out.push_back({i0, o1, i1});
     }
     return out;
-}
-
-int RingSizes::size(double r) {
-    if (r <= kMinRadius) return 0;
-    const int k = static_cast<int>(std::ceil(std::log(r / kMinRadius) / std::log(kStep) - 1e-9));
-    return std::clamp(k, 0, kCount - 1); // round up: the ring never cuts into the control
-}
-
-double RingSizes::radius(int k) { return kMinRadius * std::pow(kStep, k); }
-
-std::vector<ObjVariant> RingSizes::make(UV focus, UV locked) {
-    std::vector<ObjVariant> v;
-    for (int k = 0; k < kCount; ++k) {
-        const double r = radius(k);
-        const double w = std::max(0.0015, 0.07 * r); // ~0.1 deg at 0.7 m for small knobs
-        v.push_back({make_ring(r, r + w), focus});
-        v.push_back({make_ring(r, r + 2 * w), locked});
-    }
-    return v;
 }
 
 std::vector<Triangle> make_beam(double length, double width) {

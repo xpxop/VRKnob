@@ -33,9 +33,14 @@ struct ObjVariant {
 /// OBJ8 text whose variant k is visible only while `dataref` is k (|value - k| < 0.5). Used with
 /// XPLMInstance: the dataref is listed at XPLMCreateInstance and set per instance, so one object
 /// can switch colour (focus/locked) or size without destroying the instance.
-/// With an empty `dataref` all variants are drawn.
+/// With an empty `dataref` all variants are drawn. `header`: extra header lines after TEXTURE
+/// (TEXTURE_LIT, GLOBAL_luminance, ...); `attrs`: attribute lines before the geometry. Equal
+/// vertices are shared.
+/// `uv_period` > 0: UVs from the vertex's x/y every uv_period metres instead of the variant's uv
+/// (repeating textures in the XY plane).
 std::string make_obj8_variants(const std::vector<ObjVariant>& variants, const std::string& texture,
-                               const std::string& dataref);
+                               const std::string& dataref, const std::string& header = {},
+                               const std::string& attrs = {}, double uv_period = 0);
 
 /// One animated group of a generated object: an animation chain (outermost first) around triangles.
 /// OBJ8 text for animated groups, duplicated
@@ -95,17 +100,6 @@ struct CrossSizes {
 
 /// A flat ring (annulus) in the object's XY plane, facing -z, centred on the origin.
 std::vector<Triangle> make_ring(double inner, double outer, int segments = 48);
-
-/// Highlight ring around a control, one size per variant pair: variant 2k = focus, 2k+1 = locked
-/// (thicker) for radius kMinRadius * kStep^k.
-struct RingSizes {
-    static constexpr double kMinRadius = 0.006;
-    static constexpr double kStep = 1.15;
-    static constexpr int kCount = 24; ///< up to about 0.15 m
-    static int size(double radius);
-    static double radius(int size);
-    static std::vector<ObjVariant> make(UV focus, UV locked);
-};
 
 /// A thin beam along -z from the origin to z = -length: two crossed quads (visible from any side).
 std::vector<Triangle> make_beam(double length, double width);
