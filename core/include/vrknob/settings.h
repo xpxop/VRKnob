@@ -2,8 +2,8 @@
 // Copyright (c) 2026 xpxop
 
 #pragma once
-// All user-tunable behaviour in one place. Defaults only for now; a settings file and UI follow in
-// Milestone 5, so code must read these values instead of hard-coding them.
+// All user-tunable behaviour in one place: code reads these values instead of hard-coding them.
+// Loaded from / saved to settings.json (settings_io.cpp), edited in the settings window (settings_ui.cpp).
 
 #include <vector>
 
@@ -23,8 +23,7 @@ enum class EncoderPreset {
 /// What the highlight of the focused / locked control looks like.
 /// Ring to LightDot are "facing" styles: one shared object around the control, turned to the eye
 /// and placed every frame. DottedShell, Mesh and Shell copy the control's own geometry and animation.
-/// (1.3.0 test builds also had "glow" and "spill", now the glow and flashlight switches, and
-/// "glass" / "glass_shell", now light_dot / dotted_shell.)
+/// (Old test-build names still load: see the style setter in settings_io.cpp.)
 enum class HighlightStyle {
     Ring,       ///< thin ring around the control, facing the viewer (locked = thicker)
     Brackets,   ///< the ring's four corners only (4 arcs)

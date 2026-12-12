@@ -56,7 +56,19 @@ TEST_CASE("settings: round trip, partial files and errors") {
                                 "bogus": 1 } })", h, w));
     CHECK(h.gaze_highlight_own);
     CHECK(h.gaze_look.style == HighlightStyle::Halo);
+    CHECK(h.gaze_look.glow_luminance == doctest::Approx(800));
     CHECK(w.size() == 1);
+    // A bad key is reported and skipped; the keys after it still count (one warning per look).
+    Settings bad;
+    w.clear();
+    REQUIRE(parse_settings(R"({ "xr_right_look": { "bogus": 1, "ring_gap": "wide", "style": "dashed",
+                                "dot_size_mm": 6 } })", bad, w));
+    CHECK(bad.xr_right_look.style == HighlightStyle::Dashed);
+    CHECK(bad.xr_right_look.dot_size_mm == doctest::Approx(6));
+    CHECK(bad.xr_right_look.ring_gap == doctest::Approx(HighlightLook{}.ring_gap));
+    REQUIRE(w.size() == 1);
+    CHECK(w[0].find("bogus") != std::string::npos);
+    CHECK(w[0].find("ring_gap") != std::string::npos);
     // Styles of the 1.3.0 test builds that became switches: converted and reported once; the other
     // keys of a look object still count.
     Settings o;

@@ -2,7 +2,7 @@
 
 > **Living document.** Claude updates the status sections whenever a step finishes, a test result comes in, or the plan changes, and tells the user each time. Working rules and build commands are in `CLAUDE.md`.
 
-## Status at a glance (last updated 2026-12-12, **version 1.2.0 released**: eye tracking, Vive wands, Index/WMR/HP buttons (untested); highlight styles, glow/flashlight, absolute ring size tested; light_dot/dotted_shell rename and overlay-only rebuild built, sim test pending)
+## Status at a glance (last updated 2026-12-12, **version 1.2.0 released**: eye tracking, Vive wands, Index/WMR/HP buttons (untested); highlight styles, glow/flashlight, absolute ring size, light_dot/dotted_shell and the overlay-only rebuild tested; pre-release review fixes built, short sim check pending; next: 1.3.0)
 
 | Step | What | State |
 | --- | --- | --- |
@@ -19,7 +19,7 @@
 
 **Next action:**
 0. **User:** GitHub Sponsors for `xpxop` waits for GitHub's approval; until then the README link and the Sponsor button lead nowhere. Optional: Ko-fi for people without a GitHub account.
-1. **User: test the overlay-only rebuild and dotted_shell** (status log 2026-12-12 (evening), steps 1–4). Then pick the highlight defaults for the release.
+1. **User: short sim check of the review fixes** (status log 2026-12-12 (night)): change a highlight setting a few times; only the newest `generated/ctl/g<n>` folder remains, the highlight still shows. Then **release 1.3.0** (plan agreed: CHANGELOG/README, version bump, `./build.sh release`, tag, `gh release create`; defaults unchanged).
 2. **Feedback:** Knobster mode (modes folder: the KnobXP docs say `C:\Users\<name>\KnobXP\modes\` on Windows, the user expected it in `Resources/plugins/KnobXP/`; README now names both, confirm with a Knobster owner) and Index / WMR / HP buttons are untested (marked in README/CHANGELOG); fix or confirm when users report.
 3. **Later:** M3 Step 2 tuning (§8 M3).
 
@@ -1044,6 +1044,15 @@ Neither sim gives plugins eye gaze. An OpenXR API layer would read `XR_EXT_eye_g
     2. Change Scene radius: still `cockpit built in …` (full rebuild).
     3. `dotted_shell` with dot size 2 / 3 / 5 mm: same dot size on small and large controls?
     4. Old settings with `glass` / `glass_shell` load as light_dot / dotted_shell (log line).
+- **2026-12-12 (night):** **Test results:** all 4 steps passed (log: `overlays rebuilt in 8–231 ms` for look changes, `cockpit built in …` only for scene settings, the lock on #109 kept, `glass_shell` converted, all overlay objects loaded). Version proposed: **1.3.0** (new features, settings compatible).
+- **2026-12-12 (night):** **Pre-release review of v1.2.0..HEAD** (user: review and cleanup before the release). Threading, generation handling, rebuild levels (the 5 cockpit keys = exactly what `build_cockpit()` reads) and palette cells checked: no blockers. Fixed (user: "yes go ahead"):
+  - A bad key inside a look object (`gaze_look`, …) stopped reading the rest of that look (the next save would have written defaults over the user's values): now reported and skipped like at the top level (test).
+  - Old overlay folders `generated/ctl/g<n>` stayed until the next start (about 1 MB per facing look per rebuild): the folder of unloaded or never adopted builds is deleted by the next build on the worker (`Impl::stale_dirs`, `write_overlays(…, old_dirs)`).
+  - Dotted shell: "at most 40 dots" was wrong (at least one per animated part): comments/docs say "about 40".
+  - `highlight_blend` (no effect in XP12): its row is shown only while set to `glass`.
+  - Stale comments (spill/glass names, the Milestone 5 header in `settings.h`, an unused variable); the test-build name note removed from `profiles/README.md` (conversions stay in code).
+  - Not done (optional, touches tested code): shared helper for the ring/flashlight placement, one loop for the per-control objects in `write_overlays`.
+  - Tests: 148 pass.
 - **Lock state machine:**
   - `IDLE`: highlight the current candidate.
   - First tick or press: lock and pass the input through.

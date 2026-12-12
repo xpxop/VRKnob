@@ -356,9 +356,11 @@ std::vector<SettingRow> make_rows() {
     r.push_back(boolean("xr_right_highlight", HL, "Right controller highlight",
                         "Highlight the control the right controller points at / has locked.",
                         &Settings::xr_right_highlight));
+    // An experiment without effect in X-Plane 12: shown only while set to glass (to set it back).
     r.push_back(choice("highlight_blend", HL, "Mesh / shell blend", "glass has no effect on plugin objects in XP12.",
                        &Settings::highlight_blend,
                        {{HighlightBlend::Glass, "glass"}, {HighlightBlend::Plain, "plain"}}, true));
+    r.back().shown = [](const Settings& s) { return s.highlight_blend == HighlightBlend::Glass; };
     {
         SettingRow e;
         e.key = "highlight_edit", e.group = HL, e.label = "Edit the look of";
@@ -648,13 +650,14 @@ constexpr int kResetL = 610, kResetR = kSettingsWidth - kMargin;
 
 int max_rows() {
     // Rows can be hidden (SettingRow::shown): try every look being edited, with its own look on, in
-    // every highlight style.
+    // every highlight style, with every optional row shown.
     std::vector<Settings> probes;
     for (int edit = 0; edit < 4; ++edit)
         for (std::size_t st = 0; st < highlight_style_names().size(); ++st) {
             Settings s;
             s.highlight_edit = edit;
             s.gaze_highlight_own = s.xr_left_highlight_own = s.xr_right_highlight_own = true;
+            s.highlight_blend = HighlightBlend::Glass; // its row shows only then
             for (HighlightLook* l : {&s.look, &s.gaze_look, &s.xr_left_look, &s.xr_right_look})
                 l->style = static_cast<HighlightStyle>(st);
             probes.push_back(s);

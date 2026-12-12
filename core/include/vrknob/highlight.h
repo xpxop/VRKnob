@@ -74,13 +74,15 @@ std::string make_facing_object(const HighlightLook& look, UV focus, UV locked, c
 std::string make_flashlight_object(const HighlightLook& look, const std::string& texture,
                                    const std::string& variant_ref, const std::string& light_ref);
 
-/// Most dots of a dotted shell per control.
+/// Dots of a dotted shell per control, shared out by area (at least one per animated part, so a
+/// control of many small parts can have a few more).
 inline constexpr int kDottedShellLights = 40;
 /// Billboard positions spread evenly over `tris` (at most `max_points`, about equally spaced);
 /// `spacing` gets their distance.
 std::vector<Vec3> spread_points(const std::vector<Triangle>& tris, int max_points, double& spacing);
 /// Dotted shell of one control in one colour: flat light dots of dot_size_mm spread over the surface
-/// of each group (inside its animation chain, so they follow the control), alpha dot_brightness.
+/// of each group (inside its animation chain, so they follow the control), alpha dot_brightness;
+/// about kDottedShellLights in all.
 std::string make_dotted_shell_object(const std::vector<AnimatedGroup>& groups, const HighlightLook& look,
                                     Rgba color, const std::string& texture, const std::string& light_ref);
 

@@ -284,7 +284,10 @@ Field look_object(HighlightLook Settings::* m) {
             },
             [m](const ordered_json& j, Settings& s) -> std::string {
                 if (!j.is_object()) return "must be an object {style, focus_color, ...}";
-                std::string note; // a converted old value (reported, but the other keys still count)
+                // Like the top level: a bad key is reported and skipped, the other keys still count
+                // (else the next save would write their defaults over the user's values).
+                std::string msg;
+                auto add = [&msg](const std::string& m) { msg += (msg.empty() ? "" : "; ") + m; };
                 for (const auto& [read_key, v] : j.items()) {
                     if (read_key.starts_with("_")) continue;
                     std::string k = read_key;
@@ -293,13 +296,13 @@ Field look_object(HighlightLook Settings::* m) {
                     if (k.empty()) continue;
                     const auto& f = look_fields();
                     const auto it = std::find_if(f.begin(), f.end(), [&](const LookField& lf) { return k == lf.key; });
-                    if (it == f.end()) return "unknown key \"" + k + "\"";
-                    if (auto err = it->set(v, s.*m); !err.empty()) {
-                        if (!err.starts_with(kConverted)) return "\"" + k + "\" " + err;
-                        note = "\"" + k + "\" " + err;
+                    if (it == f.end()) {
+                        add("unknown key \"" + k + "\"");
+                        continue;
                     }
+                    if (auto err = it->set(v, s.*m); !err.empty()) add("\"" + k + "\" " + err);
                 }
-                return note;
+                return msg;
             }};
 }
 

@@ -307,7 +307,7 @@ switching an own look on starts it as a copy of the global look.
 | `light_dot_size`, `light_dot_brightness` | 1.0, 0.35 | light_dot: size factor (1 = about the ring size), brightness (alpha) |
 | `dot_size_mm`, `dot_brightness` | 3.0, 0.35 | dotted_shell: diameter of each dot in mm (the same on every control), brightness (alpha) |
 | `mesh_period_m` | 0.006 | grid spacing of the mesh highlight in metres |
-| `highlight_blend` | `"plain"` | mesh / shell: `"glass"` adds BLEND_GLASS; has no effect for plugin objects in X-Plane 12 (experiments only) |
+| `highlight_blend` | `"plain"` | mesh / shell: `"glass"` adds BLEND_GLASS; has no effect for plugin objects in X-Plane 12 (experiments only; not in the settings window) |
 
 Styles (`ring` to `light_dot` are drawn in front of the control and turned towards you; `halo`,
 `light_dot` and `dotted_shell` are lights, which X-Plane blends with what is behind them):
@@ -320,14 +320,9 @@ Styles (`ring` to `light_dot` are drawn in front of the control and turned towar
 | `"dither"` | ring as a fine checkerboard (see-through at a distance; widen it with `ring_width_mm`) |
 | `"halo"` | soft glowing light dots around the control |
 | `"light_dot"` | one flat, faint light over the control: a tinted disc |
-| `"dotted_shell"` | small light dots spread over the control's surface (up to 40); follows its animation |
+| `"dotted_shell"` | small light dots spread over the control's surface (about 40); follows its animation |
 | `"mesh"` | see-through grid over the control that follows its animation |
 | `"shell"` | solid shell that follows its animation |
-
-Test builds of 1.3.0 had the styles `"glow"` and `"spill"`, which load as `"ring"` with `glow` or
-`flashlight` switched on, and `"glass"` / `"glass_shell"`, which load as `"light_dot"` /
-`"dotted_shell"` (one line in the log each; `glass_size` / `glass_brightness` become
-`light_dot_size` / `light_dot_brightness`).
 
 Change the style in the settings window (applies within a second), or in the file, then **Reload
 settings and profile**.

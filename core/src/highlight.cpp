@@ -50,10 +50,9 @@ std::string custom_light(const Vec3& p, Rgba c, double alpha, double size, const
                        num(c.g), num(c.b), num(std::clamp(alpha, 0.0, 1.0)), num(size), light_ref);
 }
 
-/// Lights of the light styles (halo, glass) for ring radius r.
+/// Lights of the facing light styles (halo, light dot) for ring radius r.
 std::string light_lines(const HighlightLook& look, double r, bool locked, const std::string& light_ref) {
     const Rgba& c = locked ? look.locked_color : look.focus_color;
-    std::string s;
     if (look.style == HighlightStyle::LightDot) {
         const double a = look.light_dot_brightness * (locked ? 1.3 : 1.0);
         return custom_light({}, c, a, look.light_dot_size * billboard_size(r), light_ref);
@@ -62,6 +61,7 @@ std::string light_lines(const HighlightLook& look, double r, bool locked, const 
     const double grow = locked ? 1.3 : 1.0;
     if (n == 1) return custom_light({}, c, look.light_brightness, look.light_size * billboard_size(r) * grow, light_ref);
     const double rr = r + width_m(look, false) / 2;
+    std::string s;
     for (int k = 0; k < n; ++k) {
         const double ang = 2 * kPi * k / n;
         s += custom_light({rr * std::cos(ang), rr * std::sin(ang), 0}, c, look.light_brightness,
@@ -168,7 +168,7 @@ std::string make_dotted_shell_object(const std::vector<AnimatedGroup>& groups, c
     };
     double all_area = 0;
     for (const auto& g : groups) all_area += area_of(g.tris);
-    // Dots of one fixed size everywhere (dot_size_mm), at most kDottedShellLights per control.
+    // Dots of one fixed size everywhere (dot_size_mm), about kDottedShellLights per control.
     const double size = billboard_size(std::max(0.1, look.dot_size_mm) * 0.0005);
     std::string s = std::format("I\n800\nOBJ\n\nTEXTURE {}\nTEXTURE_LIT {}\nPOINT_COUNTS 0 0 0 0\n\n", texture, texture);
     for (const auto& g : groups) {

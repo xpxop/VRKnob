@@ -271,6 +271,10 @@ TEST_CASE("settings ui: highlight page edits the global look or a source's own l
     CHECK_FALSE(shown("mesh_period_m"));
     CHECK_FALSE(shown("gaze_highlight_own"));
     CHECK_FALSE(shown("gaze_look.style"));
+    CHECK_FALSE(shown("highlight_blend")); // no effect in XP12: only while set to glass
+    s.highlight_blend = HighlightBlend::Glass;
+    CHECK(shown("highlight_blend"));
+    s.highlight_blend = HighlightBlend::Plain;
     // The rows follow the style.
     s.look.style = HighlightStyle::Halo;
     CHECK(shown("light_size"));

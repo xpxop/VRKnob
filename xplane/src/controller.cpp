@@ -62,7 +62,7 @@ namespace fs = std::filesystem;
 
 /// Instance dataref selecting the variant of an overlay object (cross size, highlight colour).
 constexpr const char* kVariantRef = "vrknob/overlay/variant";
-/// Float-array dataref named by the halo / spill lights of the facing highlights. X-Plane fills the
+/// Float-array dataref named by the highlight lights (halo, light dot, dotted shell, flashlight). X-Plane fills the
 /// array with the light's parameters from the OBJ before it reads it; VRKnob leaves them unchanged.
 constexpr const char* kLightRef = "vrknob/overlay/light";
 // Palette cells: gaze cross, left and right controller (cross + laser), then the focus/locked
@@ -149,6 +149,7 @@ struct Prepared {
     int generation = 0;
     std::shared_ptr<const AircraftModel> model;
     std::shared_ptr<Cockpit> cockpit;
+    fs::path dir;                         ///< the overlay folder (generated/ctl/g<generation>)
     std::string dir_rel;                  ///< relative to the X-Plane folder
     /// One per distinct highlight look of the three sources (gaze, left, right).
     struct Slot {
@@ -171,9 +172,14 @@ struct Prepared {
 
 /// Writes the overlay objects (cross, laser, highlights of every look) into `dir` and records them
 /// in `p`. Worker thread: core code and file I/O only.
+/// `old_dirs`: overlay folders whose objects are unloaded; deleted first (here, so the main thread
+/// doesn't wait for it).
 void write_overlays(Prepared& p, const Cockpit& cockpit, const AircraftModel& model, const Settings& settings,
-                    const fs::path& dir) {
+                    const fs::path& dir, const std::vector<fs::path>& old_dirs) {
     std::error_code ec;
+    for (const fs::path& old : old_dirs) fs::remove_all(old, ec); // best effort
+    ec.clear();
+    p.dir = dir;
     fs::create_directories(dir, ec);
     if (ec) {
         p.error = "cannot create " + dir.string() + ": " + ec.message();
@@ -292,7 +298,8 @@ void write_overlays(Prepared& p, const Cockpit& cockpit, const AircraftModel& mo
 
 Prepared prepare(int generation, std::shared_ptr<const AircraftModel> model,
                  std::map<std::string, double> values, Settings settings, fs::path dir,
-                 std::string dir_rel, fs::path plugin_dir, fs::path template_path) {
+                 std::string dir_rel, fs::path plugin_dir, fs::path template_path,
+                 std::vector<fs::path> old_dirs) {
     // Worker thread: pure core code and file I/O only, no XPLM.
     Prepared p;
     p.generation = generation;
@@ -337,7 +344,7 @@ Prepared prepare(int generation, std::shared_ptr<const AircraftModel> model,
         std::ofstream(template_path, std::ios::binary) << profile_template(*cp, *model, model->acf_path.filename().string());
     }
 
-    write_overlays(p, *cp, *model, settings, dir);
+    write_overlays(p, *cp, *model, settings, dir, old_dirs);
     p.dir_rel = std::move(dir_rel);
     p.cockpit = std::move(cp);
     p.model = std::move(model);
@@ -349,12 +356,12 @@ Prepared prepare(int generation, std::shared_ptr<const AircraftModel> model,
 /// `cockpit` is the worker's own copy (the main thread re-poses its cockpit every frame).
 Prepared prepare_overlays(int generation, std::shared_ptr<const Cockpit> cockpit,
                           std::shared_ptr<const AircraftModel> model, Settings settings, fs::path dir,
-                          std::string dir_rel) {
+                          std::string dir_rel, std::vector<fs::path> old_dirs) {
     Prepared p;
     p.generation = generation;
     p.overlays_only = true;
     const auto t0 = std::chrono::steady_clock::now();
-    write_overlays(p, *cockpit, *model, settings, dir);
+    write_overlays(p, *cockpit, *model, settings, dir, old_dirs);
     p.dir_rel = std::move(dir_rel);
     p.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     return p;
@@ -476,6 +483,8 @@ struct Controller::Impl {
     int dyn_missing = 0;
     double stat_dyn_sum_us = 0;
     std::string dir_rel;
+    fs::path overlay_dir;              ///< folder of the adopted overlay objects
+    std::vector<fs::path> stale_dirs;  ///< overlay folders no longer in use: the next build deletes them
     /// Highlight objects per look (Prepared::Slot); load_list points into them, so they are
     /// filled once per build.
     struct SlotObjs {
@@ -837,12 +846,15 @@ void Controller::Impl::apply_model(std::shared_ptr<const AircraftModel> new_mode
     std::map<std::string, double> values;
     for (const auto& d : referenced_datarefs(*new_model)) values[d.to_string()] = read_dataref(d);
     const std::string sub = std::format("g{}", generation);
-    if (pending.valid()) pending.wait();
+    if (pending.valid()) { // an older build, never adopted: its folder goes with the next build
+        const Prepared old = pending.get();
+        if (!old.dir.empty()) stale_dirs.push_back(old.dir);
+    }
     const std::string stem = new_model->acf_path.stem().string();
     pending = std::async(std::launch::async, prepare, generation, std::move(new_model), std::move(values),
                          settings, assets_root / sub, assets_root_rel + "/" + sub,
                          plugin_dir,
-                         plugin_dir / "profiles" / "templates" / (stem + ".json"));
+                         plugin_dir / "profiles" / "templates" / (stem + ".json"), std::exchange(stale_dirs, {}));
 }
 
 void Controller::Impl::check_scene(float now) {
@@ -865,7 +877,10 @@ void Controller::Impl::finish_prepare() {
         pending.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
         return;
     Prepared p = pending.get();
-    if (p.generation != generation) return; // aircraft changed meanwhile
+    if (p.generation != generation) { // aircraft changed meanwhile
+        if (!p.dir.empty()) stale_dirs.push_back(p.dir);
+        return;
+    }
     if (!p.error.empty()) log("overlay: {}", p.error);
     if (p.overlays_only) { // new looks: swap the overlay objects, keep cockpit, resolvers and locks
         unload_overlays();
@@ -904,6 +919,9 @@ void Controller::Impl::finish_prepare() {
 }
 
 void Controller::Impl::adopt_overlays(const Prepared& p) {
+    // The previous objects are unloaded by now (unload_overlays / clear_aircraft): their folder can go.
+    if (!overlay_dir.empty() && overlay_dir != p.dir) stale_dirs.push_back(overlay_dir);
+    overlay_dir = p.dir;
     dir_rel = p.dir_rel;
     slots.clear();
     slots.resize(p.slots.size());
@@ -1876,7 +1894,8 @@ void Controller::Impl::start_overlay_build() {
     ++generation; // unique folder (X-Plane caches objects by path); a newer build wins
     const std::string sub = std::format("g{}", generation);
     pending = std::async(std::launch::async, prepare_overlays, generation, std::make_shared<const Cockpit>(*cockpit),
-                         model, settings, assets_root / sub, assets_root_rel + "/" + sub);
+                         model, settings, assets_root / sub, assets_root_rel + "/" + sub,
+                         std::exchange(stale_dirs, {}));
 }
 
 void Controller::Impl::toggle_editor() {
