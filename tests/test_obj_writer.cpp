@@ -94,6 +94,7 @@ TEST_CASE("palette cells and cross sizes") {
 TEST_CASE("facing highlight: sizes cover the control, gap and width from the look") {
     for (int k = 0; k < FacingSizes::kCount; ++k) CHECK(FacingSizes::size(FacingSizes::radius(k)) == k);
     CHECK(FacingSizes::size(0.001) == 0);
+    CHECK(FacingSizes::radius(0) <= 0.0015 + 1e-12); // rings below the old 6 mm minimum
     CHECK(FacingSizes::size(5.0) == FacingSizes::kCount - 1);
     CHECK(FacingSizes::radius(FacingSizes::kCount - 1) > 0.14);
     for (double r : {0.007, 0.0123, 0.031, 0.09}) CHECK(FacingSizes::radius(FacingSizes::size(r)) >= r - 1e-12);
@@ -107,6 +108,15 @@ TEST_CASE("facing highlight: sizes cover the control, gap and width from the loo
     CHECK(facing_variant(look, 0.05, true) == v + 1);
     CHECK(FacingSizes::radius(v / 2) >= 0.06);
     CHECK(FacingSizes::radius(v / 2) < 0.06 * FacingSizes::kStep + 1e-9);
+    // A negative gap shrinks the ring into the control (the minimum gap doesn't apply).
+    look.ring_gap = -0.3;
+    CHECK(ring_radius(look, 0.01) == doctest::Approx(0.007));
+    // Absolute: one diameter for every control.
+    look.ring_size = RingSize::Absolute, look.ring_diameter_mm = 6;
+    CHECK(ring_radius(look, 0.05) == doctest::Approx(0.003));
+    CHECK(ring_radius(look, 0.002) == doctest::Approx(0.003));
+    CHECK(FacingSizes::radius(facing_variant(look, 0.05, false) / 2) < 0.003 * FacingSizes::kStep + 1e-9);
+    CHECK(flashlight_variant(0.02, true) == FacingSizes::size(0.02) * 2 + 1);
 
     CHECK(make_ring(0.01, 0.012, 48).size() == 96);
     // Arcs: brackets cover 40 % of the circle, dashes half of it; dither every other cell.
@@ -127,7 +137,7 @@ TEST_CASE("facing highlight objects: every style writes a parseable OBJ") {
         look.style = static_cast<HighlightStyle>(st);
         if (!is_facing(look.style)) continue;
         look.ring_width_mm = 1.5;
-        look.glow_luminance = 800;
+        look.glow = true, look.glow_luminance = 800;
         FacingFiles files;
         files.dither = "dither_focus.png";
         const std::string text = make_facing_object(look, palette_uv(1), palette_uv(2), files,
@@ -145,23 +155,69 @@ TEST_CASE("facing highlight objects: every style writes a parseable OBJ") {
         REQUIRE_MESSAGE(!err, (err ? err->message : ""));
         CHECK_MESSAGE(obj.warnings.empty(), (obj.warnings.empty() ? "" : obj.warnings[0]));
         if (is_light(look.style)) {
-            CHECK(text.find(look.style == HighlightStyle::Halo ? "LIGHT_CUSTOM" : "LIGHT_SPILL_CUSTOM") != std::string::npos);
+            CHECK(text.find("LIGHT_CUSTOM") != std::string::npos);
             CHECK(text.find(" vrknob/overlay/light\n") != std::string::npos);
+            CHECK(text.find(look.style == HighlightStyle::Glass ? "TEXTURE glass.png\n" : "TEXTURE halo.png\n") !=
+                  std::string::npos);
+            CHECK(text.find("GLOBAL_luminance") == std::string::npos); // no glow for lights
         } else {
             CHECK_FALSE(obj.vertices.empty());
         }
         CHECK(text.size() < 2'000'000); // loads in one frame
         if (look.style == HighlightStyle::Dither) {
-            CHECK(text.find("TEXTURE dither_focus.png\n") != std::string::npos);
+            CHECK(text.find("TEXTURE dither_focus.png\nTEXTURE_LIT dither_focus.png\nGLOBAL_luminance 800\n") !=
+                  std::string::npos);
             CHECK(text.find("ATTR_no_blend 0.5\n") != std::string::npos);
-        }
-        if (look.style == HighlightStyle::Glow) {
-            CHECK(text.find("TEXTURE black.png\nTEXTURE_LIT palette_lit.png\nGLOBAL_luminance 800\n") != std::string::npos);
+        } else if (!is_light(look.style)) { // the glow: the coloured base stays, the lit palette is added
+            CHECK(text.find("TEXTURE palette.png\nTEXTURE_LIT palette_lit.png\nGLOBAL_luminance 800\n") !=
+                  std::string::npos);
         }
     }
+    // Glow off: no lit texture.
+    HighlightLook plain;
+    CHECK(make_facing_object(plain, palette_uv(1), palette_uv(2), {}, "v", "l").find("TEXTURE_LIT") == std::string::npos);
+    // Halo, flat falloff: the glass billboard.
+    plain.style = HighlightStyle::Halo, plain.light_falloff = LightFalloff::Flat;
+    CHECK(make_facing_object(plain, {}, {}, {}, "v", "l").find("TEXTURE glass.png\n") != std::string::npos);
     // Shared vertices: a ring's corners are written once.
     const std::string ring = make_obj8_variants({{make_ring(0.01, 0.012, 48), palette_uv(1)}}, "p.png", "");
     CHECK(ring.find("POINT_COUNTS 96 0 0 288") != std::string::npos);
+}
+
+TEST_CASE("flashlight and glass shell objects") {
+    HighlightLook look;
+    look.flashlight = true;
+    const std::string flash = make_flashlight_object(look, "palette.png", "vrknob/overlay/variant", "vrknob/overlay/light");
+    std::size_t lights = 0;
+    for (std::size_t p = flash.find("LIGHT_SPILL_CUSTOM"); p != std::string::npos; p = flash.find("LIGHT_SPILL_CUSTOM", p + 1))
+        ++lights;
+    CHECK(lights == static_cast<std::size_t>(2 * FacingSizes::kCount));
+    CHECK(flash.find("e-") == std::string::npos);
+    Obj8 obj;
+    auto err = parse_obj8(flash, obj);
+    REQUIRE_MESSAGE(!err, (err ? err->message : ""));
+    CHECK(obj.warnings.empty());
+
+    // Glass shell: billboards spread over a 2 x 2 cm square, at most kGlassShellLights, evenly apart.
+    AnimatedGroup g;
+    g.tris = {{{0, 0, 0}, {0.02, 0, 0}, {0.02, 0.02, 0}}, {{0, 0, 0}, {0.02, 0.02, 0}, {0, 0.02, 0}}};
+    double spacing = 0;
+    const auto pts = spread_points(g.tris, kGlassShellLights, spacing);
+    CHECK(pts.size() <= static_cast<std::size_t>(kGlassShellLights));
+    CHECK(pts.size() >= static_cast<std::size_t>(kGlassShellLights / 3));
+    for (std::size_t i = 0; i < pts.size(); ++i)
+        for (std::size_t j = i + 1; j < pts.size(); ++j) CHECK(length(pts[i] - pts[j]) >= spacing - 1e-12);
+    g.chain.push_back(AnimOp{});
+    g.chain.back().kind = AnimKind::Hide, g.chain.back().dataref = DataRef::parse("sim/x"), g.chain.back().range_lo = 0.5,
+    g.chain.back().range_hi = 1.5;
+    const std::string shell = make_glass_shell_object({g}, look, look.focus_color, "glass.png", "vrknob/overlay/light");
+    CHECK(shell.find("ANIM_begin\nANIM_hide 0.5 1.5 sim/x\nLIGHT_CUSTOM") != std::string::npos);
+    CHECK(shell.find("TEXTURE glass.png\n") != std::string::npos);
+    Obj8 so;
+    err = parse_obj8(shell, so);
+    REQUIRE_MESSAGE(!err, (err ? err->message : ""));
+    CHECK(so.warnings.empty());
+    CHECK(glass_png().size() > 57);
 }
 
 TEST_CASE("mesh highlight: grid texture and per-triangle grid UVs") {

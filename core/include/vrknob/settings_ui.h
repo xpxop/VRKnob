@@ -33,6 +33,9 @@ struct SettingRow {
     /// Shown on its page only while this returns true (empty: always); e.g. the look rows of the
     /// look being edited, the rows the chosen highlight style uses.
     std::function<bool(const Settings&)> shown;
+    /// Shown greyed out and not changeable while this returns false (empty: always enabled); e.g.
+    /// the ring gap while the ring size is absolute.
+    std::function<bool(const Settings&)> enabled;
 
     std::function<double(const Settings&)> get;     ///< Number / Bool (0/1) / Choice (index)
     std::function<void(Settings&, double)> set;
@@ -72,6 +75,7 @@ struct UiItem {
     int row = -1;        ///< index into setting_rows() (-1: tabs, help line)
     int group = -1;      ///< Tab: page index
     bool active = false; ///< Tab: current page; Value: differs from the default
+    bool disabled = false; ///< Label / Value of a row that is greyed out (SettingRow::enabled)
     [[nodiscard]] bool clickable() const {
         return kind == Kind::Tab || kind == Kind::Minus || kind == Kind::Plus || kind == Kind::Reset ||
                kind == Kind::Run;

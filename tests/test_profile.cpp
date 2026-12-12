@@ -52,11 +52,31 @@ TEST_CASE("settings: round trip, partial files and errors") {
     CHECK(Settings{}.look.style == HighlightStyle::Ring);
     // A source's own look: an object; missing keys keep their value, unknown keys are reported.
     w.clear();
-    REQUIRE(parse_settings(R"({ "gaze_highlight_own": true, "gaze_look": { "style": "glow", "glow_luminance": 800,
+    REQUIRE(parse_settings(R"({ "gaze_highlight_own": true, "gaze_look": { "style": "halo", "glow_luminance": 800,
                                 "bogus": 1 } })", h, w));
     CHECK(h.gaze_highlight_own);
-    CHECK(h.gaze_look.style == HighlightStyle::Glow);
+    CHECK(h.gaze_look.style == HighlightStyle::Halo);
     CHECK(w.size() == 1);
+    // Styles of the 1.3.0 test builds that became switches: converted and reported once; the other
+    // keys of a look object still count.
+    Settings o;
+    w.clear();
+    REQUIRE(parse_settings(R"({ "highlight_style": "glow", "xr_left_look": { "style": "spill", "ring_gap": 0.3 } })", o, w));
+    CHECK(o.look.style == HighlightStyle::Ring);
+    CHECK(o.look.glow);
+    CHECK(o.xr_left_look.style == HighlightStyle::Ring);
+    CHECK(o.xr_left_look.flashlight);
+    CHECK(o.xr_left_look.ring_gap == doctest::Approx(0.3));
+    CHECK(w.size() == 2);
+    // New look keys round-trip.
+    o.look.ring_size = RingSize::Absolute, o.look.ring_diameter_mm = 7, o.look.light_falloff = LightFalloff::Flat;
+    o.look.glass_brightness = 0.2, o.look.flashlight_size = 2;
+    Settings o2;
+    w.clear();
+    REQUIRE(parse_settings(settings_json(o), o2, w));
+    CHECK(w.empty());
+    CHECK(o2.look == o.look);
+    CHECK(o2.xr_left_look == o.xr_left_look);
 
     Settings c;
     w.clear();

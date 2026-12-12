@@ -21,23 +21,39 @@ enum class EncoderPreset {
 };
 
 /// What the highlight of the focused / locked control looks like.
-/// Ring to Spill are "facing" styles: one shared object around the control, turned to the eye and
-/// placed every frame. Mesh and Shell copy the control's own geometry and animation.
+/// Ring to Glass are "facing" styles: one shared object around the control, turned to the eye and
+/// placed every frame. Mesh, Shell and GlassShell copy the control's own geometry and animation.
+/// (1.3.0 test builds also had "glow" and "spill": now the glow and flashlight switches.)
 enum class HighlightStyle {
-    Ring,     ///< thin ring around the control, facing the viewer (locked = thicker)
-    Brackets, ///< the ring's four corners only (4 arcs)
-    Dashed,   ///< dashed ring (12 dashes)
-    Dither,   ///< ring as a fine checkerboard (screen-door see-through)
-    Glow,     ///< ring that lights itself (TEXTURE_LIT on black): not lit by the sun
-    Halo,     ///< light billboards (LIGHT_CUSTOM) around the control: blended glow (experiment)
-    Spill,    ///< a small spot light (LIGHT_SPILL_CUSTOM) that lights the control (experiment)
-    Mesh,     ///< see-through grid shell that follows the control's animation
-    Shell,    ///< solid shell that follows the control's animation (XP12 can't make it translucent)
+    Ring,       ///< thin ring around the control, facing the viewer (locked = thicker)
+    Brackets,   ///< the ring's four corners only (4 arcs)
+    Dashed,     ///< dashed ring (12 dashes)
+    Dither,     ///< ring as a fine checkerboard (screen-door see-through)
+    Halo,       ///< light billboards (LIGHT_CUSTOM) around the control: blended glow
+    Glass,      ///< one flat light billboard over the control: tinted "glass" (experiment)
+    GlassShell, ///< flat light billboards spread over the control's surface (experiment)
+    Mesh,       ///< see-through grid shell that follows the control's animation
+    Shell,      ///< solid shell that follows the control's animation (XP12 can't make it translucent)
 };
 /// settings.json names of HighlightStyle, in enum order.
 const std::vector<const char*>& highlight_style_names();
-[[nodiscard]] constexpr bool is_facing(HighlightStyle s) { return s != HighlightStyle::Mesh && s != HighlightStyle::Shell; }
-[[nodiscard]] constexpr bool is_light(HighlightStyle s) { return s == HighlightStyle::Halo || s == HighlightStyle::Spill; }
+[[nodiscard]] constexpr bool is_facing(HighlightStyle s) {
+    return s != HighlightStyle::Mesh && s != HighlightStyle::Shell && s != HighlightStyle::GlassShell;
+}
+/// Styles made of lights (billboards X-Plane blends itself; the glow switch doesn't apply).
+[[nodiscard]] constexpr bool is_light(HighlightStyle s) {
+    return s == HighlightStyle::Halo || s == HighlightStyle::Glass || s == HighlightStyle::GlassShell;
+}
+/// Facing styles drawn as lines (ring width applies).
+[[nodiscard]] constexpr bool is_lined(HighlightStyle s) { return is_facing(s) && !is_light(s); }
+
+/// Facing styles' size: relative to the control (gap) or one absolute diameter for every control.
+enum class RingSize { Relative, Absolute };
+/// Profile of the halo / glass light billboards.
+enum class LightFalloff {
+    Soft, ///< bright centre fading to the edge
+    Flat, ///< even disc with a soft edge (no hot centre)
+};
 
 /// How a highlight looks. One global look (Settings::look); the gaze and each controller can have
 /// their own (Settings::gaze_highlight_own + gaze_look, ...), started as a copy of the global one.
@@ -46,20 +62,33 @@ struct HighlightLook {
     // Faint "blue glass" (user request 2026-11-15): the knob and its animation must stay easy to
     // see. The shell is double-sided, so the eye looks through two layers: alpha a appears as
     // about 1 - (1 - a)^2 (0.15 -> ~28 %, 0.22 -> ~39 %). XP12 draws plugin objects solid, so alpha
-    // only darkens; lights (halo, spill) use only the colour.
+    // only darkens; lights (halo, glass, flashlight) use only the colour.
     Rgba focus_color{0.55f, 0.80f, 1.0f, 0.15f};  ///< faint light blue
     Rgba locked_color{0.70f, 0.90f, 1.0f, 0.22f}; ///< a little brighter and whiter than focus
-    // Facing styles: the ring's inner radius = control radius * (1 + ring_gap), at least
-    // ring_gap_min_mm more than the control's radius.
+    // Facing styles, relative: the ring's inner radius = control radius * (1 + ring_gap), at least
+    // ring_gap_min_mm more than the control's radius while ring_gap >= 0 (a negative gap shrinks
+    // the ring into the control's click area). Absolute: inner diameter ring_diameter_mm.
+    RingSize ring_size = RingSize::Relative;
     double ring_gap = 0.10;
     double ring_gap_min_mm = 2.0;
+    double ring_diameter_mm = 12.0;
     double ring_width_mm = 1.5;      ///< line width, the same for every control
     double ring_locked_width = 2.0;  ///< the locked ring's width = ring_width_mm * this
     double dither_cell_mm = 0.8;     ///< dither: checkerboard cell size
+    /// Lines / mesh / shell also light themselves (TEXTURE_LIT): unchanged by day, glowing at night.
+    bool glow = false;
     double glow_luminance = 0;       ///< glow: GLOBAL_luminance in nits (0 = X-Plane's default)
     int halo_dots = 8;               ///< halo: lights around the ring (1 = one glow at the centre)
-    double light_size = 1.0;         ///< halo / spill: size factor
-    double light_brightness = 1.0;   ///< halo / spill: alpha of the lights (0..1)
+    LightFalloff light_falloff = LightFalloff::Soft; ///< halo: billboard profile (glass: always flat)
+    double light_size = 1.0;         ///< halo: size factor
+    double light_brightness = 1.0;   ///< halo: alpha of the lights (0..1)
+    double glass_size = 1.0;         ///< glass / glass_shell: billboard size factor
+    double glass_brightness = 0.35;  ///< glass / glass_shell: alpha of the billboards (0..1)
+    /// A small spot light (LIGHT_SPILL_CUSTOM) in front of the control, shining on it; any style.
+    /// Lights only what is dark: visible at night, hardly by day.
+    bool flashlight = false;
+    double flashlight_size = 1.0;       ///< reach factor
+    double flashlight_brightness = 1.0; ///< alpha of the light (0..1)
     double mesh_period_m = 0.006;    ///< mesh: grid spacing
     bool operator==(const HighlightLook&) const = default;
 };

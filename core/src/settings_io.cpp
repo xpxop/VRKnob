@@ -147,6 +147,9 @@ Field stick(StickSettings Settings::* m) {
 // --- Highlight look: one table of sub-fields, used flat at the top level (the global look, keys as
 // before 1.3.0: highlight_style, focus_color, ...) and as an object per source (gaze_look, ...).
 
+/// Start of a setter's message for an old value that was converted (applied, not an error).
+constexpr const char* kConverted = "converted: ";
+
 struct LookField {
     const char* key;  ///< key inside a look object
     const char* flat; ///< top-level key of the global look
@@ -160,6 +163,36 @@ template <class T> LookField look_plain(const char* key, const char* flat, T Hig
                 if (!j.is_number()) return "must be a number";
                 l.*m = j.get<T>();
                 return {};
+            }};
+}
+
+LookField look_bool(const char* key, bool HighlightLook::* m) {
+    return {key, key, [m](const HighlightLook& l) { return ordered_json(l.*m); },
+            [m](const ordered_json& j, HighlightLook& l) -> std::string {
+                if (!j.is_boolean()) return "must be true or false";
+                l.*m = j.get<bool>();
+                return {};
+            }};
+}
+
+template <class E>
+LookField look_enum(const char* key, E HighlightLook::* m, std::vector<std::pair<E, const char*>> names) {
+    return {key, key,
+            [m, names](const HighlightLook& l) {
+                for (const auto& [e, n] : names)
+                    if (e == l.*m) return ordered_json(n);
+                return ordered_json(names.front().second);
+            },
+            [m, names](const ordered_json& j, HighlightLook& l) -> std::string {
+                std::string all;
+                for (const auto& [e, n] : names) {
+                    if (j.is_string() && j.get<std::string>() == n) {
+                        l.*m = e;
+                        return {};
+                    }
+                    all += std::string(all.empty() ? "" : ", ") + "\"" + n + "\"";
+                }
+                return "must be one of " + all;
             }};
 }
 
@@ -189,21 +222,39 @@ const std::vector<LookField>& look_fields() {
                      l.style = static_cast<HighlightStyle>(i);
                      return {};
                  }
+             // Styles of the 1.3.0 test builds that became switches (applied, reported once).
+             if (j == "glow") {
+                 l.style = HighlightStyle::Ring, l.glow = true;
+                 return std::string(kConverted) + "\"glow\" is now style \"ring\" with \"glow\": true";
+             }
+             if (j == "spill") {
+                 l.style = HighlightStyle::Ring, l.flashlight = true;
+                 return std::string(kConverted) + "\"spill\" is now style \"ring\" with \"flashlight\": true";
+             }
              std::string all;
              for (const char* x : n) all += std::string(all.empty() ? "" : ", ") + "\"" + x + "\"";
              return "must be one of " + all;
          }},
         look_color("focus_color", &HighlightLook::focus_color),
         look_color("locked_color", &HighlightLook::locked_color),
+        look_enum("ring_size", &HighlightLook::ring_size, {{RingSize::Relative, "relative"}, {RingSize::Absolute, "absolute"}}),
         look_plain("ring_gap", "ring_gap", &HighlightLook::ring_gap),
         look_plain("ring_gap_min_mm", "ring_gap_min_mm", &HighlightLook::ring_gap_min_mm),
+        look_plain("ring_diameter_mm", "ring_diameter_mm", &HighlightLook::ring_diameter_mm),
         look_plain("ring_width_mm", "ring_width_mm", &HighlightLook::ring_width_mm),
         look_plain("ring_locked_width", "ring_locked_width", &HighlightLook::ring_locked_width),
         look_plain("dither_cell_mm", "dither_cell_mm", &HighlightLook::dither_cell_mm),
+        look_bool("glow", &HighlightLook::glow),
         look_plain("glow_luminance", "glow_luminance", &HighlightLook::glow_luminance),
         look_plain("halo_dots", "halo_dots", &HighlightLook::halo_dots),
+        look_enum("light_falloff", &HighlightLook::light_falloff, {{LightFalloff::Soft, "soft"}, {LightFalloff::Flat, "flat"}}),
         look_plain("light_size", "light_size", &HighlightLook::light_size),
         look_plain("light_brightness", "light_brightness", &HighlightLook::light_brightness),
+        look_plain("glass_size", "glass_size", &HighlightLook::glass_size),
+        look_plain("glass_brightness", "glass_brightness", &HighlightLook::glass_brightness),
+        look_bool("flashlight", &HighlightLook::flashlight),
+        look_plain("flashlight_size", "flashlight_size", &HighlightLook::flashlight_size),
+        look_plain("flashlight_brightness", "flashlight_brightness", &HighlightLook::flashlight_brightness),
         look_plain("mesh_period_m", "mesh_period_m", &HighlightLook::mesh_period_m),
     };
     return f;
@@ -224,14 +275,18 @@ Field look_object(HighlightLook Settings::* m) {
             },
             [m](const ordered_json& j, Settings& s) -> std::string {
                 if (!j.is_object()) return "must be an object {style, focus_color, ...}";
+                std::string note; // a converted old value (reported, but the other keys still count)
                 for (const auto& [k, v] : j.items()) {
                     if (k.starts_with("_")) continue;
                     const auto& f = look_fields();
                     const auto it = std::find_if(f.begin(), f.end(), [&](const LookField& lf) { return k == lf.key; });
                     if (it == f.end()) return "unknown key \"" + k + "\"";
-                    if (auto err = it->set(v, s.*m); !err.empty()) return "\"" + k + "\" " + err;
+                    if (auto err = it->set(v, s.*m); !err.empty()) {
+                        if (!err.starts_with(kConverted)) return "\"" + k + "\" " + err;
+                        note = "\"" + k + "\" " + err;
+                    }
                 }
-                return {};
+                return note;
             }};
 }
 
@@ -351,8 +406,8 @@ const std::vector<std::pair<const char*, Field>>& fields() {
 } // namespace
 
 const std::vector<const char*>& highlight_style_names() {
-    static const std::vector<const char*> n{"ring", "brackets", "dashed", "dither", "glow",
-                                            "halo", "spill",    "mesh",   "shell"};
+    static const std::vector<const char*> n{"ring", "brackets",    "dashed", "dither", "halo",
+                                            "glass", "glass_shell", "mesh",   "shell"};
     return n;
 }
 

@@ -51,10 +51,11 @@ struct Source {
     std::array<double, 4> trace_press{-1, -1, -1, -1}; ///< press time per turn command
     std::array<int, 4> trace_press_frame{};
     XPLMInstanceRef hl_inst = nullptr, ring_inst = nullptr, cross_inst = nullptr, laser_inst = nullptr;
+    XPLMInstanceRef flash_inst = nullptr; ///< the flashlight (HighlightLook::flashlight)
     XPLMObjectRef cross_obj = nullptr, laser_obj = nullptr; ///< this source's colour
     XPLMObjectRef hl_obj = nullptr;   ///< object of hl_inst
     XPLMObjectRef ring_obj = nullptr; ///< object of ring_inst
-    int hl_control = -1, ring_control = -1;
+    int hl_control = -1, ring_control = -1, flash_control = -1;
     [[nodiscard]] bool hand() const { return prefix[0] != '\0'; }
     /// Control that receives this source's input: the locked one, else the focus.
     [[nodiscard]] int target() const { return lock.locked() ? lock.control() : focus.control; }

@@ -15,7 +15,8 @@ void draw_ui_items(const std::vector<UiItem>& items, int l, int t, int hover_ite
     int font_h = 10;
     XPLMGetFontDimensions(xplmFont_Proportional, nullptr, &font_h, nullptr);
     static constexpr std::array<float, 3> white{1, 1, 1}, grey{0.75f, 0.75f, 0.75f}, blue{0.55f, 0.8f, 1.0f},
-        yellow{1.0f, 0.9f, 0.3f}, dim{0.6f, 0.6f, 0.6f};
+        yellow{1.0f, 0.9f, 0.3f}, dim{0.6f, 0.6f, 0.6f},
+        off{0.42f, 0.42f, 0.42f};
     for (std::size_t i = 0; i < items.size(); ++i) {
         const UiItem& it = items[i];
         const int x0 = l + it.rect.l, x1 = l + it.rect.r, y0 = t - it.rect.t, y1 = t - it.rect.b;
@@ -34,6 +35,7 @@ void draw_ui_items(const std::vector<UiItem>& items, int l, int t, int hover_ite
         case UiItem::Kind::Help: color = help_override.empty() ? &dim : &yellow; break;
         default: color = &white; break;
         }
+        if (it.disabled) color = &off;
         if (hover) color = &yellow;
         std::string text = it.kind == UiItem::Kind::Help && !help_override.empty() ? help_override : it.text;
         int x = x0 + 4;

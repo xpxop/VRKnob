@@ -99,13 +99,18 @@ void look_rows(std::vector<SettingRow>& rows, const char* group, int which, cons
     auto key = [obj](const char* inner, const char* flat) {
         return obj ? std::string(obj) + "." + inner : std::string(flat);
     };
-    using Pred = std::function<bool(HighlightStyle)>;
-    auto num = [&](const char* inner, const char* flat, const char* label, const char* help, auto field, double step,
-                   double lo, double hi, Pred uses) {
+    using Pred = std::function<bool(const HighlightLook&)>;
+    auto when = [active, L](Pred uses) {
+        return [active, L, uses](const Settings& s) { return active(s) && uses(cget(L, s)); };
+    };
+    auto look_pred = [L](Pred p) { return [L, p](const Settings& s) { return p(cget(L, s)); }; };
+    auto num = [&](const char* inner, const char* label, const char* help, auto field, double step, double lo,
+                   double hi, Pred uses, Pred enabled = {}) {
         SettingRow r;
-        r.key = key(inner, flat), r.group = group, r.label = label, r.help = help, r.kind = RowKind::Number;
+        r.key = key(inner, inner), r.group = group, r.label = label, r.help = help, r.kind = RowKind::Number;
         r.step = step, r.min = lo, r.max = hi, r.rebuild = true;
-        r.shown = [active, L, uses](const Settings& s) { return active(s) && uses(cget(L, s).style); };
+        r.shown = when(uses);
+        if (enabled) r.enabled = look_pred(enabled);
         r.get = [L, field](const Settings& s) { return static_cast<double>(cget(L, s).*field); };
         r.set = [L, field](Settings& s, double v) {
             using T = std::remove_reference_t<decltype(L(s).*field)>;
@@ -113,10 +118,29 @@ void look_rows(std::vector<SettingRow>& rows, const char* group, int which, cons
         };
         rows.push_back(std::move(r));
     };
+    auto flag = [&](const char* inner, const char* label, const char* help, bool HighlightLook::* field, Pred uses) {
+        SettingRow r;
+        r.key = key(inner, inner), r.group = group, r.label = label, r.help = help, r.kind = RowKind::Bool;
+        r.rebuild = true, r.shown = when(uses);
+        r.get = [L, field](const Settings& s) { return cget(L, s).*field ? 1.0 : 0.0; };
+        r.set = [L, field](Settings& s, double v) { L(s).*field = v > 0.5; };
+        rows.push_back(std::move(r));
+    };
+    auto pick = [&]<class E>(const char* inner, const char* label, const char* help, E HighlightLook::* field,
+                             std::vector<const char*> names, Pred uses) {
+        SettingRow r;
+        r.key = key(inner, inner), r.group = group, r.label = label, r.help = help, r.kind = RowKind::Choice;
+        r.rebuild = true, r.shown = when(uses);
+        for (const char* n : names) r.choices.emplace_back(n);
+        const double last = static_cast<double>(names.size() - 1);
+        r.get = [L, field](const Settings& s) { return static_cast<double>(cget(L, s).*field); };
+        r.set = [L, field, last](Settings& s, double v) { L(s).*field = static_cast<E>(static_cast<int>(std::clamp(v, 0.0, last))); };
+        rows.push_back(std::move(r));
+    };
     {
         SettingRow r;
         r.key = key("style", "highlight_style"), r.group = group, r.label = "  Style";
-        r.help = "ring, brackets, dashed, dither, glow (self-lit), halo / spill (lights, experiments), mesh, shell.";
+        r.help = "ring, brackets, dashed, dither, halo, glass / glass_shell (lights, experiments), mesh, shell.";
         r.kind = RowKind::Choice, r.rebuild = true, r.shown = active;
         for (const char* n : highlight_style_names()) r.choices.emplace_back(n);
         r.get = [L](const Settings& s) { return static_cast<double>(cget(L, s).style); };
@@ -130,31 +154,57 @@ void look_rows(std::vector<SettingRow>& rows, const char* group, int which, cons
           Access<Rgba>([look](Settings& s) -> Rgba& { return (s.*look).focus_color; }), active);
     color(rows, key("locked_color", "locked_color"), group, "  Locked colour", "Colour of the locked control's highlight.",
           Access<Rgba>([look](Settings& s) -> Rgba& { return (s.*look).locked_color; }), active);
-    const Pred facing = [](HighlightStyle st) { return is_facing(st); };
-    const Pred lined = [](HighlightStyle st) { return is_facing(st) && st != HighlightStyle::Spill; };
-    num("ring_gap", "ring_gap", "  Ring gap (x radius)",
-        "Space between control and ring as a fraction of the control's radius (0.10 = ring 10 % larger).",
-        &HighlightLook::ring_gap, 0.02, 0, 2, facing);
-    num("ring_gap_min_mm", "ring_gap_min_mm", "  Ring gap min (mm)", "The gap is at least this wide (small knobs).",
-        &HighlightLook::ring_gap_min_mm, 0.5, 0, 20, facing);
-    num("ring_width_mm", "ring_width_mm", "  Ring width (mm)", "Line width of the ring, the same for every control.",
+    const Pred facing = [](const HighlightLook& l) { return is_facing(l.style); };
+    const Pred lined = [](const HighlightLook& l) { return is_lined(l.style); };
+    const Pred relative = [](const HighlightLook& l) { return l.ring_size == RingSize::Relative; };
+    const Pred absolute = [](const HighlightLook& l) { return l.ring_size == RingSize::Absolute; };
+    pick("ring_size", "  Ring size", "relative: gap to each control's size; absolute: one diameter for every control.",
+         &HighlightLook::ring_size, {"relative", "absolute"}, facing);
+    num("ring_gap", "  Ring gap (x radius)",
+        "Gap as a fraction of the control's radius (0.10 = 10 % larger); below 0 the ring shrinks into the control.",
+        &HighlightLook::ring_gap, 0.02, -0.5, 2, facing, relative);
+    num("ring_gap_min_mm", "  Ring gap min (mm)", "The gap is at least this wide (small knobs); not for a gap below 0.",
+        &HighlightLook::ring_gap_min_mm, 0.5, 0, 20, facing, relative);
+    num("ring_diameter_mm", "  Ring diameter (mm)", "Inner diameter of the ring, the same for every control.",
+        &HighlightLook::ring_diameter_mm, 1, 3, 60, facing, absolute);
+    num("ring_width_mm", "  Ring width (mm)", "Line width of the ring, the same for every control.",
         &HighlightLook::ring_width_mm, 0.1, 0.2, 10, lined);
-    num("ring_locked_width", "ring_locked_width", "  Locked width (x)", "The locked ring is this many times wider.",
+    num("ring_locked_width", "  Locked width (x)", "The locked ring is this many times wider.",
         &HighlightLook::ring_locked_width, 0.25, 1, 5, lined);
-    num("dither_cell_mm", "dither_cell_mm", "  Dither cell (mm)",
+    num("dither_cell_mm", "  Dither cell (mm)",
         "Checkerboard cell size; small cells look see-through (raise the ring width for a wider band).",
-        &HighlightLook::dither_cell_mm, 0.1, 0.2, 5, [](HighlightStyle st) { return st == HighlightStyle::Dither; });
-    num("glow_luminance", "glow_luminance", "  Glow luminance (nits)",
-        "Brightness of the self-lit ring (GLOBAL_luminance); 0 = X-Plane's default. Experiment.",
-        &HighlightLook::glow_luminance, 100, 0, 10000, [](HighlightStyle st) { return st == HighlightStyle::Glow; });
-    num("halo_dots", "halo_dots", "  Halo lights", "Number of glow lights around the control; 1 = one glow on its centre.",
-        &HighlightLook::halo_dots, 1, 1, 32, [](HighlightStyle st) { return st == HighlightStyle::Halo; });
-    num("light_size", "light_size", "  Light size (x)", "Size factor of the halo lights / reach of the spill light.",
-        &HighlightLook::light_size, 0.1, 0.1, 10, [](HighlightStyle st) { return is_light(st); });
-    num("light_brightness", "light_brightness", "  Light brightness", "Alpha of the halo / spill lights (0..1).",
-        &HighlightLook::light_brightness, 0.05, 0, 1, [](HighlightStyle st) { return is_light(st); });
-    num("mesh_period_m", "mesh_period_m", "  Mesh spacing (m)", "Grid spacing of the mesh highlight.",
-        &HighlightLook::mesh_period_m, 0.001, 0.002, 0.03, [](HighlightStyle st) { return st == HighlightStyle::Mesh; });
+        &HighlightLook::dither_cell_mm, 0.1, 0.2, 5, [](const HighlightLook& l) { return l.style == HighlightStyle::Dither; });
+    num("halo_dots", "  Halo lights", "Number of glow lights around the control; 1 = one glow on its centre.",
+        &HighlightLook::halo_dots, 1, 1, 32, [](const HighlightLook& l) { return l.style == HighlightStyle::Halo; });
+    pick("light_falloff", "  Halo falloff", "soft: bright centre fading out; flat: even disc with a soft edge.",
+         &HighlightLook::light_falloff, {"soft", "flat"}, [](const HighlightLook& l) { return l.style == HighlightStyle::Halo; });
+    num("light_size", "  Halo size (x)", "Size factor of the halo lights.", &HighlightLook::light_size, 0.1, 0.1, 10,
+        [](const HighlightLook& l) { return l.style == HighlightStyle::Halo; });
+    num("light_brightness", "  Halo brightness", "Alpha of the halo lights (0..1).", &HighlightLook::light_brightness,
+        0.05, 0, 1, [](const HighlightLook& l) { return l.style == HighlightStyle::Halo; });
+    const Pred glassy = [](const HighlightLook& l) {
+        return l.style == HighlightStyle::Glass || l.style == HighlightStyle::GlassShell;
+    };
+    num("glass_size", "  Glass size (x)", "Size factor of the glass light(s).", &HighlightLook::glass_size, 0.1, 0.1,
+        10, glassy);
+    num("glass_brightness", "  Glass brightness", "Alpha of the glass light(s) (0..1); low = faint tint.",
+        &HighlightLook::glass_brightness, 0.05, 0, 1, glassy);
+    num("mesh_period_m", "  Mesh spacing (m)", "Grid spacing of the mesh highlight.", &HighlightLook::mesh_period_m,
+        0.001, 0.002, 0.03, [](const HighlightLook& l) { return l.style == HighlightStyle::Mesh; });
+    const Pred not_light = [](const HighlightLook& l) { return !is_light(l.style); };
+    const Pred glow_on = [](const HighlightLook& l) { return l.glow; };
+    flag("glow", "  Glow", "The highlight also lights itself: unchanged by day, glowing at night.",
+         &HighlightLook::glow, not_light);
+    num("glow_luminance", "  Glow luminance (nits)", "Brightness of the glow (GLOBAL_luminance); 0 = X-Plane's default.",
+        &HighlightLook::glow_luminance, 100, 0, 10000, not_light, glow_on);
+    const Pred any = [](const HighlightLook&) { return true; };
+    const Pred flash_on = [](const HighlightLook& l) { return l.flashlight; };
+    flag("flashlight", "  Flashlight", "A small light shining on the control (any style); shows at night, hardly by day.",
+         &HighlightLook::flashlight, any);
+    num("flashlight_size", "  Flashlight reach (x)", "Reach factor of the flashlight.", &HighlightLook::flashlight_size,
+        0.1, 0.1, 10, any, flash_on);
+    num("flashlight_brightness", "  Flashlight brightness", "Alpha of the flashlight (0..1).",
+        &HighlightLook::flashlight_brightness, 0.05, 0, 1, any, flash_on);
 }
 
 /// Invert / deadzone / max steps/s / expo rows of an axis-like struct (AxisSettings, StickSettings),
@@ -651,8 +701,15 @@ std::vector<UiItem> settings_page(const Settings& s, int group, int hover_row, c
         if (r.shown && !r.shown(s)) continue;
         const int ri = static_cast<int>(i), b = y + kSettingsRowHeight - 3;
         if (ri == hover_row) help = r.help;
-        items.push_back({UiItem::Kind::Label, {kMargin, y, kValueL - 4, b}, row_label(r, ctx), ri});
-        if (r.kind == RowKind::Command) {
+        const bool off = r.enabled && !r.enabled(s);
+        UiItem lab{UiItem::Kind::Label, {kMargin, y, kValueL - 4, b}, row_label(r, ctx), ri};
+        lab.disabled = off;
+        items.push_back(std::move(lab));
+        if (off) { // greyed out: the value only, no buttons
+            UiItem v{UiItem::Kind::Value, {kValueL, y, kValueR, b}, row_value_text(s, r), ri};
+            v.disabled = true;
+            items.push_back(std::move(v));
+        } else if (r.kind == RowKind::Command) {
             items.push_back({UiItem::Kind::Run, {kValueL, y, kPlusR, b}, "learn: click, then move the stick", ri});
         } else {
             UiItem v{UiItem::Kind::Value, {kValueL, y, kValueR, b}, row_value_text(s, r), ri};

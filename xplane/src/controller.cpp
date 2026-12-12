@@ -155,6 +155,7 @@ struct Prepared {
         HighlightLook look;
         std::string facing_file; ///< facing styles: one shared object
         std::string facing_locked_file; ///< dither: the locked colour's object ("" = facing_file)
+        std::string flash_file;         ///< the flashlight ("" = off)
         std::vector<std::array<std::string, 2>> control_files; ///< mesh / shell: per control: focus, locked ("" = same)
     };
     std::vector<Slot> slots;
@@ -230,7 +231,7 @@ Prepared prepare(int generation, std::shared_ptr<const AircraftModel> model,
         const HighlightLook& look = source_look(settings, i);
         auto it = std::find_if(p.slots.begin(), p.slots.end(), [&](const auto& sl) { return sl.look == look; });
         if (it == p.slots.end()) {
-            p.slots.push_back(Prepared::Slot{look, {}, {}, {}});
+            p.slots.push_back(Prepared::Slot{look, {}, {}, {}, {}});
             it = p.slots.end() - 1;
         }
         p.slot_of[static_cast<std::size_t>(i)] = static_cast<int>(it - p.slots.begin());
@@ -246,9 +247,9 @@ Prepared prepare(int generation, std::shared_ptr<const AircraftModel> model,
     const auto png = palette_png(colors);
     std::vector<Rgba> opaque = colors;
     for (Rgba& c : opaque) c.a = 1;
-    const auto lit_png = palette_png(opaque), black = black_png(), halo = halo_png();
+    const auto lit_png = palette_png(opaque), halo = halo_png(), glass_tex = glass_png();
     bool ok = write("palette.png", png.data(), png.size()) && write("palette_lit.png", lit_png.data(), lit_png.size()) &&
-              write("black.png", black.data(), black.size()) && write("halo.png", halo.data(), halo.size());
+              write("halo.png", halo.data(), halo.size()) && write("glass.png", glass_tex.data(), glass_tex.size());
     static constexpr std::array<std::size_t, 3> cells{kCrossCell, kLeftCell, kRightCell};
     static constexpr std::array<const char*, 3> names{"", "_left", "_right"};
     for (std::size_t i = 0; i < 3 && ok; ++i) {
@@ -267,6 +268,11 @@ Prepared prepare(int generation, std::shared_ptr<const AircraftModel> model,
     for (std::size_t k = 0; k < p.slots.size() && ok; ++k) {
         auto& sl = p.slots[k];
         const UV focus = palette_uv(slot_cell(k, false)), locked = palette_uv(slot_cell(k, true));
+        if (sl.look.flashlight) {
+            const std::string text = make_flashlight_object(sl.look, "palette.png", kVariantRef, kLightRef);
+            sl.flash_file = std::format("look{}_flash.obj", k);
+            ok = write(sl.flash_file, text.data(), text.size());
+        }
         if (is_facing(sl.look.style)) {
             FacingFiles files;
             if (sl.look.style == HighlightStyle::Dither) { // the colour is in the texture: one object per colour
@@ -290,22 +296,33 @@ Prepared prepare(int generation, std::shared_ptr<const AircraftModel> model,
             const auto focus_png = mesh_png(sl.look.focus_color), locked_png = mesh_png(sl.look.locked_color);
             const std::string fp = std::format("look{}_mesh_focus.png", k), lp = std::format("look{}_mesh_locked.png", k);
             ok = write(fp, focus_png.data(), focus_png.size()) && write(lp, locked_png.data(), locked_png.size());
-            const ObjStyle mesh{glass, "ATTR_no_blend 0.5\n", sl.look.mesh_period_m};
+            const ObjStyle mesh_f{glass + glow_header(sl.look, fp), "ATTR_no_blend 0.5\n", sl.look.mesh_period_m};
+            const ObjStyle mesh_l{glass + glow_header(sl.look, lp), "ATTR_no_blend 0.5\n", sl.look.mesh_period_m};
             for (std::size_t i = 0; i < cp->controls.size() && ok; ++i) {
                 const auto groups = highlight_groups(*cp, *model, i, 1.1, 0.002);
                 if (groups.empty()) continue;
-                const std::string f = make_obj8_animated(groups, {UV{}}, fp, "", mesh);
-                const std::string l = make_obj8_animated(groups, {UV{}}, lp, "", mesh);
+                const std::string f = make_obj8_animated(groups, {UV{}}, fp, "", mesh_f);
+                const std::string l = make_obj8_animated(groups, {UV{}}, lp, "", mesh_l);
+                const std::string fn = std::format("look{}_c{}.obj", k, i), ln = std::format("look{}_c{}L.obj", k, i);
+                ok = write(fn, f.data(), f.size()) && write(ln, l.data(), l.size());
+                sl.control_files[i] = {fn, ln};
+            }
+        } else if (sl.look.style == HighlightStyle::GlassShell) {
+            for (std::size_t i = 0; i < cp->controls.size() && ok; ++i) {
+                const auto groups = highlight_groups(*cp, *model, i, 1.1, 0.002);
+                if (groups.empty()) continue;
+                const std::string f = make_glass_shell_object(groups, sl.look, sl.look.focus_color, "glass.png", kLightRef);
+                const std::string l = make_glass_shell_object(groups, sl.look, sl.look.locked_color, "glass.png", kLightRef);
                 const std::string fn = std::format("look{}_c{}.obj", k, i), ln = std::format("look{}_c{}L.obj", k, i);
                 ok = write(fn, f.data(), f.size()) && write(ln, l.data(), l.size());
                 sl.control_files[i] = {fn, ln};
             }
         } else {
+            const ObjStyle shell{glass + glow_header(sl.look, "palette_lit.png"), {}, 0};
             for (std::size_t i = 0; i < cp->controls.size() && ok; ++i) {
                 const auto groups = highlight_groups(*cp, *model, i, 1.1, 0.002);
                 if (groups.empty()) continue;
-                const std::string text =
-                    make_obj8_animated(groups, {focus, locked}, "palette.png", kVariantRef, ObjStyle{glass, {}, 0});
+                const std::string text = make_obj8_animated(groups, {focus, locked}, "palette.png", kVariantRef, shell);
                 const std::string name = std::format("look{}_c{}.obj", k, i);
                 ok = write(name, text.data(), text.size());
                 sl.control_files[i] = {name, ""};
@@ -437,6 +454,7 @@ struct Controller::Impl {
     struct SlotObjs {
         HighlightLook look;
         XPLMObjectRef facing = nullptr, facing_locked = nullptr; ///< facing_locked: dither only
+        XPLMObjectRef flash = nullptr;                           ///< the flashlight (if on)
         std::vector<std::array<XPLMObjectRef, 2>> objs; ///< per control: focus, locked (nullptr = use focus)
     };
     std::vector<SlotObjs> slots;
@@ -725,12 +743,12 @@ void Controller::Impl::update_menu() {
 
 void Controller::Impl::destroy_instances() {
     for (Source& s : src) {
-        for (XPLMInstanceRef* i : {&s.hl_inst, &s.cross_inst, &s.ring_inst, &s.laser_inst}) {
+        for (XPLMInstanceRef* i : {&s.hl_inst, &s.cross_inst, &s.ring_inst, &s.laser_inst, &s.flash_inst}) {
             if (*i) XPLMDestroyInstance(*i);
             *i = nullptr;
         }
         s.hl_obj = s.ring_obj = nullptr;
-        s.hl_control = s.ring_control = -1;
+        s.hl_control = s.ring_control = s.flash_control = -1;
     }
 }
 
@@ -747,6 +765,7 @@ void Controller::Impl::clear_aircraft() {
                 if (o) XPLMUnloadObject(o);
         if (sl.facing) XPLMUnloadObject(sl.facing);
         if (sl.facing_locked) XPLMUnloadObject(sl.facing_locked);
+        if (sl.flash) XPLMUnloadObject(sl.flash);
     }
     slots.clear();
     for (XPLMObjectRef* o : {&src[0].cross_obj, &src[1].cross_obj, &src[2].cross_obj, &src[1].laser_obj,
@@ -857,6 +876,7 @@ void Controller::Impl::finish_prepare() {
         if (!p.slots[k].facing_file.empty()) load_list.emplace_back(p.slots[k].facing_file, &so.facing);
         if (!p.slots[k].facing_locked_file.empty())
             load_list.emplace_back(p.slots[k].facing_locked_file, &so.facing_locked);
+        if (!p.slots[k].flash_file.empty()) load_list.emplace_back(p.slots[k].flash_file, &so.flash);
         so.objs.assign(p.slots[k].control_files.size(), {nullptr, nullptr});
         for (std::size_t i = 0; i < p.slots[k].control_files.size(); ++i)
             for (std::size_t f = 0; f < 2; ++f)
@@ -882,7 +902,12 @@ void Controller::Impl::load_some_objects() {
                                           [](const auto& e) { return *e.second != nullptr; });
         auto style = [&](std::size_t i) {
             const auto k = static_cast<std::size_t>(slot_of[i]);
-            return k < slots.size() ? highlight_style_names()[static_cast<std::size_t>(slots[k].look.style)] : "?";
+            if (k >= slots.size()) return std::string("?");
+            const HighlightLook& l = slots[k].look;
+            std::string n = highlight_style_names()[static_cast<std::size_t>(l.style)];
+            if (l.glow && !is_light(l.style)) n += "+glow";
+            if (l.flashlight) n += "+flashlight";
+            return n;
         };
         log("overlay objects loaded: {} of {} (highlight style gaze {}, left {}, right {}; {} look(s); cross {})",
             loaded, load_list.size(), style(kGaze), style(kLeft), style(kRight), slots.size(),
@@ -940,6 +965,9 @@ void Controller::Impl::sync_instances() {
             so.ring_obj = facing;
         }
         so.ring_control = so.ring_inst ? shown[i] : -1;
+        // The flashlight: any style, placed like the facing object.
+        want_inst(so.flash_inst, sl && sl->flash && shown[i] >= 0, sl ? sl->flash : nullptr);
+        so.flash_control = so.flash_inst ? shown[i] : -1;
 
         // Shell / mesh: one object per control (mesh: a separate object for the locked colour).
         XPLMObjectRef want = nullptr;
@@ -1092,7 +1120,7 @@ void Controller::Impl::update() {
     }
     if (!cockpit) return;
     const bool any_inst = std::any_of(src.begin(), src.end(), [](const Source& so) {
-        return so.hl_inst || so.cross_inst || so.ring_inst || so.laser_inst;
+        return so.hl_inst || so.cross_inst || so.ring_inst || so.laser_inst || so.flash_inst;
     });
     if (!any_inst) return;
 
@@ -1130,13 +1158,31 @@ void Controller::Impl::update() {
                 const HighlightLook& look = slots[k].look;
                 const double r = ring_radius(look, b.radius);
                 const Vec3 dir = to / dist;
-                const Vec3 p_obj = b.center - dir * std::min(r, 0.5 * dist);
+                // At the front of the bounding sphere (a ring smaller than the control stays in front of it).
+                const Vec3 p_obj = b.center - dir * std::min(std::max(r, b.radius), 0.5 * dist);
                 const Vec3 wdir = normalize(a2w.transform_dir(dir));
                 const double heading = rad_to_deg(std::atan2(wdir.x, -wdir.z));
                 const double pitch = rad_to_deg(std::asin(std::clamp(wdir.y, -1.0, 1.0)));
                 const bool locked_ring = so.lock.locked() && so.ring_control == so.lock.control();
                 place(so.ring_inst, a2w.transform_point(p_obj - cockpit->cg_offset), pitch, heading, 0.0,
                       static_cast<float>(facing_variant(look, b.radius, locked_ring)));
+            }
+        }
+        if (so.flash_inst && so.flash_control >= 0 &&
+            static_cast<std::size_t>(so.flash_control) < cockpit->controls.size()) {
+            // The flashlight: at the front of the control's bounding sphere, shining at it (-z).
+            const Sphere b = cockpit->controls[static_cast<std::size_t>(so.flash_control)].bounds;
+            const Vec3 to = b.center - eye;
+            const double dist = length(to);
+            if (dist > 1e-6) {
+                const Vec3 dir = to / dist;
+                const Vec3 p_obj = b.center - dir * std::min(b.radius, 0.5 * dist);
+                const Vec3 wdir = normalize(a2w.transform_dir(dir));
+                const double heading = rad_to_deg(std::atan2(wdir.x, -wdir.z));
+                const double pitch = rad_to_deg(std::asin(std::clamp(wdir.y, -1.0, 1.0)));
+                const bool locked = so.lock.locked() && so.flash_control == so.lock.control();
+                place(so.flash_inst, a2w.transform_point(p_obj - cockpit->cg_offset), pitch, heading, 0.0,
+                      static_cast<float>(flashlight_variant(b.radius, locked)));
             }
         }
         if (so.laser_inst) {

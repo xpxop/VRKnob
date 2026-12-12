@@ -2,7 +2,7 @@
 
 > **Living document.** Claude updates the status sections whenever a step finishes, a test result comes in, or the plan changes, and tells the user each time. Working rules and build commands are in `CLAUDE.md`.
 
-## Status at a glance (last updated 2026-12-12, **version 1.2.0 released**: eye tracking, Vive wands, Index/WMR/HP buttons (untested); highlight looks/styles built, sim test pending)
+## Status at a glance (last updated 2026-12-12, **version 1.2.0 released**: eye tracking, Vive wands, Index/WMR/HP buttons (untested); highlight looks/styles tested; glow/flashlight switches, absolute ring size and glass styles built, sim test pending)
 
 | Step | What | State |
 | --- | --- | --- |
@@ -19,7 +19,7 @@
 
 **Next action:**
 0. **User:** GitHub Sponsors for `xpxop` waits for GitHub's approval; until then the README link and the Sponsor button lead nowhere. Optional: Ko-fi for people without a GitHub account.
-1. **User: test the highlight styles** (status log 2026-12-12, steps 1–7): which styles stay, defaults for gap/width.
+1. **User: test the highlight follow-up** (status log 2026-12-12 (later), steps 1–6): absolute ring size, glow and flashlight switches, halo flat, glass / glass_shell. Then pick defaults; maybe rebuild only the overlays on settings clicks (each click rebuilds the cockpit now).
 2. **Feedback:** Knobster mode (modes folder: the KnobXP docs say `C:\Users\<name>\KnobXP\modes\` on Windows, the user expected it in `Resources/plugins/KnobXP/`; README now names both, confirm with a Knobster owner) and Index / WMR / HP buttons are untested (marked in README/CHANGELOG); fix or confirm when users report.
 3. **Later:** M3 Step 2 tuning (§8 M3).
 
@@ -1016,6 +1016,23 @@ Neither sim gives plugins eye gaze. An OpenXR API layer would read `XR_EXT_eye_g
     5. Halo / spill: visible at all by day / night? Calibrate Light size (billboard size is not in metres) and brightness; halo lights 1 vs 8.
     6. Edit the look of > left controller > Own look on, pick another style: the left controller's highlight differs from the gaze.
     7. Report per style: works / doesn't / how it looks; send `Log.txt`.
+- **2026-12-12 (later):** **Highlight test results** (`xp12_files/Log.txt`, C172 G1000, VR, SteamVR; all overlay objects loaded, no OBJ errors): ring gap / gap min / width all work, but rings must get even smaller than gap 0 allows (the ring follows the click-area sphere, often larger than the visible knob; smallest ring radius was 6 mm). `brackets`, `dashed`, `dither` work: keep. `glow` (black base + lit texture) shows only in the dark. `halo` works by day and at night (night a little darker); 1 light = partly see-through with a whitish centre, which suggested "blue glass" lights. `spill` works only in the dark and looks like a small flashlight. Noted: each settings click rebuilds the whole cockpit (100–140 ms); not changed yet.
+- **2026-12-12 (later):** **Implemented the follow-up plan** (user: "go implement as described"):
+  - **Ring size:** `ring_size` relative / absolute; absolute = `ring_diameter_mm` (default 12, 3–60) for every control; relative `ring_gap` may go down to −0.5 (then `ring_gap_min_mm` doesn't apply). `FacingSizes` now 1.5 mm – 15 cm (96 sizes). A ring smaller than the control is placed at the front of its bounding sphere.
+  - **Settings window:** rows can be greyed out (`SettingRow::enabled`; `UiItem::disabled`: label + value in dark grey, no buttons): gap / gap min vs. diameter, glow luminance (glow off), flashlight reach/brightness (flashlight off).
+  - **Glow switch** (`glow`, `glow_luminance`) for ring, brackets, dashed, dither, mesh, shell: the coloured base stays and `TEXTURE_LIT` (palette_lit / the dither or mesh texture) is added (`glow_header()`), so by day it looks as before and at night it glows. Style `glow` removed.
+  - **Flashlight switch** (`flashlight`, `flashlight_size`, `flashlight_brightness`), any style: its own light-only object per look (`look{k}_flash.obj`, `make_flashlight_object`, variant `flashlight_variant(control radius)`), an extra instance per source (`Source::flash_inst`) placed at the front of the control's bounding sphere. Style `spill` removed.
+  - **Halo:** `light_falloff` soft / flat (flat = `glass.png`, even disc with a smooth edge).
+  - **New styles (experiments):** `glass` (one flat `LIGHT_CUSTOM` over the control, `glass_size`, `glass_brightness` 0.35, locked ×1.3) and `glass_shell` (per control, focus + locked files: up to 40 flat billboards spread evenly over the highlight groups' surface (`spread_points`), inside each group's ANIM chain so they follow the control).
+  - Old values `"glow"` / `"spill"` load as ring + glow / flashlight with one log line. The log line `overlay objects loaded` names `+glow` / `+flashlight`.
+  - Tests: 147 pass. `./build.sh all` clean.
+  - **To test in the sim (C172, by day and at night):**
+    1. Log: `overlay objects loaded: N of N`, no OBJ errors about `generated/ctl/look*`.
+    2. Ring size absolute: try 6–12 mm; relative with a negative gap. Greyed-out rows switch with Ring size.
+    3. Glow on with ring / dither / shell: by day as before? At night glowing?
+    4. Flashlight on with ring and with shell: at night a small spot on the control; locked slightly wider.
+    5. Halo falloff flat (1 light): still a white centre?
+    6. `glass` and `glass_shell`: does it read as tinted glass? Try glass brightness 0.15–0.6 and glass size; glass_shell on knobs that move (heading bug) and larger controls.
 - **Lock state machine:**
   - `IDLE`: highlight the current candidate.
   - First tick or press: lock and pass the input through.

@@ -250,8 +250,37 @@ TEST_CASE("settings ui: highlight page edits the global look or a source's own l
     s.look.style = HighlightStyle::Halo;
     CHECK(shown("light_size"));
     CHECK(shown("halo_dots"));
-    s.look.style = HighlightStyle::Spill;
     CHECK_FALSE(shown("ring_width_mm"));
+    CHECK_FALSE(shown("glow")); // lights: no glow switch
+    CHECK(shown("flashlight"));
+    s.look.style = HighlightStyle::GlassShell;
+    CHECK(shown("glass_brightness"));
+    CHECK_FALSE(shown("ring_size"));
+    s.look.style = HighlightStyle::Shell;
+    CHECK(shown("glow"));
+    // Greyed out (shown, no buttons) while the switch / size mode doesn't use them.
+    auto buttons = [&](std::string_view key) {
+        const auto items = settings_page(s, page, -1);
+        return std::count_if(items.begin(), items.end(), [&](const UiItem& it) { return it.row == row_index(key) && it.clickable(); });
+    };
+    auto greyed = [&](std::string_view key) {
+        const auto items = settings_page(s, page, -1);
+        return std::any_of(items.begin(), items.end(), [&](const UiItem& it) { return it.row == row_index(key) && it.disabled; });
+    };
+    CHECK(greyed("glow_luminance"));
+    CHECK(buttons("glow_luminance") == 0);
+    CHECK(greyed("flashlight_size"));
+    s.look.glow = true;
+    CHECK_FALSE(greyed("glow_luminance"));
+    CHECK(buttons("glow_luminance") == 3);
+    s.look.style = HighlightStyle::Ring;
+    CHECK_FALSE(greyed("ring_gap"));
+    CHECK(greyed("ring_diameter_mm"));
+    s.look.ring_size = RingSize::Absolute;
+    CHECK(greyed("ring_gap"));
+    CHECK(greyed("ring_gap_min_mm"));
+    CHECK_FALSE(greyed("ring_diameter_mm"));
+    s.look = HighlightLook{};
     s.look.style = HighlightStyle::Ring;
     s.look.ring_width_mm = 3;
 

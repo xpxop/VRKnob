@@ -2,16 +2,20 @@
 
 ## Unreleased
 
-- **Highlight styles to try:** besides `ring`, `mesh` and `shell` now `brackets` (the ring's corners),
-  `dashed`, `dither` (checkerboard ring), and the experiments `glow` (self-lit ring), `halo` (glowing
-  light dots) and `spill` (a small light on the control). Feedback welcome; styles that don't work
-  will be dropped again.
-- **Ring size and width:** gap to the control (fraction of its radius, with a minimum in mm), line
-  width in mm (the same for every control), locked width factor.
+- **Highlight styles:** besides `ring`, `mesh` and `shell` now `brackets` (the ring's corners),
+  `dashed`, `dither` (checkerboard ring) and `halo` (glowing light dots, or one glow on the control),
+  plus the experiments `glass` (one faint, flat light over the control) and `glass_shell` (faint
+  lights spread over the control's surface).
+- **Glow** (switch, any line or shell style): the highlight also lights itself, glowing at night.
+- **Flashlight** (switch, any style): a small light shines on the control; shows at night.
+- **Ring size and width:** relative to the control (gap as a fraction of its radius, with a minimum
+  in mm; a negative gap makes the ring smaller than the control) or one absolute diameter in mm for
+  every control; line width in mm (the same for every control), locked width factor. Rings can now
+  be as small as 3 mm.
 - **Own highlight per source:** the gaze and each controller can use the global look or their own
   (style, colours, sizes). New settings tab **Highlight** with all highlight settings; the
   controller highlight switches moved there from the hand tabs. Your settings keep working.
-- The settings window is a little wider.
+- The settings window is a little wider; settings that don't apply right now are greyed out.
 
 ## 1.2.0 (2026-12-02)
 

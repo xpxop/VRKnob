@@ -289,21 +289,28 @@ switching an own look on starts it as a copy of the global look.
 | --- | --- | --- |
 | `highlight` | true | gaze highlight on/off (controllers: `xr_left_highlight`, `xr_right_highlight`, default off) |
 | `highlight_style` | `"ring"` | see the styles below |
-| `focus_color`, `locked_color` | light blue | `[r, g, b, a]`; X-Plane 12 draws plugin objects opaque, so `a` only darkens (mesh, dither, glow, halo and spill use only r, g, b) |
-| `ring_gap` | 0.10 | space between control and ring as a fraction of the control's radius |
-| `ring_gap_min_mm` | 2.0 | ... but at least this many millimetres |
+| `focus_color`, `locked_color` | light blue | `[r, g, b, a]`; X-Plane 12 draws plugin objects opaque, so `a` only darkens (mesh, dither and the lights use only r, g, b) |
+| `ring_size` | `"relative"` | `"relative"`: the ring follows each control's size (`ring_gap`, `ring_gap_min_mm`); `"absolute"`: one diameter for every control (`ring_diameter_mm`) |
+| `ring_gap` | 0.10 | relative: gap between control and ring as a fraction of the control's radius; below 0 the ring shrinks into the control's click area (down to -0.5) |
+| `ring_gap_min_mm` | 2.0 | relative: ... but at least this many millimetres (only while `ring_gap` >= 0) |
+| `ring_diameter_mm` | 12 | absolute: inner diameter of the ring in millimetres |
 | `ring_width_mm` | 1.5 | line width in millimetres, the same for every control |
 | `ring_locked_width` | 2.0 | the locked ring is this many times wider |
 | `dither_cell_mm` | 0.8 | dither: checkerboard cell size |
-| `glow_luminance` | 0 | glow: brightness in nits (`GLOBAL_luminance`); 0 = X-Plane's default |
+| `glow` | false | ring, brackets, dashed, dither, mesh, shell: the highlight also lights itself: unchanged by day, glowing at night |
+| `glow_luminance` | 0 | glow brightness in nits (`GLOBAL_luminance`); 0 = X-Plane's default |
+| `flashlight` | false | any style: a small light in front of the control shines on it; shows at night, hardly by day |
+| `flashlight_size`, `flashlight_brightness` | 1.0, 1.0 | flashlight: reach factor, brightness (alpha) |
 | `halo_dots` | 8 | halo: lights around the control; 1 = one glow on its centre |
-| `light_size` | 1.0 | halo / spill: size factor (halo lights) or reach factor (spill light) |
-| `light_brightness` | 1.0 | halo / spill: brightness (alpha) of the lights |
+| `light_falloff` | `"soft"` | halo: `"soft"` (bright centre) or `"flat"` (even disc with a soft edge) |
+| `light_size`, `light_brightness` | 1.0, 1.0 | halo: size factor, brightness (alpha) |
+| `glass_size`, `glass_brightness` | 1.0, 0.35 | glass / glass_shell: size factor, brightness (alpha) |
 | `mesh_period_m` | 0.006 | grid spacing of the mesh highlight in metres |
 | `highlight_blend` | `"plain"` | mesh / shell: `"glass"` adds BLEND_GLASS; has no effect for plugin objects in X-Plane 12 (experiments only) |
 
-Styles (`ring` to `spill` are drawn around the control and turned towards you; `halo`, `spill` and
-`glow` are **experiments**: tell us how they look by day and by night):
+Styles (`ring` to `glass` are drawn in front of the control and turned towards you; `halo`, `glass`
+and `glass_shell` are lights, which X-Plane blends with what is behind them; `glass` and
+`glass_shell` are **experiments**):
 
 | style | look |
 | --- | --- |
@@ -311,11 +318,14 @@ Styles (`ring` to `spill` are drawn around the control and turned towards you; `
 | `"brackets"` | the ring's four corners only |
 | `"dashed"` | dashed ring |
 | `"dither"` | ring as a fine checkerboard (see-through at a distance; widen it with `ring_width_mm`) |
-| `"glow"` | self-lit ring: not lit by the sun, glows at night |
-| `"halo"` | soft glowing light dots around the control (X-Plane blends lights) |
-| `"spill"` | a small light that shines on the control |
+| `"halo"` | soft glowing light dots around the control |
+| `"glass"` | one flat, faint light over the control: a tinted glass disc |
+| `"glass_shell"` | flat, faint lights spread over the control's surface; follows its animation |
 | `"mesh"` | see-through grid over the control that follows its animation |
 | `"shell"` | solid shell that follows its animation |
+
+Test builds of 1.3.0 had the styles `"glow"` and `"spill"`: they load as `"ring"` with `glow` or
+`flashlight` switched on (one line in the log).
 
 Change the style in the settings window (applies within a second), or in the file, then **Reload
 settings and profile**.
