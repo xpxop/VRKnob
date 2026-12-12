@@ -2,7 +2,7 @@
 // Copyright (c) 2026 xpxop
 
 #pragma once
-// "Facing" highlights (styles Ring ... Glass, see HighlightStyle): one shared object per look,
+// "Facing" highlights (styles Ring ... LightDot, see HighlightStyle): one shared object per look,
 // placed every frame at the front of the control's bounding sphere and turned to the eye (local -z
 // points from the eye to the control, +z back to the eye). Variant 2k = focus, 2k+1 = locked, for
 // ring radius FacingSizes::radius(k); the plugin picks the variant with facing_variant().
@@ -10,7 +10,7 @@
 // X-Plane 12 draws plugin instances solid (no alpha blending, no "glass lighting", see the status
 // log 2026-11-15), so less intrusive looks come from less geometry (brackets, dashed), screen-door
 // patterns (dither), self-lit textures (the glow switch: TEXTURE_LIT, shows at night) or light
-// billboards / spill lights (halo, glass, glass shell, the flashlight), which X-Plane blends itself.
+// billboards / spill lights (halo, light dot, dotted shell, the flashlight), which X-Plane blends itself.
 
 #include "vrknob/math.h"
 #include "vrknob/obj8.h"
@@ -51,6 +51,10 @@ struct FacingFiles {
     std::string dither;                  ///< dither_png() of the colour (dither: one object per colour)
 };
 
+/// LIGHT_CUSTOM size of a billboard covering about `radius` metres (X-Plane's own units; calibrated
+/// with the 1-light halo, 2026-12-12).
+double billboard_size(double radius);
+
 /// Header lines of the glow switch (TEXTURE_LIT `lit`, GLOBAL_luminance); "" while it is off or the
 /// style is made of lights.
 std::string glow_header(const HighlightLook& look, const std::string& lit);
@@ -70,14 +74,14 @@ std::string make_facing_object(const HighlightLook& look, UV focus, UV locked, c
 std::string make_flashlight_object(const HighlightLook& look, const std::string& texture,
                                    const std::string& variant_ref, const std::string& light_ref);
 
-/// Most billboards of a glass shell per control.
-inline constexpr int kGlassShellLights = 40;
+/// Most dots of a dotted shell per control.
+inline constexpr int kDottedShellLights = 40;
 /// Billboard positions spread evenly over `tris` (at most `max_points`, about equally spaced);
 /// `spacing` gets their distance.
 std::vector<Vec3> spread_points(const std::vector<Triangle>& tris, int max_points, double& spacing);
-/// Glass shell of one control in one colour: flat billboards spread over the surface of each group
-/// (inside its animation chain, so they follow the control), alpha glass_brightness.
-std::string make_glass_shell_object(const std::vector<AnimatedGroup>& groups, const HighlightLook& look,
+/// Dotted shell of one control in one colour: flat light dots of dot_size_mm spread over the surface
+/// of each group (inside its animation chain, so they follow the control), alpha dot_brightness.
+std::string make_dotted_shell_object(const std::vector<AnimatedGroup>& groups, const HighlightLook& look,
                                     Rgba color, const std::string& texture, const std::string& light_ref);
 
 /// Ring arcs: `count` arcs of `duty` (0..1) of their 360/count degrees each, centred on

@@ -230,6 +230,31 @@ TEST_CASE("settings ui: hand pages name the detected controller's buttons") {
     CHECK(row_label(row("xr_vive_menu"), ctx) == "Menu button");
 }
 
+TEST_CASE("settings ui: only cockpit settings rebuild the cockpit") {
+    for (const auto& r : setting_rows()) {
+        CAPTURE(r.key);
+        if (r.cockpit) CHECK(r.rebuild);
+    }
+    for (const char* k : {"scene_radius_m", "moving_parts_occlude", "max_control_radius_m", "added_control_radius_m",
+                          "concentric_primary"})
+        CHECK(row(k).cockpit);
+    for (const char* k : {"highlight_style", "focus_color", "focus_color.a", "gaze_look.style", "gaze_highlight_own",
+                          "highlight", "cross_color", "highlight_blend", "ring_size", "flashlight"}) {
+        CAPTURE(k);
+        CHECK(row(k).rebuild);
+        CHECK_FALSE(row(k).cockpit);
+    }
+    Settings s;
+    UiItem plus{UiItem::Kind::Plus, {}, "+", row_index("scene_radius_m")};
+    const ClickResult res = click_item(s, plus);
+    CHECK(res.rebuild);
+    CHECK(res.cockpit);
+    UiItem style{UiItem::Kind::Plus, {}, ">", row_index("highlight_style")};
+    const ClickResult res2 = click_item(s, style);
+    CHECK(res2.rebuild);
+    CHECK_FALSE(res2.cockpit);
+}
+
 TEST_CASE("settings ui: highlight page edits the global look or a source's own look") {
     Settings s;
     const int page = static_cast<int>(std::find(setting_groups().begin(), setting_groups().end(), "Highlight") -
@@ -253,8 +278,9 @@ TEST_CASE("settings ui: highlight page edits the global look or a source's own l
     CHECK_FALSE(shown("ring_width_mm"));
     CHECK_FALSE(shown("glow")); // lights: no glow switch
     CHECK(shown("flashlight"));
-    s.look.style = HighlightStyle::GlassShell;
-    CHECK(shown("glass_brightness"));
+    s.look.style = HighlightStyle::DottedShell;
+    CHECK(shown("dot_size_mm"));
+    CHECK_FALSE(shown("light_dot_size"));
     CHECK_FALSE(shown("ring_size"));
     s.look.style = HighlightStyle::Shell;
     CHECK(shown("glow"));

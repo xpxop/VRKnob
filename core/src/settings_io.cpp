@@ -82,6 +82,8 @@ constexpr std::pair<std::string_view, std::string_view> kRenamed[] = {
     {"xr_left_x", "xr_left_lower"},
     {"xr_right_b", "xr_right_upper"},
     {"xr_right_a", "xr_right_lower"},
+    {"glass_size", "light_dot_size"}, // 1.3.0 test builds
+    {"glass_brightness", "light_dot_brightness"},
 };
 
 Field axis(AxisSettings Settings::* m) {
@@ -227,6 +229,11 @@ const std::vector<LookField>& look_fields() {
                  l.style = HighlightStyle::Ring, l.glow = true;
                  return std::string(kConverted) + "\"glow\" is now style \"ring\" with \"glow\": true";
              }
+             if (j == "glass" || j == "glass_shell") {
+                 l.style = j == "glass" ? HighlightStyle::LightDot : HighlightStyle::DottedShell;
+                 return std::string(kConverted) + "\"" + j.get<std::string>() + "\" is now \"" +
+                        highlight_style_names()[static_cast<std::size_t>(l.style)] + "\"";
+             }
              if (j == "spill") {
                  l.style = HighlightStyle::Ring, l.flashlight = true;
                  return std::string(kConverted) + "\"spill\" is now style \"ring\" with \"flashlight\": true";
@@ -250,8 +257,10 @@ const std::vector<LookField>& look_fields() {
         look_enum("light_falloff", &HighlightLook::light_falloff, {{LightFalloff::Soft, "soft"}, {LightFalloff::Flat, "flat"}}),
         look_plain("light_size", "light_size", &HighlightLook::light_size),
         look_plain("light_brightness", "light_brightness", &HighlightLook::light_brightness),
-        look_plain("glass_size", "glass_size", &HighlightLook::glass_size),
-        look_plain("glass_brightness", "glass_brightness", &HighlightLook::glass_brightness),
+        look_plain("light_dot_size", "light_dot_size", &HighlightLook::light_dot_size),
+        look_plain("light_dot_brightness", "light_dot_brightness", &HighlightLook::light_dot_brightness),
+        look_plain("dot_size_mm", "dot_size_mm", &HighlightLook::dot_size_mm),
+        look_plain("dot_brightness", "dot_brightness", &HighlightLook::dot_brightness),
         look_bool("flashlight", &HighlightLook::flashlight),
         look_plain("flashlight_size", "flashlight_size", &HighlightLook::flashlight_size),
         look_plain("flashlight_brightness", "flashlight_brightness", &HighlightLook::flashlight_brightness),
@@ -276,8 +285,12 @@ Field look_object(HighlightLook Settings::* m) {
             [m](const ordered_json& j, Settings& s) -> std::string {
                 if (!j.is_object()) return "must be an object {style, focus_color, ...}";
                 std::string note; // a converted old value (reported, but the other keys still count)
-                for (const auto& [k, v] : j.items()) {
-                    if (k.starts_with("_")) continue;
+                for (const auto& [read_key, v] : j.items()) {
+                    if (read_key.starts_with("_")) continue;
+                    std::string k = read_key;
+                    for (const auto& [old_key, new_key] : kRenamed)
+                        if (k == old_key) k = j.contains(std::string(new_key)) ? std::string() : std::string(new_key);
+                    if (k.empty()) continue;
                     const auto& f = look_fields();
                     const auto it = std::find_if(f.begin(), f.end(), [&](const LookField& lf) { return k == lf.key; });
                     if (it == f.end()) return "unknown key \"" + k + "\"";
@@ -407,7 +420,7 @@ const std::vector<std::pair<const char*, Field>>& fields() {
 
 const std::vector<const char*>& highlight_style_names() {
     static const std::vector<const char*> n{"ring", "brackets",    "dashed", "dither", "halo",
-                                            "glass", "glass_shell", "mesh",   "shell"};
+                                            "light_dot", "dotted_shell", "mesh", "shell"};
     return n;
 }
 

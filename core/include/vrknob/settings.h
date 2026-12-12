@@ -21,35 +21,36 @@ enum class EncoderPreset {
 };
 
 /// What the highlight of the focused / locked control looks like.
-/// Ring to Glass are "facing" styles: one shared object around the control, turned to the eye and
-/// placed every frame. Mesh, Shell and GlassShell copy the control's own geometry and animation.
-/// (1.3.0 test builds also had "glow" and "spill": now the glow and flashlight switches.)
+/// Ring to LightDot are "facing" styles: one shared object around the control, turned to the eye
+/// and placed every frame. DottedShell, Mesh and Shell copy the control's own geometry and animation.
+/// (1.3.0 test builds also had "glow" and "spill", now the glow and flashlight switches, and
+/// "glass" / "glass_shell", now light_dot / dotted_shell.)
 enum class HighlightStyle {
     Ring,       ///< thin ring around the control, facing the viewer (locked = thicker)
     Brackets,   ///< the ring's four corners only (4 arcs)
     Dashed,     ///< dashed ring (12 dashes)
     Dither,     ///< ring as a fine checkerboard (screen-door see-through)
     Halo,       ///< light billboards (LIGHT_CUSTOM) around the control: blended glow
-    Glass,      ///< one flat light billboard over the control: tinted "glass" (experiment)
-    GlassShell, ///< flat light billboards spread over the control's surface (experiment)
+    LightDot,    ///< one flat light billboard over the control (a faint tinted dot)
+    DottedShell, ///< light dots of a fixed size spread over the control's surface (follows its animation)
     Mesh,       ///< see-through grid shell that follows the control's animation
     Shell,      ///< solid shell that follows the control's animation (XP12 can't make it translucent)
 };
 /// settings.json names of HighlightStyle, in enum order.
 const std::vector<const char*>& highlight_style_names();
 [[nodiscard]] constexpr bool is_facing(HighlightStyle s) {
-    return s != HighlightStyle::Mesh && s != HighlightStyle::Shell && s != HighlightStyle::GlassShell;
+    return s != HighlightStyle::Mesh && s != HighlightStyle::Shell && s != HighlightStyle::DottedShell;
 }
 /// Styles made of lights (billboards X-Plane blends itself; the glow switch doesn't apply).
 [[nodiscard]] constexpr bool is_light(HighlightStyle s) {
-    return s == HighlightStyle::Halo || s == HighlightStyle::Glass || s == HighlightStyle::GlassShell;
+    return s == HighlightStyle::Halo || s == HighlightStyle::LightDot || s == HighlightStyle::DottedShell;
 }
 /// Facing styles drawn as lines (ring width applies).
 [[nodiscard]] constexpr bool is_lined(HighlightStyle s) { return is_facing(s) && !is_light(s); }
 
 /// Facing styles' size: relative to the control (gap) or one absolute diameter for every control.
 enum class RingSize { Relative, Absolute };
-/// Profile of the halo / glass light billboards.
+/// Profile of the halo light billboards (light dots are always flat).
 enum class LightFalloff {
     Soft, ///< bright centre fading to the edge
     Flat, ///< even disc with a soft edge (no hot centre)
@@ -62,7 +63,7 @@ struct HighlightLook {
     // Faint "blue glass" (user request 2026-11-15): the knob and its animation must stay easy to
     // see. The shell is double-sided, so the eye looks through two layers: alpha a appears as
     // about 1 - (1 - a)^2 (0.15 -> ~28 %, 0.22 -> ~39 %). XP12 draws plugin objects solid, so alpha
-    // only darkens; lights (halo, glass, flashlight) use only the colour.
+    // only darkens; lights (halo, light dot, dotted shell, flashlight) use only the colour.
     Rgba focus_color{0.55f, 0.80f, 1.0f, 0.15f};  ///< faint light blue
     Rgba locked_color{0.70f, 0.90f, 1.0f, 0.22f}; ///< a little brighter and whiter than focus
     // Facing styles, relative: the ring's inner radius = control radius * (1 + ring_gap), at least
@@ -79,11 +80,13 @@ struct HighlightLook {
     bool glow = false;
     double glow_luminance = 0;       ///< glow: GLOBAL_luminance in nits (0 = X-Plane's default)
     int halo_dots = 8;               ///< halo: lights around the ring (1 = one glow at the centre)
-    LightFalloff light_falloff = LightFalloff::Soft; ///< halo: billboard profile (glass: always flat)
+    LightFalloff light_falloff = LightFalloff::Soft; ///< halo: billboard profile
     double light_size = 1.0;         ///< halo: size factor
     double light_brightness = 1.0;   ///< halo: alpha of the lights (0..1)
-    double glass_size = 1.0;         ///< glass / glass_shell: billboard size factor
-    double glass_brightness = 0.35;  ///< glass / glass_shell: alpha of the billboards (0..1)
+    double light_dot_size = 1.0;        ///< light dot: size factor (1 = about the control's size)
+    double light_dot_brightness = 0.35; ///< light dot: alpha (0..1)
+    double dot_size_mm = 3.0;           ///< dotted shell: diameter of each dot, the same everywhere
+    double dot_brightness = 0.35;       ///< dotted shell: alpha of the dots (0..1)
     /// A small spot light (LIGHT_SPILL_CUSTOM) in front of the control, shining on it; any style.
     /// Lights only what is dark: visible at night, hardly by day.
     bool flashlight = false;

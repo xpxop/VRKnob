@@ -289,7 +289,7 @@ switching an own look on starts it as a copy of the global look.
 | --- | --- | --- |
 | `highlight` | true | gaze highlight on/off (controllers: `xr_left_highlight`, `xr_right_highlight`, default off) |
 | `highlight_style` | `"ring"` | see the styles below |
-| `focus_color`, `locked_color` | light blue | `[r, g, b, a]`; X-Plane 12 draws plugin objects opaque, so `a` only darkens (mesh, dither and the lights use only r, g, b) |
+| `focus_color`, `locked_color` | light blue | `[r, g, b, a]`; X-Plane 12 can't draw plugin objects see-through, so `a` only darkens the colour (mesh, dither and the lights use only r, g, b) |
 | `ring_size` | `"relative"` | `"relative"`: the ring follows each control's size (`ring_gap`, `ring_gap_min_mm`); `"absolute"`: one diameter for every control (`ring_diameter_mm`) |
 | `ring_gap` | 0.10 | relative: gap between control and ring as a fraction of the control's radius; below 0 the ring shrinks into the control's click area (down to -0.5) |
 | `ring_gap_min_mm` | 2.0 | relative: ... but at least this many millimetres (only while `ring_gap` >= 0) |
@@ -304,13 +304,13 @@ switching an own look on starts it as a copy of the global look.
 | `halo_dots` | 8 | halo: lights around the control; 1 = one glow on its centre |
 | `light_falloff` | `"soft"` | halo: `"soft"` (bright centre) or `"flat"` (even disc with a soft edge) |
 | `light_size`, `light_brightness` | 1.0, 1.0 | halo: size factor, brightness (alpha) |
-| `glass_size`, `glass_brightness` | 1.0, 0.35 | glass / glass_shell: size factor, brightness (alpha) |
+| `light_dot_size`, `light_dot_brightness` | 1.0, 0.35 | light_dot: size factor (1 = about the ring size), brightness (alpha) |
+| `dot_size_mm`, `dot_brightness` | 3.0, 0.35 | dotted_shell: diameter of each dot in mm (the same on every control), brightness (alpha) |
 | `mesh_period_m` | 0.006 | grid spacing of the mesh highlight in metres |
 | `highlight_blend` | `"plain"` | mesh / shell: `"glass"` adds BLEND_GLASS; has no effect for plugin objects in X-Plane 12 (experiments only) |
 
-Styles (`ring` to `glass` are drawn in front of the control and turned towards you; `halo`, `glass`
-and `glass_shell` are lights, which X-Plane blends with what is behind them; `glass` and
-`glass_shell` are **experiments**):
+Styles (`ring` to `light_dot` are drawn in front of the control and turned towards you; `halo`,
+`light_dot` and `dotted_shell` are lights, which X-Plane blends with what is behind them):
 
 | style | look |
 | --- | --- |
@@ -319,13 +319,15 @@ and `glass_shell` are lights, which X-Plane blends with what is behind them; `gl
 | `"dashed"` | dashed ring |
 | `"dither"` | ring as a fine checkerboard (see-through at a distance; widen it with `ring_width_mm`) |
 | `"halo"` | soft glowing light dots around the control |
-| `"glass"` | one flat, faint light over the control: a tinted glass disc |
-| `"glass_shell"` | flat, faint lights spread over the control's surface; follows its animation |
+| `"light_dot"` | one flat, faint light over the control: a tinted disc |
+| `"dotted_shell"` | small light dots spread over the control's surface (up to 40); follows its animation |
 | `"mesh"` | see-through grid over the control that follows its animation |
 | `"shell"` | solid shell that follows its animation |
 
-Test builds of 1.3.0 had the styles `"glow"` and `"spill"`: they load as `"ring"` with `glow` or
-`flashlight` switched on (one line in the log).
+Test builds of 1.3.0 had the styles `"glow"` and `"spill"`, which load as `"ring"` with `glow` or
+`flashlight` switched on, and `"glass"` / `"glass_shell"`, which load as `"light_dot"` /
+`"dotted_shell"` (one line in the log each; `glass_size` / `glass_brightness` become
+`light_dot_size` / `light_dot_brightness`).
 
 Change the style in the settings window (applies within a second), or in the file, then **Reload
 settings and profile**.

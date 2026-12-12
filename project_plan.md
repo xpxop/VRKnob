@@ -2,7 +2,7 @@
 
 > **Living document.** Claude updates the status sections whenever a step finishes, a test result comes in, or the plan changes, and tells the user each time. Working rules and build commands are in `CLAUDE.md`.
 
-## Status at a glance (last updated 2026-12-12, **version 1.2.0 released**: eye tracking, Vive wands, Index/WMR/HP buttons (untested); highlight looks/styles tested; glow/flashlight switches, absolute ring size and glass styles built, sim test pending)
+## Status at a glance (last updated 2026-12-12, **version 1.2.0 released**: eye tracking, Vive wands, Index/WMR/HP buttons (untested); highlight styles, glow/flashlight, absolute ring size tested; light_dot/dotted_shell rename and overlay-only rebuild built, sim test pending)
 
 | Step | What | State |
 | --- | --- | --- |
@@ -19,7 +19,7 @@
 
 **Next action:**
 0. **User:** GitHub Sponsors for `xpxop` waits for GitHub's approval; until then the README link and the Sponsor button lead nowhere. Optional: Ko-fi for people without a GitHub account.
-1. **User: test the highlight follow-up** (status log 2026-12-12 (later), steps 1–6): absolute ring size, glow and flashlight switches, halo flat, glass / glass_shell. Then pick defaults; maybe rebuild only the overlays on settings clicks (each click rebuilds the cockpit now).
+1. **User: test the overlay-only rebuild and dotted_shell** (status log 2026-12-12 (evening), steps 1–4). Then pick the highlight defaults for the release.
 2. **Feedback:** Knobster mode (modes folder: the KnobXP docs say `C:\Users\<name>\KnobXP\modes\` on Windows, the user expected it in `Resources/plugins/KnobXP/`; README now names both, confirm with a Knobster owner) and Index / WMR / HP buttons are untested (marked in README/CHANGELOG); fix or confirm when users report.
 3. **Later:** M3 Step 2 tuning (§8 M3).
 
@@ -1033,6 +1033,17 @@ Neither sim gives plugins eye gaze. An OpenXR API layer would read `XR_EXT_eye_g
     4. Flashlight on with ring and with shell: at night a small spot on the control; locked slightly wider.
     5. Halo falloff flat (1 light): still a white centre?
     6. `glass` and `glass_shell`: does it read as tinted glass? Try glass brightness 0.15–0.6 and glass size; glass_shell on knobs that move (heading bug) and larger controls.
+- **2026-12-12 (evening):** **Test results:** everything works as intended except `glass_shell`: it shows a series of dots (rather at the shell's edges), which the user likes as a "mesh" variant. `glass` works well.
+- **2026-12-12 (evening):** **Implemented** (user: "go for all as you recommended"):
+  - `glass` → **`light_dot`** (`light_dot_size`, `light_dot_brightness`); `glass_shell` → **`dotted_shell`** with a fixed dot diameter `dot_size_mm` (default 3; LIGHT_CUSTOM size = `billboard_size(d/2)`, 5 × radius) and `dot_brightness`. Old style names and `glass_size` / `glass_brightness` load as the new ones (style conversion logged; keys via `kRenamed`, also inside look objects).
+  - Colour opacity rows: label "… opacity (darkens only)", help explains X-Plane 12 can't draw plugin objects see-through (kept, since alpha still darkens).
+  - **Overlay-only rebuild:** `SettingRow::cockpit` marks the 5 settings `build_cockpit()` reads (`scene_radius_m`, `moving_parts_occlude`, `max_control_radius_m`, `added_control_radius_m`, `concentric_primary`); they rebuild everything as before. Every other rebuild row now runs `prepare_overlays()` (worker, own copy of the cockpit; `write_overlays()` shared with the full build), then `unload_overlays()` + `adopt_overlays()` on the main thread. Kept: cockpit, resolvers, locks, held buttons, no profile re-read. A queued/running full rebuild supersedes it; an overlay build waits for a running build; the shared `generation` discards stale results and names the folder. Log: `overlays rebuilt in N ms`.
+  - Tests: 148 pass (row rebuild levels, renamed styles/keys, fixed dot size). The swap itself is plugin code: sim test only.
+  - **To test in the sim:**
+    1. Lock a knob (encoder), change its look in the settings window (style, colour, ring width): it stays locked, the highlight changes within about a second; log `overlays rebuilt in … ms` instead of `cockpit built in …`.
+    2. Change Scene radius: still `cockpit built in …` (full rebuild).
+    3. `dotted_shell` with dot size 2 / 3 / 5 mm: same dot size on small and large controls?
+    4. Old settings with `glass` / `glass_shell` load as light_dot / dotted_shell (log line).
 - **Lock state machine:**
   - `IDLE`: highlight the current candidate.
   - First tick or press: lock and pass the input through.

@@ -3,9 +3,9 @@
 ## Unreleased
 
 - **Highlight styles:** besides `ring`, `mesh` and `shell` now `brackets` (the ring's corners),
-  `dashed`, `dither` (checkerboard ring) and `halo` (glowing light dots, or one glow on the control),
-  plus the experiments `glass` (one faint, flat light over the control) and `glass_shell` (faint
-  lights spread over the control's surface).
+  `dashed`, `dither` (checkerboard ring), `halo` (glowing light dots, or one glow on the control),
+  `light_dot` (one faint, flat light over the control) and `dotted_shell` (small light dots over the
+  control's surface that follow it when it moves).
 - **Glow** (switch, any line or shell style): the highlight also lights itself, glowing at night.
 - **Flashlight** (switch, any style): a small light shines on the control; shows at night.
 - **Ring size and width:** relative to the control (gap as a fraction of its radius, with a minimum
@@ -15,7 +15,11 @@
 - **Own highlight per source:** the gaze and each controller can use the global look or their own
   (style, colours, sizes). New settings tab **Highlight** with all highlight settings; the
   controller highlight switches moved there from the hand tabs. Your settings keep working.
-- The settings window is a little wider; settings that don't apply right now are greyed out.
+- The settings window is a little wider; settings that don't apply right now are greyed out. Colour
+  opacity rows say "darkens only" (X-Plane 12 can't draw plugin objects see-through).
+- Changing a highlight or colour setting rebuilds only the overlays: a locked control stays locked.
+  Only the gaze scene settings (scene radius, moving parts, control radii, concentric primary)
+  rebuild the cockpit.
 
 ## 1.2.0 (2026-12-02)
 

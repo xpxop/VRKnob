@@ -29,7 +29,8 @@ struct SettingRow {
     double step = 1, min = 0, max = 1;  ///< Number
     std::vector<std::string> choices;   ///< Choice: names as in settings.json
     std::string command;                ///< Command: X-Plane command the button runs
-    bool rebuild = false; ///< the cockpit / overlay objects must be rebuilt to apply a change
+    bool rebuild = false; ///< the overlay objects must be rebuilt to apply a change
+    bool cockpit = false; ///< ... and the cockpit too (the gaze scene and controls depend on it)
     /// Shown on its page only while this returns true (empty: always); e.g. the look rows of the
     /// look being edited, the rows the chosen highlight style uses.
     std::function<bool(const Settings&)> shown;
@@ -103,7 +104,8 @@ int hit_item(const std::vector<UiItem>& items, int x, int y);
 /// What a click did.
 struct ClickResult {
     bool changed = false;   ///< a setting changed (save it)
-    bool rebuild = false;   ///< ... and the cockpit/overlays must be rebuilt
+    bool rebuild = false;   ///< ... and the overlays must be rebuilt
+    bool cockpit = false;   ///< ... and the cockpit too (SettingRow::cockpit)
     int group = -1;         ///< a tab was clicked: new page
     std::string key;        ///< the changed setting
     std::string command;    ///< a Run button: command to execute

@@ -157,7 +157,7 @@ TEST_CASE("facing highlight objects: every style writes a parseable OBJ") {
         if (is_light(look.style)) {
             CHECK(text.find("LIGHT_CUSTOM") != std::string::npos);
             CHECK(text.find(" vrknob/overlay/light\n") != std::string::npos);
-            CHECK(text.find(look.style == HighlightStyle::Glass ? "TEXTURE glass.png\n" : "TEXTURE halo.png\n") !=
+            CHECK(text.find(look.style == HighlightStyle::LightDot ? "TEXTURE glass.png\n" : "TEXTURE halo.png\n") !=
                   std::string::npos);
             CHECK(text.find("GLOBAL_luminance") == std::string::npos); // no glow for lights
         } else {
@@ -184,7 +184,7 @@ TEST_CASE("facing highlight objects: every style writes a parseable OBJ") {
     CHECK(ring.find("POINT_COUNTS 96 0 0 288") != std::string::npos);
 }
 
-TEST_CASE("flashlight and glass shell objects") {
+TEST_CASE("flashlight and dotted shell objects") {
     HighlightLook look;
     look.flashlight = true;
     const std::string flash = make_flashlight_object(look, "palette.png", "vrknob/overlay/variant", "vrknob/overlay/light");
@@ -198,21 +198,27 @@ TEST_CASE("flashlight and glass shell objects") {
     REQUIRE_MESSAGE(!err, (err ? err->message : ""));
     CHECK(obj.warnings.empty());
 
-    // Glass shell: billboards spread over a 2 x 2 cm square, at most kGlassShellLights, evenly apart.
+    // Dotted shell: dots spread over a 2 x 2 cm square, at most kDottedShellLights, evenly apart.
     AnimatedGroup g;
     g.tris = {{{0, 0, 0}, {0.02, 0, 0}, {0.02, 0.02, 0}}, {{0, 0, 0}, {0.02, 0.02, 0}, {0, 0.02, 0}}};
     double spacing = 0;
-    const auto pts = spread_points(g.tris, kGlassShellLights, spacing);
-    CHECK(pts.size() <= static_cast<std::size_t>(kGlassShellLights));
-    CHECK(pts.size() >= static_cast<std::size_t>(kGlassShellLights / 3));
+    const auto pts = spread_points(g.tris, kDottedShellLights, spacing);
+    CHECK(pts.size() <= static_cast<std::size_t>(kDottedShellLights));
+    CHECK(pts.size() >= static_cast<std::size_t>(kDottedShellLights / 3));
     for (std::size_t i = 0; i < pts.size(); ++i)
         for (std::size_t j = i + 1; j < pts.size(); ++j) CHECK(length(pts[i] - pts[j]) >= spacing - 1e-12);
     g.chain.push_back(AnimOp{});
     g.chain.back().kind = AnimKind::Hide, g.chain.back().dataref = DataRef::parse("sim/x"), g.chain.back().range_lo = 0.5,
     g.chain.back().range_hi = 1.5;
-    const std::string shell = make_glass_shell_object({g}, look, look.focus_color, "glass.png", "vrknob/overlay/light");
+    const std::string shell = make_dotted_shell_object({g}, look, look.focus_color, "glass.png", "vrknob/overlay/light");
     CHECK(shell.find("ANIM_begin\nANIM_hide 0.5 1.5 sim/x\nLIGHT_CUSTOM") != std::string::npos);
     CHECK(shell.find("TEXTURE glass.png\n") != std::string::npos);
+    // Dots of one fixed size (dot_size_mm), whatever the control's size.
+    look.dot_size_mm = 4;
+    const std::string sized = make_dotted_shell_object({g}, look, look.focus_color, "glass.png", "l");
+    CHECK(billboard_size(0.002) == doctest::Approx(0.01));
+    const std::string want = " 0.35 0.01 0 0 1 1 l\n"; // alpha, size
+    CHECK(sized.find(want) != std::string::npos);
     Obj8 so;
     err = parse_obj8(shell, so);
     REQUIRE_MESSAGE(!err, (err ? err->message : ""));

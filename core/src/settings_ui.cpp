@@ -78,8 +78,8 @@ void color(std::vector<SettingRow>& rows, const std::string& key, const char* gr
     };
     rows.push_back(std::move(r));
     SettingRow a;
-    a.key = key + ".a", a.group = group, a.label = label + " opacity";
-    a.help = "Opacity of the colour (X-Plane 12 draws plugin objects solid; lower values only darken them).";
+    a.key = key + ".a", a.group = group, a.label = label + " opacity (darkens only)";
+    a.help = "X-Plane 12 can't draw plugin objects see-through: lower values only darken the colour.";
     a.kind = RowKind::Number, a.step = 0.05, a.min = 0, a.max = 1, a.rebuild = true, a.shown = std::move(shown);
     a.get = [m](const Settings& s) { return static_cast<double>(cget(m, s).a); };
     a.set = [m](Settings& s, double v) { m(s).a = static_cast<float>(v); };
@@ -140,7 +140,7 @@ void look_rows(std::vector<SettingRow>& rows, const char* group, int which, cons
     {
         SettingRow r;
         r.key = key("style", "highlight_style"), r.group = group, r.label = "  Style";
-        r.help = "ring, brackets, dashed, dither, halo, glass / glass_shell (lights, experiments), mesh, shell.";
+        r.help = "ring, brackets, dashed, dither, halo, light_dot (lights), dotted_shell, mesh, shell.";
         r.kind = RowKind::Choice, r.rebuild = true, r.shown = active;
         for (const char* n : highlight_style_names()) r.choices.emplace_back(n);
         r.get = [L](const Settings& s) { return static_cast<double>(cget(L, s).style); };
@@ -182,13 +182,16 @@ void look_rows(std::vector<SettingRow>& rows, const char* group, int which, cons
         [](const HighlightLook& l) { return l.style == HighlightStyle::Halo; });
     num("light_brightness", "  Halo brightness", "Alpha of the halo lights (0..1).", &HighlightLook::light_brightness,
         0.05, 0, 1, [](const HighlightLook& l) { return l.style == HighlightStyle::Halo; });
-    const Pred glassy = [](const HighlightLook& l) {
-        return l.style == HighlightStyle::Glass || l.style == HighlightStyle::GlassShell;
-    };
-    num("glass_size", "  Glass size (x)", "Size factor of the glass light(s).", &HighlightLook::glass_size, 0.1, 0.1,
-        10, glassy);
-    num("glass_brightness", "  Glass brightness", "Alpha of the glass light(s) (0..1); low = faint tint.",
-        &HighlightLook::glass_brightness, 0.05, 0, 1, glassy);
+    const Pred light_dot = [](const HighlightLook& l) { return l.style == HighlightStyle::LightDot; };
+    const Pred dotted = [](const HighlightLook& l) { return l.style == HighlightStyle::DottedShell; };
+    num("light_dot_size", "  Light dot size (x)", "Size factor of the light dot (1 = about the ring size).",
+        &HighlightLook::light_dot_size, 0.1, 0.1, 10, light_dot);
+    num("light_dot_brightness", "  Light dot brightness", "Alpha of the light dot (0..1); low = faint tint.",
+        &HighlightLook::light_dot_brightness, 0.05, 0, 1, light_dot);
+    num("dot_size_mm", "  Dot size (mm)", "Diameter of each dot, the same on every control.",
+        &HighlightLook::dot_size_mm, 0.5, 0.5, 20, dotted);
+    num("dot_brightness", "  Dot brightness", "Alpha of the dots (0..1).", &HighlightLook::dot_brightness, 0.05, 0, 1,
+        dotted);
     num("mesh_period_m", "  Mesh spacing (m)", "Grid spacing of the mesh highlight.", &HighlightLook::mesh_period_m,
         0.001, 0.002, 0.03, [](const HighlightLook& l) { return l.style == HighlightStyle::Mesh; });
     const Pred not_light = [](const HighlightLook& l) { return !is_light(l.style); };
@@ -544,7 +547,18 @@ const std::vector<ColorPreset>& color_presets() {
 }
 
 const std::vector<SettingRow>& setting_rows() {
-    static const std::vector<SettingRow> rows = make_rows();
+    static const std::vector<SettingRow> rows = [] {
+        auto r = make_rows();
+        // Settings build_cockpit() reads: a change rebuilds the cockpit (gaze scene, controls), which
+        // also drops locks. Every other rebuild row only regenerates the overlay objects.
+        static constexpr std::string_view kCockpitKeys[] = {"scene_radius_m", "moving_parts_occlude",
+                                                            "max_control_radius_m", "added_control_radius_m",
+                                                            "concentric_primary"};
+        for (auto& row : r)
+            if (std::find(std::begin(kCockpitKeys), std::end(kCockpitKeys), row.key) != std::end(kCockpitKeys))
+                row.cockpit = row.rebuild = true;
+        return r;
+    }();
     return rows;
 }
 
@@ -757,6 +771,7 @@ ClickResult click_item(Settings& s, const UiItem& item) {
     // Encoder presets change several fields; compare the row value plus a cheap full check.
     res.changed = std::abs(r.get(before) - r.get(s)) > 1e-12 || r.key == "encoder_preset";
     res.rebuild = res.changed && r.rebuild;
+    res.cockpit = res.changed && r.cockpit;
     res.key = r.key;
     return res;
 }

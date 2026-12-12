@@ -70,13 +70,23 @@ TEST_CASE("settings: round trip, partial files and errors") {
     CHECK(w.size() == 2);
     // New look keys round-trip.
     o.look.ring_size = RingSize::Absolute, o.look.ring_diameter_mm = 7, o.look.light_falloff = LightFalloff::Flat;
-    o.look.glass_brightness = 0.2, o.look.flashlight_size = 2;
+    o.look.light_dot_brightness = 0.2, o.look.flashlight_size = 2, o.look.dot_size_mm = 5;
     Settings o2;
     w.clear();
     REQUIRE(parse_settings(settings_json(o), o2, w));
     CHECK(w.empty());
     CHECK(o2.look == o.look);
     CHECK(o2.xr_left_look == o.xr_left_look);
+    // Test-build names: glass -> light_dot, glass_shell -> dotted_shell, glass_* keys -> light_dot_*.
+    Settings g;
+    w.clear();
+    REQUIRE(parse_settings(R"({ "highlight_style": "glass", "glass_brightness": 0.5,
+                                "gaze_look": { "style": "glass_shell", "glass_size": 2 } })", g, w));
+    CHECK(g.look.style == HighlightStyle::LightDot);
+    CHECK(g.look.light_dot_brightness == doctest::Approx(0.5));
+    CHECK(g.gaze_look.style == HighlightStyle::DottedShell);
+    CHECK(g.gaze_look.light_dot_size == doctest::Approx(2.0));
+    CHECK(w.size() == 2); // the two style conversions
 
     Settings c;
     w.clear();

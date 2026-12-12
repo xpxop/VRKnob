@@ -166,60 +166,18 @@ struct Prepared {
     std::vector<std::string> profile_messages; ///< profile file status + parse warnings
     std::string profile_name;                  ///< loaded profile file ("" = none)
     double ms = 0;
+    bool overlays_only = false; ///< prepare_overlays(): the cockpit stays, only the overlays change
 };
 
-Prepared prepare(int generation, std::shared_ptr<const AircraftModel> model,
-                 std::map<std::string, double> values, Settings settings, fs::path dir,
-                 std::string dir_rel, fs::path plugin_dir, fs::path template_path) {
-    // Worker thread: pure core code and file I/O only, no XPLM.
-    Prepared p;
-    p.generation = generation;
-    const auto t0 = std::chrono::steady_clock::now();
-    const ValueFn value = [&values](const DataRef& d) {
-        const auto it = values.find(d.to_string());
-        return it == values.end() ? 0.0 : it->second;
-    };
-    // Per-aircraft profile (optional): own file first, else the shipped community one; files made
-    // for another aircraft with the same .acf name are skipped (choose_profile).
-    const AircraftIdentity& id = model->acf.identity;
-    const ProfileChoice choice = choose_profile(plugin_dir, model->acf_path.stem().string(), id);
-    p.profile_messages.push_back(std::format("aircraft: \"{}\" by {} / {}", id.name, id.studio, id.author));
-    for (const auto& m : choice.skipped) p.profile_messages.push_back("profile: " + m);
-    std::optional<Profile> profile;
-    if (choice.load) {
-        const std::string name = profile_display_name(choice);
-        if (auto text = read_text_file(*choice.load)) {
-            profile.emplace();
-            std::vector<std::string> warnings;
-            if (!parse_profile(*text, *profile, warnings)) profile.reset();
-            p.profile_messages.push_back(
-                std::format("profile {}: {}", name, profile ? "loaded" : "NOT loaded (invalid JSON)"));
-            for (auto& w : warnings) p.profile_messages.push_back("profile: " + w);
-            if (profile && !profile->aircraft)
-                p.profile_messages.push_back(std::format(
-                    "profile {}: no \"aircraft\" yet (older profile); it is added on the next save", name));
-        } else {
-            p.profile_messages.push_back("profile: cannot read " + choice.load->string());
-        }
-        p.profile_name = name;
-    } else {
-        p.profile_messages.push_back(std::format("profile: none (edits will be saved to {})",
-                                                 choice.own.filename().string()));
-    }
-    auto cp = std::make_shared<Cockpit>(build_cockpit(*model, value, settings, profile ? &*profile : nullptr));
-
-    // Template listing every control, refreshed on each load.
-    {
-        std::error_code tec;
-        fs::create_directories(template_path.parent_path(), tec);
-        std::ofstream(template_path, std::ios::binary) << profile_template(*cp, *model, model->acf_path.filename().string());
-    }
-
+/// Writes the overlay objects (cross, laser, highlights of every look) into `dir` and records them
+/// in `p`. Worker thread: core code and file I/O only.
+void write_overlays(Prepared& p, const Cockpit& cockpit, const AircraftModel& model, const Settings& settings,
+                    const fs::path& dir) {
     std::error_code ec;
     fs::create_directories(dir, ec);
     if (ec) {
         p.error = "cannot create " + dir.string() + ": " + ec.message();
-        return p;
+        return;
     }
     auto write = [&](const std::string& name, const void* data, std::size_t size) {
         std::ofstream f(dir / name, std::ios::binary);
@@ -291,15 +249,15 @@ Prepared prepare(int generation, std::shared_ptr<const AircraftModel> model,
             ok = ok && write(sl.facing_file, text.data(), text.size());
             continue;
         }
-        sl.control_files.resize(cp->controls.size());
+        sl.control_files.resize(cockpit.controls.size());
         if (sl.look.style == HighlightStyle::Mesh) {
             const auto focus_png = mesh_png(sl.look.focus_color), locked_png = mesh_png(sl.look.locked_color);
             const std::string fp = std::format("look{}_mesh_focus.png", k), lp = std::format("look{}_mesh_locked.png", k);
             ok = write(fp, focus_png.data(), focus_png.size()) && write(lp, locked_png.data(), locked_png.size());
             const ObjStyle mesh_f{glass + glow_header(sl.look, fp), "ATTR_no_blend 0.5\n", sl.look.mesh_period_m};
             const ObjStyle mesh_l{glass + glow_header(sl.look, lp), "ATTR_no_blend 0.5\n", sl.look.mesh_period_m};
-            for (std::size_t i = 0; i < cp->controls.size() && ok; ++i) {
-                const auto groups = highlight_groups(*cp, *model, i, 1.1, 0.002);
+            for (std::size_t i = 0; i < cockpit.controls.size() && ok; ++i) {
+                const auto groups = highlight_groups(cockpit, model, i, 1.1, 0.002);
                 if (groups.empty()) continue;
                 const std::string f = make_obj8_animated(groups, {UV{}}, fp, "", mesh_f);
                 const std::string l = make_obj8_animated(groups, {UV{}}, lp, "", mesh_l);
@@ -307,20 +265,20 @@ Prepared prepare(int generation, std::shared_ptr<const AircraftModel> model,
                 ok = write(fn, f.data(), f.size()) && write(ln, l.data(), l.size());
                 sl.control_files[i] = {fn, ln};
             }
-        } else if (sl.look.style == HighlightStyle::GlassShell) {
-            for (std::size_t i = 0; i < cp->controls.size() && ok; ++i) {
-                const auto groups = highlight_groups(*cp, *model, i, 1.1, 0.002);
+        } else if (sl.look.style == HighlightStyle::DottedShell) {
+            for (std::size_t i = 0; i < cockpit.controls.size() && ok; ++i) {
+                const auto groups = highlight_groups(cockpit, model, i, 1.1, 0.002);
                 if (groups.empty()) continue;
-                const std::string f = make_glass_shell_object(groups, sl.look, sl.look.focus_color, "glass.png", kLightRef);
-                const std::string l = make_glass_shell_object(groups, sl.look, sl.look.locked_color, "glass.png", kLightRef);
+                const std::string f = make_dotted_shell_object(groups, sl.look, sl.look.focus_color, "glass.png", kLightRef);
+                const std::string l = make_dotted_shell_object(groups, sl.look, sl.look.locked_color, "glass.png", kLightRef);
                 const std::string fn = std::format("look{}_c{}.obj", k, i), ln = std::format("look{}_c{}L.obj", k, i);
                 ok = write(fn, f.data(), f.size()) && write(ln, l.data(), l.size());
                 sl.control_files[i] = {fn, ln};
             }
         } else {
             const ObjStyle shell{glass + glow_header(sl.look, "palette_lit.png"), {}, 0};
-            for (std::size_t i = 0; i < cp->controls.size() && ok; ++i) {
-                const auto groups = highlight_groups(*cp, *model, i, 1.1, 0.002);
+            for (std::size_t i = 0; i < cockpit.controls.size() && ok; ++i) {
+                const auto groups = highlight_groups(cockpit, model, i, 1.1, 0.002);
                 if (groups.empty()) continue;
                 const std::string text = make_obj8_animated(groups, {focus, locked}, "palette.png", kVariantRef, shell);
                 const std::string name = std::format("look{}_c{}.obj", k, i);
@@ -330,9 +288,74 @@ Prepared prepare(int generation, std::shared_ptr<const AircraftModel> model,
         }
     }
     if (!ok) p.error = "cannot write overlay files to " + dir.string();
+}
+
+Prepared prepare(int generation, std::shared_ptr<const AircraftModel> model,
+                 std::map<std::string, double> values, Settings settings, fs::path dir,
+                 std::string dir_rel, fs::path plugin_dir, fs::path template_path) {
+    // Worker thread: pure core code and file I/O only, no XPLM.
+    Prepared p;
+    p.generation = generation;
+    const auto t0 = std::chrono::steady_clock::now();
+    const ValueFn value = [&values](const DataRef& d) {
+        const auto it = values.find(d.to_string());
+        return it == values.end() ? 0.0 : it->second;
+    };
+    // Per-aircraft profile (optional): own file first, else the shipped community one; files made
+    // for another aircraft with the same .acf name are skipped (choose_profile).
+    const AircraftIdentity& id = model->acf.identity;
+    const ProfileChoice choice = choose_profile(plugin_dir, model->acf_path.stem().string(), id);
+    p.profile_messages.push_back(std::format("aircraft: \"{}\" by {} / {}", id.name, id.studio, id.author));
+    for (const auto& m : choice.skipped) p.profile_messages.push_back("profile: " + m);
+    std::optional<Profile> profile;
+    if (choice.load) {
+        const std::string name = profile_display_name(choice);
+        if (auto text = read_text_file(*choice.load)) {
+            profile.emplace();
+            std::vector<std::string> warnings;
+            if (!parse_profile(*text, *profile, warnings)) profile.reset();
+            p.profile_messages.push_back(
+                std::format("profile {}: {}", name, profile ? "loaded" : "NOT loaded (invalid JSON)"));
+            for (auto& w : warnings) p.profile_messages.push_back("profile: " + w);
+            if (profile && !profile->aircraft)
+                p.profile_messages.push_back(std::format(
+                    "profile {}: no \"aircraft\" yet (older profile); it is added on the next save", name));
+        } else {
+            p.profile_messages.push_back("profile: cannot read " + choice.load->string());
+        }
+        p.profile_name = name;
+    } else {
+        p.profile_messages.push_back(std::format("profile: none (edits will be saved to {})",
+                                                 choice.own.filename().string()));
+    }
+    auto cp = std::make_shared<Cockpit>(build_cockpit(*model, value, settings, profile ? &*profile : nullptr));
+
+    // Template listing every control, refreshed on each load.
+    {
+        std::error_code tec;
+        fs::create_directories(template_path.parent_path(), tec);
+        std::ofstream(template_path, std::ios::binary) << profile_template(*cp, *model, model->acf_path.filename().string());
+    }
+
+    write_overlays(p, *cp, *model, settings, dir);
     p.dir_rel = std::move(dir_rel);
     p.cockpit = std::move(cp);
     p.model = std::move(model);
+    p.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    return p;
+}
+
+/// Overlays only (a highlight / colour setting changed): the cockpit, resolvers and locks stay.
+/// `cockpit` is the worker's own copy (the main thread re-poses its cockpit every frame).
+Prepared prepare_overlays(int generation, std::shared_ptr<const Cockpit> cockpit,
+                          std::shared_ptr<const AircraftModel> model, Settings settings, fs::path dir,
+                          std::string dir_rel) {
+    Prepared p;
+    p.generation = generation;
+    p.overlays_only = true;
+    const auto t0 = std::chrono::steady_clock::now();
+    write_overlays(p, *cockpit, *model, settings, dir);
+    p.dir_rel = std::move(dir_rel);
     p.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     return p;
 }
@@ -395,7 +418,8 @@ struct Controller::Impl {
     XPLMCommandRef cmd_settings = nullptr; ///< vrknob/settings: settings window
     std::unique_ptr<SettingsWindow> settings_window;
     double save_due = -1;    ///< elapsed time at which to write settings.json (-1 = nothing pending)
-    double rebuild_due = -1; ///< elapsed time at which to rebuild cockpit/overlays for new settings
+    double rebuild_due = -1; ///< elapsed time at which to rebuild the cockpit for new settings
+    double overlay_due = -1; ///< elapsed time at which to rebuild only the overlays for new settings
     // Control editor (vrknob/edit): the edited control stays in focus while the window is open.
     XPLMCommandRef cmd_edit = nullptr;
     std::unique_ptr<EditorWindow> editor_window;
@@ -445,6 +469,9 @@ struct Controller::Impl {
     float scene_check_at = 0, scene_rebuilt_at = -1e9f;
     int scene_changed_before = 0;
     void check_scene(float now);
+    void unload_overlays();               ///< destroys the instances, unloads every overlay object
+    void adopt_overlays(const Prepared& p); ///< queues p's overlay objects for loading
+    void start_overlay_build();           ///< prepare_overlays() on the worker (settings changed)
     float dyn_retry_at = 0;  ///< next lookup of still-missing inputs (xlua creates them late)
     int dyn_missing = 0;
     double stat_dyn_sum_us = 0;
@@ -752,12 +779,8 @@ void Controller::Impl::destroy_instances() {
     }
 }
 
-void Controller::Impl::clear_aircraft() {
-    release_all();
-    for (Source& s : src) {
-        s.lock.unlock();
-        s.logged_lock = -1;
-    }
+void Controller::Impl::unload_overlays() {
+    // Instances first: they refer to the objects.
     destroy_instances();
     for (auto& sl : slots) {
         for (auto& pair : sl.objs)
@@ -774,6 +797,18 @@ void Controller::Impl::clear_aircraft() {
         *o = nullptr;
     }
     load_list.clear();
+    load_cursor = 0;
+    objects_loaded = false;
+}
+
+void Controller::Impl::clear_aircraft() {
+    release_all();
+    for (Source& s : src) {
+        s.lock.unlock();
+        s.logged_lock = -1;
+    }
+    destroy_instances();
+    unload_overlays();
     release_dynamic();
     for (Source& s : src) {
         s.resolver.reset();
@@ -832,6 +867,12 @@ void Controller::Impl::finish_prepare() {
     Prepared p = pending.get();
     if (p.generation != generation) return; // aircraft changed meanwhile
     if (!p.error.empty()) log("overlay: {}", p.error);
+    if (p.overlays_only) { // new looks: swap the overlay objects, keep cockpit, resolvers and locks
+        unload_overlays();
+        log("overlays rebuilt in {:.0f} ms", p.ms);
+        adopt_overlays(p);
+        return;
+    }
     for (const auto& m : p.profile_messages) log("{}", m);
     if (menu && item_profile >= 0)
         XPLMSetMenuItemName(menu, item_profile,
@@ -859,6 +900,10 @@ void Controller::Impl::finish_prepare() {
                 editor_window->open(open_editor(*cockpit, *model, static_cast<int>(i)), vr_enabled.geti() != 0);
         edit_after_build.clear();
     }
+    adopt_overlays(p);
+}
+
+void Controller::Impl::adopt_overlays(const Prepared& p) {
     dir_rel = p.dir_rel;
     slots.clear();
     slots.resize(p.slots.size());
@@ -1771,7 +1816,8 @@ void Controller::Impl::on_setting_changed(const ClickResult& r) {
     std::string value;
     for (const auto& row : setting_rows())
         if (row.key == r.key) value = row_value_text(settings, row);
-    log("settings: {} = {} (settings window){}", r.key, value, r.rebuild ? ", rebuilding overlays" : "");
+    log("settings: {} = {} (settings window){}", r.key, value,
+        r.cockpit ? ", rebuilding the cockpit" : r.rebuild ? ", rebuilding overlays" : "");
     if (r.key == "enabled" && !settings.enabled) {
         release_pressed(gz());
         gz().lock.unlock();
@@ -1788,7 +1834,8 @@ void Controller::Impl::on_setting_changed(const ClickResult& r) {
         log_lock_change(gz(), "mode change");
     }
     save_due = now + 1.0; // after a burst of clicks: one write
-    if (r.rebuild) rebuild_due = now + 0.8;
+    if (r.cockpit) rebuild_due = now + 0.8;
+    else if (r.rebuild) overlay_due = now + 0.8;
     update_menu();
 }
 
@@ -1808,8 +1855,28 @@ void Controller::Impl::tick_settings(double now) {
     }
     if (rebuild_due >= 0 && now >= rebuild_due) {
         rebuild_due = -1;
+        overlay_due = -1; // the full rebuild writes the overlays too
         if (last_model && !pending_model) pending_model = last_model; // like vrknob/reload, keeps the settings
     }
+    if (overlay_due >= 0 && now >= overlay_due) start_overlay_build();
+}
+
+void Controller::Impl::start_overlay_build() {
+    // A full rebuild that is queued or running writes the overlays with the current settings anyway.
+    if (pending_model || (rebuild_due >= 0)) {
+        overlay_due = -1;
+        return;
+    }
+    if (!cockpit || !model || !assets_ok) {
+        overlay_due = -1;
+        return;
+    }
+    if (pending.valid()) return; // a build is still running: try again next frame
+    overlay_due = -1;
+    ++generation; // unique folder (X-Plane caches objects by path); a newer build wins
+    const std::string sub = std::format("g{}", generation);
+    pending = std::async(std::launch::async, prepare_overlays, generation, std::make_shared<const Cockpit>(*cockpit),
+                         model, settings, assets_root / sub, assets_root_rel + "/" + sub);
 }
 
 void Controller::Impl::toggle_editor() {
