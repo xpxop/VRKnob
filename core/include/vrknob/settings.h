@@ -59,7 +59,7 @@ enum class LightFalloff {
 /// their own (Settings::gaze_highlight_own + gaze_look, ...), started as a copy of the global one.
 struct HighlightLook {
     HighlightStyle style = HighlightStyle::Ring;
-    // Faint "blue glass" (user request 2026-11-15): the knob and its animation must stay easy to
+    // Faint, glass-like blue (requested 2026-11-15): the knob and its animation must stay easy to
     // see. The shell is double-sided, so the eye looks through two layers: alpha a appears as
     // about 1 - (1 - a)^2 (0.15 -> ~28 %, 0.22 -> ~39 %). XP12 draws plugin objects solid, so alpha
     // only darkens; lights (halo, light dot, dotted shell, flashlight) use only the colour.

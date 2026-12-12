@@ -178,7 +178,7 @@
     - battery cw on / ccw off;
     - toggle off: `INPUT cw ignored: targeting off`, nothing changed.
   - The whole run takes about 77 s, including the sim load.
-- **2026-11-14:** **Milestone 2 plan approved** (user):
+- **2026-11-14:** **Milestone 2 plan approved**:
   - profiles in `VRKnob/profiles/<acf stem>.json`, JSON via nlohmann/json;
   - order M2a → M2e;
   - the M2e stress-test aircraft is the **Zibo mod 737-800** (popular and complex) instead of another Laminar aircraft; its files will go into `xp12_files/`;
@@ -249,8 +249,8 @@
   - **The encoder bounces a lot:** of 463 logged clicks, 59 were direction changes, including 27 isolated single reverse clicks (A B A) and 9 isolated pairs (A B B A) inside runs. The user raised `reverse_window_s` to 0.5 s and then 1 s to suppress them, which also blocks deliberate quick reversals for that long.
   - **Proposal:** a **confirmed-reversal** filter. Within a window, e.g. 0.3 s after a click, a reverse click only counts if the next click confirms it (N = 2 consecutive reverse clicks; the first is dropped). A single bounce is dropped without a long dead time, and a deliberate reversal costs one click.
 - **2026-11-14:** **improvedTCA review** (the user's FlyWithLua script for the same encoder, the Thrustmaster TCA Quadrant Boeing AP knob: github.com/xpxop/improvedTCA, `lua/improvedTCA.lua`). Insights:
-  1. **The TCA knob signals fast turning by holding the button down**: "Fast is detected via the button hold that the knob sends at higher turn speeds". The script switched to fast mode after a 0.1 s hold, firing every 0.05 s. **Our log confirms it:** while the user turned the encoder, `REPEAT` bursts (1–7 steps, after the 0.4 s repeat delay) are interleaved with single clicks. So for this encoder, the held button is the reliable speed signal and the click rate is not.
-  2. Its click logic counted on **release**; a release that ends a hold is not a click. Same-direction bounce was handled with a floating average of 3 release intervals: clicks faster than average − 0.1 s were ignored. That lags when the speed changes, so it drops real clicks or lets bounces through, which explains why it "did not work very well". Our `debounce_s` has the same weakness.
+  1. **The TCA knob signals fast turning by holding the button down**: the script detects fast turns by the button hold the knob sends at higher speeds. The script switched to fast mode after a 0.1 s hold, firing every 0.05 s. **Our log confirms it:** while the user turned the encoder, `REPEAT` bursts (1–7 steps, after the 0.4 s repeat delay) are interleaved with single clicks. So for this encoder, the held button is the reliable speed signal and the click rate is not.
+  2. Its click logic counted on **release**; a release that ends a hold is not a click. Same-direction bounce was handled with a floating average of 3 release intervals: clicks faster than average − 0.1 s were ignored. That lags when the speed changes, so it drops real clicks or lets bounces through, which explains its limited success. Our `debounce_s` has the same weakness.
   3. Direction changes within 0.5 s were ignored, like our `reverse_window_s`, with the same dead-time problem.
   4. Both designs were tuned by feel without raw timing data.
   - **Plan (proposed, waiting for the user's OK):**
@@ -337,7 +337,7 @@
     This matches the Python simulation within the frame quantisation. The same trace with the default preset shows the problem: the bounces count, and a bounce even triggers click-rate acceleration (gesture 1: 11 steps).
   - Log: `HOLD cw at 40 steps/s` / `HOLD ended after N steps` (formerly REPEAT); dropped presses name `bounce` / `reverse` with the parameters.
 - **2026-11-15:** **M2b closed.** TCA filter in the sim (`xp12_files/Log.txt`): the preset was active, 5 hold bursts and 274 actions, no errors. Slow and medium turning is fine. **Fast TCA spins remain poor, which the user attributes to the encoder hardware; this is accepted, no more workarounds** (the encoder will be replaced). The confirmed-reversal idea is dropped, since the trace showed no reverse bounces.
-- **2026-11-15:** **Highlight as faint blue glass** (user request): the defaults change from focus 50 % / locked 80 % alpha to **focus `[0.55, 0.80, 1.0, 0.15]` / locked `[0.70, 0.90, 1.0, 0.22]`**, so the knob and its animation stay easy to see; locked is a little brighter and whiter. The highlight shell is double-sided, so the visible opacity is about 1 − (1 − a)²: about 28 % / 39 % now, versus 75 % / 96 % before. The user's existing `settings.json` holds the old values explicitly, so they must be edited or removed there. Both colours stay adjustable in `settings.json` (`[r, g, b, alpha]`, then reload).
+- **2026-11-15:** **Highlight as a faint, glass-like blue** (requested): the defaults change from focus 50 % / locked 80 % alpha to **focus `[0.55, 0.80, 1.0, 0.15]` / locked `[0.70, 0.90, 1.0, 0.22]`**, so the knob and its animation stay easy to see; locked is a little brighter and whiter. The highlight shell is double-sided, so the visible opacity is about 1 − (1 − a)²: about 28 % / 39 % now, versus 75 % / 96 % before. The user's existing `settings.json` holds the old values explicitly, so they must be edited or removed there. Both colours stay adjustable in `settings.json` (`[r, g, b, alpha]`, then reload).
 - **2026-11-15:** **M2c plan (proposed).** Today hotspots, highlights and hide states are frozen at the pose sampled when the aircraft loaded, so moved levers, flipped covers and toggled visibility (yoke, popups) are not followed.
   - **M2c-1, live hotspots (core + plugin):**
     - Mark the parts whose chains depend on datarefs (rotate/translate/hide/show) or whose object has a hide dataref; the rest stays in the static BVH.
@@ -375,7 +375,7 @@
     4. **Elevator trim wheel, fuel selector, parking brake, doors:** the highlight follows.
     5. Look at one of the timer buttons (elapsed reset / start-stop): they exist only in the matching timer mode.
     6. Send `Log.txt` and any visual oddities: a highlight that doesn't follow, or one that sits in the wrong place.
-- **2026-11-15:** User feedback on M2c: "moving works well, everything as expected", but the **highlight is not transparent**: it looks darker, you can't see through it, and in sunlight it is nearly white.
+- **2026-11-15:** M2c sim test: moving parts work as expected, but the **highlight is not transparent**: it looks darker, you can't see through it, and in sunlight it is nearly white.
   - **Cause:** X-Plane 12 draws an object as an opaque lit surface unless it is marked as glass. Laminar's translucent C172 objects (`glass_inn/out.obj`) use the header directive `BLEND_GLASS`. Our highlights had none, so alpha only darkened them, and sunlight lit them up.
   - **Fix:** highlight objects now get `BLEND_GLASS` + `GLOBAL_specular 0` (`kGlassHeader`). New setting `highlight_blend` = `"glass"` (default) | `"plain"`, so both can be compared without a rebuild. Whether `BLEND_GLASS` works for plugin instances (not aircraft objects) is to be verified in the sim. 66 tests pass.
   - **Note:** the `Log.txt` that came with this feedback is **not from an M2c build**: no `moving parts:` line, `GAZE` without the moving-parts timing, 124 controls / 1,710 hotspot triangles as before M2c, and only the heading bug was operated. The log file is from 13:06; the M2c `dist/` was rebuilt at 13:22. The M2c behaviour therefore still needs a log from the current build.
@@ -385,7 +385,7 @@
   - throttle operated 28×;
   - moving parts cost ≈ 50 µs per frame, resolve ≈ 30 µs.
 
-  The user: "moving parts is working".
+  Moving parts confirmed working in the sim.
 - **2026-11-15:** **No transparency for plugin instances.** With `BLEND_GLASS` X-Plane logs for every highlight: `I/OBJ: object …/c0.obj uses blend glass but is not set to glass lighting.` "Glass lighting" is a property of aircraft objects set by the `.acf` object flags (Laminar's glass objects have them). XPLMInstance objects can't get it and are always drawn in the opaque pass, so `glass` and `plain` look the same (confirmed by the user). The default goes back to `plain`, which avoids 128 log lines; `glass` stays as an option.
   - **Highlight styles that don't need blending (proposal):**
     - **(A) ring/outline:** a thin ring facing the viewer around the control, sized from its current bounds and placed each frame (it follows moving parts via the live bounds); locked = thicker or brighter. Never covers the knob.
@@ -428,7 +428,7 @@
     2. **Flaps:** look at the flap lever and click cw / ccw: one click per setting, 0 → 10 → 20 → 30° and back.
     3. **Magneto key:** cw / ccw step OFF / R / L / BOTH; at BOTH, **hold push**: the starter cranks (START) and the key springs back to BOTH on release.
     4. Optional: `"detent_steps": false` + reload: the flaps move in 5 % steps again.
-- **2026-11-15:** **M2d verified in the sim** (user: everything tested works). Log: `vrconfig: 3 manipulator hints (1 HOLD_MANIP), 4 teleport hotspots`; flaps `cw`/`ccw` = 0 / 0.333 / 0.666 (and 5 % steps with `detent_steps: false`); magneto key stepped.
+- **2026-11-15:** **M2d verified in the sim** (everything tested works). Log: `vrconfig: 3 manipulator hints (1 HOLD_MANIP), 4 teleport hotspots`; flaps `cw`/`ccw` = 0 / 0.333 / 0.666 (and 5 % steps with `detent_steps: false`); magneto key stepped.
 - **2026-11-15:** **M2e offline: Zibo 737-800 (`xp12_files/B737-800X/`, `b738.acf` and `b738_4k.acf`, identical for VRKnob).**
   - **Size:**
     - 69 attached objects;
@@ -611,8 +611,8 @@
     3. **VR:** bind `vrknob/settings` to a button or use the menu. Point the controller laser at the window: hover (yellow) and clicks work, the text is readable, and the window can be moved.
     4. Axis page: "learn" button → move the stick → the axis number appears.
     5. Send `Log.txt`.
-- **2026-11-15:** **M5a settings window verified** (user: "everything regarding the settings look very good and work"; `xp12_files/Log.txt`).
-- **2026-11-15:** **Zibo right wiper report** (user: the R wiper knob doesn't react and doesn't get highlighted). Analysis, no code change yet:
+- **2026-11-15:** **M5a settings window verified** (look and function confirmed in the sim; `xp12_files/Log.txt`).
+- **2026-11-15:** **Zibo right wiper report** (the R wiper knob doesn't react and doesn't get highlighted). Analysis, no code change yet:
   - **The model:**
     - `b738_cockpit.obj` has both wiper hotspots: right (`right_wiper_up/dn`, control #68) at x = −0.001 above the Engine 1 Starter, left (#69) at x = −0.075 above the APU switch. Both are `command_knob`, so they're turned with cw/ccw; the buttons do nothing on them.
     - The visible right knob (`738_cockpit_switch.obj`, TRIS 97416) is at the same place, and both objects are attached with offset 0. Hotspot and knob coincide, and the parser reads the triangles correctly.
@@ -661,8 +661,8 @@
     5. Another control, e.g. a switch nobody uses: Options → ignore on → after about 1 s it can no longer be targeted (cockpit rebuilt).
     6. Close the editor. Check `profiles/b738_4k.json` (entries, notes kept) and `b738_4k.json.bak`. **Plugins > VRKnob > Reload**: the behaviour stays.
     7. VR: open the editor with the laser; check hover, clicks and that it stays readable. Send `Log.txt` + `profiles/b738_4k.json`.
-- **2026-11-15:** **M5b control editor verified** (user: all requested tests performed, all working). The log has 6 editor openings, 66 edits and 28 profile saves; no unknown commands.
-- **2026-11-15:** **User request: "Edit all controls for this aircraft..."** A menu item that opens a scrollable list of all found controls with their names. Per row, from the left: a reset-to-default button (only on customized controls), an edit button (opens the normal control editor), an ignore toggle, the name.
+- **2026-11-15:** **M5b control editor verified** (all requested tests performed, all working). The log has 6 editor openings, 66 edits and 28 profile saves; no unknown commands.
+- **2026-11-15:** **Requested: an editor for all controls of the aircraft.** A menu item that opens a scrollable list of all found controls with their names. Per row, from the left: a reset-to-default button (only on customized controls), an edit button (opens the normal control editor), an ignore toggle, the name.
 - **2026-11-15:** **Control list built** (92 tests pass, `./build.sh all` clean; not yet tested in the sim).
   - **Core** (`control_editor.{h,cpp}`):
     - `ControlList` (scroll, filter, search) and `list_controls()`: sorted by label, case-insensitive. Filters: all / visible / customized / ignored; plus a substring search.
@@ -682,7 +682,7 @@
     4. **active → ignored** on a control: after about 1 s it can't be targeted; the reset button appears. **reset**: back to normal, and the entry is removed from `profiles/b738_4k.json`.
     5. **Customized** tab: shows the Zibo profile's 7 entries (the swaps and both grab handles).
     6. VR: laser clicks and readability. Send `Log.txt` + `profiles/b738_4k.json`.
-- **2026-11-15:** **Control list verified** (user: "all working very nicely"). New requests:
+- **2026-11-15:** **Control list verified** in the sim. New requests:
   1. **ignore all** / **activate all** buttons that act on the controls currently in the list (e.g. only the 5 found by a search).
   2. **Grouping of controls** by panel / captain vs FO side / FMC etc.: what information is there, and what likely works for other aircraft too?
 - **2026-11-15:** **Ignore all / activate all built** (93 tests pass, `./build.sh all` clean; not yet tested in the sim).
@@ -705,7 +705,7 @@
     - Groups computed at load (core, unit-tested, works for any aircraft).
     - Renaming and moving controls between groups in the profile (`"groups"` section) via the editor.
 
-- **2026-11-15:** **Grouping approved** (user: go ahead as proposed; three-part header "Area | Side | Name").
+- **2026-11-15:** **Grouping approved** (as proposed; three-part header "Area | Side | Name").
 - **2026-11-15:** **Control groups built** (96 tests pass, `./build.sh all` clean; not yet tested in the sim).
   - **Core** (`core/groups.{h,cpp}`; computed at the end of `build_cockpit`, on the worker thread, ~17 ms in a debug build for the Zibo):
     - `compute_groups()`:
@@ -738,7 +738,7 @@
     5. Search "efis" on the Groups tab: only the EFIS groups, opened.
     6. Editor of any control → Options → Group `>`: the control moves to that group in the list. `default` puts it back.
     7. Also test the top **ignore all / activate all** from the previous step (search "wiper"). VR: laser and readability. Send `Log.txt` + `profiles/b738_4k.json`.
-- **2026-11-15:** **Groups and ignore/activate all tested in the sim: all working** (user). Observation: with all controls listed, VRKnob cost about 8–10 fps (PluginAdmin), and the cost grew with the number of listed controls.
+- **2026-11-15:** **Groups and ignore/activate all tested in the sim: all working**. Observation: with all controls listed, VRKnob cost about 8–10 fps (PluginAdmin), and the cost grew with the number of listed controls.
 - **2026-11-15:** **Control list frame cost fixed** (97 tests pass, `./build.sh all` clean; sim check pending).
   - **Cause:** the list page is rebuilt on every draw (needed: visibility and configs change at runtime). That rebuild:
     - sorted all controls with a comparator that made two lower-case copies of the labels per comparison;
@@ -758,7 +758,7 @@
     | Groups (all open) | 0.63 | 0.011 |
 
   - **Check:** PluginAdmin with the list open on "All" (Zibo) should show a cost close to the list being closed. If a few fps remain, the rest is drawing (about 60 strings + boxes per frame, independent of the list length); the next step would then be to draw fewer boxes.
-- **2026-11-15:** **List frame cost confirmed gone** in the sim (user). M5d started.
+- **2026-11-15:** **List frame cost confirmed gone** in the sim. M5d started.
 - **2026-11-15:** **M5d distribution built** (98 tests pass, `./build.sh release` clean; not yet tested in the sim).
   - **Version display:**
     - `cmake/git_info.cmake` runs at every build and writes `vrknob_git.h` (`git describe --always --dirty`; only rewritten when it changes).
@@ -793,7 +793,7 @@
   - Recommendation: **MIT**. It is the same as the only bundled dependency (nlohmann/json) and the X-Plane SDK licence is permissive, so there are no compatibility issues. It lets aircraft developers ship VRKnob profiles or bundle the plugin, and it has the least friction for profile contributions.
   - Alternatives: GPL-3.0 (forks must stay open source); MPL-2.0 (changed VRKnob files must stay open, combining is free).
   - Whichever is chosen, contributions (including community profiles) are accepted under it ("inbound = outbound" line in the contribution guide).
-- **2026-11-15:** **Licence on hold** (user). New issue: **ToLiss A321** (`xp12_files/ToLissA321_V1p8/`, `a321.acf`) "has lots of hidden controls". Offline analysis (no ToLiss `Log.txt` yet):
+- **2026-11-15:** **Licence on hold**. New issue: **ToLiss A321** (`xp12_files/ToLissA321_V1p8/`, `a321.acf`): many controls show as hidden. Offline analysis (no ToLiss `Log.txt` yet):
   - **Manipulators:** only `cockpit_INN.obj` has manipulators (201; the other 52 objects are visual only). VRKnob builds 152 controls (121 visible). They cover rotaries, sliders, the FCU knobs (turn only), ACPs, RMPs, seats, tiller, sidesticks and windows. Self-test: 114/121 picked.
   - **Hidden controls are correct:** the 31 hidden ones are aircraft options (CPDLC, LR/XLR fuel panel, old IRS panel, RMP3, gravity gear, paper stack). `1-sim/vrManipsVisible` (75 hide ANIMs) and `1-sim/fus` are not real datarefs (read as 0, never hide); `ckpt/panelsCheck` only rotates panels.
   - **The real gap: all pushbuttons are invisible to VRKnob.** Overhead, FCU push/pull, ECAM control panel, MCDU, glareshield and pedestal buttons have no OBJ manipulator. They are `ATTR_cockpit` geometry (215 blocks): X-Plane turns a click on it into a 2D panel pixel (`sim/graphics/view/click_3d_x/y_pixels`), and the ToLiss plugin hit-tests that in its compiled code. The 3D panel only has 5 big `gen_trigger` regions (EFB, IACP → `AirbusFBW/EFBTrigger`, `IACPTrigger`). There is no click API to emulate.
@@ -804,7 +804,7 @@
     1. FCU push/pull via a ToLiss community profile (bindings on the existing FCU knob controls). This works with today's code.
     2. New feature **"added controls"**: look at a spot and choose "Add control here". VRKnob puts a target at the gaze hit point on the panel surface and opens the editor; you name it and bind push/pull/turn to commands. It is stored in the profile (`"add": {"at": [x,y,z], "radius": r}`). This is general for every aircraft whose plugin handles clicks itself.
     3. Possibly seed candidate positions from the animated visual parts without a manipulator, so they can be picked in the list instead of placed by gaze.
-- **2026-11-16:** User chose "added controls + profile". Symptom (user): ADIRS knobs etc. listed as "(hidden)"; the editor's ring sits on the knob, but looking at it highlights nothing; pushbuttons never highlight.
+- **2026-11-16:** Decision: added controls + profile. Reported symptom: ADIRS knobs etc. listed as "(hidden)"; the editor's ring sits on the knob, but looking at it highlights nothing; pushbuttons never highlight.
   - **Cause:** `1-sim/…`, `anim/…` and `ckpt/…` are real SASL datarefs, not exporter junk. `1-sim/vrManipsVisible` is 1 in VR and hides 75 of the 201 manipulators (ToLiss handles VR clicks itself). Offline with that value: 21 of 152 controls visible. This is presumed; a snapshot will confirm it.
   - The occlusion scene was built once with the load-time values. SASL datarefs created later stayed at 0 for the scene: for ToLiss, `ObjectKill`, `SpecialCabinKillArray`, `ObjectInhibit` and the panel-variant datarefs could leave wrong panel geometry in the scene.
 - **2026-11-16:** **Plugin-driven cockpits built** (102 tests pass, `./build.sh all` clean; not yet tested in the sim).
@@ -843,7 +843,7 @@
     7. Desktop (no VR): the knobs still work.
     8. Zibo or C172: no `scene: … rebuilding` loops in the log; smoke tests still pass.
     9. Send `Log.txt`, the snapshot from `diagnostics/` and `profiles/a321.json`.
-- **2026-11-16:** **ToLiss tested in VR (user): all controls from the community profile work.** "Add control where I look" works: "Added 1" with push/pull = `toliss_airbus/lightcommands/LLandLightUp/Down`.
+- **2026-11-16:** **ToLiss tested in VR: all controls from the community profile work.** "Add control where I look" works: "Added 1" with push/pull = `toliss_airbus/lightcommands/LLandLightUp/Down`.
   - Rename bug: the new name was checked as a command ("unknown command \"Landing Light L\"").
   - Wishes: autocomplete or paste for commands; the cross often disappears behind Airbus buttons. The user proposed a distance setting.
 - **2026-11-16:** **Rename fix, paste, cross offset** (102 tests pass, `./build.sh all` clean; sim check pending).
@@ -855,7 +855,7 @@
     1. Added control → **rename** → type a name → Enter: the editor reopens under the new name (log `EDIT added control "Added 1" renamed to …`).
     2. Copy `toliss_airbus/lightcommands/LLandLightUp` on the desktop; in the editor **type command**, Ctrl+V, Enter.
     3. Settings > Display > Cross offset 0.03: the cross stays visible on the Airbus buttons.
-- **2026-11-16:** **Rename and paste work** (user). Cross offset helps only a bit; on the overhead even 0.1 m is not enough. The user added BAT 1, MODE SEL and ENG 1 PUMP (roughly one plane): BAT 1 shows neither cross nor highlight, the other two work. The user chose the **MIT licence**, added the remote `https://github.com/xpxop/VRKnob.git`, and asked Claude to push from now on.
+- **2026-11-16:** **Rename and paste work**. Cross offset helps only a bit; on the overhead even 0.1 m is not enough. The user added BAT 1, MODE SEL and ENG 1 PUMP (roughly one plane): BAT 1 shows neither cross nor highlight, the other two work. The user chose the **MIT licence**, added the remote `https://github.com/xpxop/VRKnob.git`, and asked Claude to push from now on.
 - **2026-11-16:** **static_datarefs** (103 tests pass, `./build.sh all` clean; sim check pending).
   - **Cause:** in the ToLiss, `ckpt/panelsCheck` (a panel rotation, 0 in flight) moves nearly all panels (313k nearby triangles), so they counted as moving and stayed out of the occlusion scene.
     - The gaze passed through the panels: BAT 1 was placed on `walls_outer.obj` at 0.994 m; the real panel is at 0.664 m.
@@ -873,41 +873,41 @@
     1. BAT 1 in your `profiles/a321.json` sits behind the panel: open its editor (Edit all controls) → **delete control**, look at BAT 1 → **Add control where I look...**, rename, bind `toliss_airbus/eleccommands/Bat1Toggle`. Or delete the entry in the file.
     2. Your own `profiles/a321.json` was copied from the old community profile: add `"static_datarefs": ["ckpt/panelsCheck"],` at the top level, as in `profiles/community/a321.json`.
     3. Overhead, FCU, pedestal: the cross stays visible (offset 0.01–0.02 should be enough now), and highlights show.
-- **2026-11-20:** **ToLiss works "pretty well"** (user, VR; no new log). The user set the version to 1.0.1 and asked for a release.
+- **2026-11-20:** **ToLiss works well** in VR (no new log). The user set the version to 1.0.1 and asked for a release.
   - ToLiss community profiles: `_tested` updated.
   - Release **v1.0.1**: `./build.sh release` → `VRKnob-1.0.1.zip` + `VRKnob-1.0.1-symbols.zip`; annotated tag `v1.0.1` pushed; GitHub release created by Claude on the user's request (both zips attached).
-- **2026-11-20:** **Profile identity** (user: `.acf` names aren't unique). The SDK has no aircraft ID (only `XPLMGetNthAircraftModel`: file name and path; the Mode-S ID is random). Every `.acf` has `acf/_studio`, `_author`, `_name` (C172: Laminar Research / Laminar Research - dmax3d.com; Zibo: Laminar Research modified by Zibo and Twkster / Alex Unruh; ToLiss: ToLiss / Gliding Kiwi).
+- **2026-11-20:** **Profile identity** (`.acf` names aren't unique). The SDK has no aircraft ID (only `XPLMGetNthAircraftModel`: file name and path; the Mode-S ID is random). Every `.acf` has `acf/_studio`, `_author`, `_name` (C172: Laminar Research / Laminar Research - dmax3d.com; Zibo: Laminar Research modified by Zibo and Twkster / Alex Unruh; ToLiss: ToLiss / Gliding Kiwi).
   - `Acf::identity`; profile root key `"aircraft": {studio, author, name}`; studio + author must match (case-insensitive, trimmed; empty profile field = any), `name` is informational, so aircraft updates that rename it don't break profiles.
   - `choose_profile()` (core/profile): candidates `<stem>.json` and `<stem> (<…>).json`; own before community; matching before legacy (no `aircraft`, still used for any aircraft with that file name and upgraded on the next save); other aircraft skipped and logged. A second aircraft's own file: `<stem> (<studio>).json` (then ` 2`, ` 3`). Replaces `profile_paths()` / `profile_to_load()`.
   - Every profile write adds/updates `aircraft` (`set_profile_aircraft`); templates carry it; the four community profiles have it (test checks them against the `.acf` files in `xp12_files/`); obj8dump prints the identity and warns if `--profile` is for another aircraft.
   - Plugin: log line `aircraft: "…" by studio / author`; greyed menu line **Profile: <file>**.
   - 106 tests pass; `./build.sh all` clean. Released as **v1.0.2** (tag + GitHub release).
 - **2026-11-27:** **VR controller pointing evaluated** (user request): plan and effort as candidate M6 in §8 "Later milestones". The SDK API has no controller access; Step 0 (`vrprobe`, dataref enumeration) decides between Path A (≈ 3–5 days) and Path B (OpenXR layer, ≈ 2–3 weeks, shared with M3). Not decided.
-- **2026-11-27:** **No controller positions in X-Plane** (user: dataref plugin in the sim + developer.x-plane.com/datarefs). Touch buttons/axes are freely bindable. Path A dropped; Path C works today; pointing only via Path B (OpenXR layer), to be decided together with M3.
-- **2026-11-27:** **Path C confirmed** (user): the Touch thumbsticks are in the joystick axis list, and X-Plane can bind `vrknob/*` commands to axes. README: new section "VR controllers". Decision: controller pointing (Path B) waits for M3; the user's eye-tracking headset arrives soon.
+- **2026-11-27:** **No controller positions in X-Plane** (dataref plugin in the sim + developer.x-plane.com/datarefs). Touch buttons/axes are freely bindable. Path A dropped; Path C works today; pointing only via Path B (OpenXR layer), to be decided together with M3.
+- **2026-11-27:** **Path C confirmed**: the Touch thumbsticks are in the joystick axis list, and X-Plane can bind `vrknob/*` commands to axes. README: new section "VR controllers". Decision: controller pointing (Path B) waits for M3; the user's eye-tracking headset arrives soon.
 - **2026-11-28 – 11-29:** **OpenXR layer: VR controllers** (branch `openxr`; details per step in the git history). Built and verified in VR (C172, Virtual Desktop VDXR 1.1.0, Touch controllers) in five sim rounds:
   - **Step 1, layer + rays:** the plugin enables `VRKnob_xr.dll` as an explicit layer from `XPluginStart` (environment variables, no registry; X-Plane lists it among its active layers). Own action set with the aim poses, located in VIEW space and composed with `pilots_head_*`: the crosses sit **exactly** at X-Plane's laser, no calibration. VDXR rejects the HP, Varjo and hand-interaction profiles for X-Plane too (harmless).
   - **Step 2, per-hand targeting:** three sources (gaze, left, right), each with focus, lock, inputs and overlays; gaze and both hands work at the same time. Controller rays have no `occlusion_near_m` zone (`RayOrigin::Controller`).
   - **Step 2b:** cross colours per source (`cross_color`; controllers light blue), highlight per source (controllers off), controller lasers (`LaserSizes`).
-  - **Step 3, buttons through the layer:** the layer reads the Touch buttons/thumbstick itself; a press that starts while the grip is held is VRKnob's until it ends, and X-Plane's `xrGetActionState*` answers hide it (and the grip). User: "it just works" (X-Plane normal without the grip, nothing leaks with it). Vibration on lock and per step; touch mode (`xr_targeting`). **Probe:** X-Plane creates one action per physical input path (`_user_hand_right_input_b_click`, …, also trackpad/menu/squeeze force for other controllers), no subaction paths, queried "for both hands" → masking is 1:1; X-Plane enables `XR_EXT_eye_gaze_interaction` and `XR_EXT_hand_tracking` itself (M3).
+  - **Step 3, buttons through the layer:** the layer reads the Touch buttons/thumbstick itself; a press that starts while the grip is held is VRKnob's until it ends, and X-Plane's `xrGetActionState*` answers hide it (and the grip). Confirmed in the sim: X-Plane works normally without the grip, nothing leaks with it. Vibration on lock and per step; touch mode (`xr_targeting`). **Probe:** X-Plane creates one action per physical input path (`_user_hand_right_input_b_click`, …, also trackpad/menu/squeeze force for other controllers), no subaction paths, queried "for both hands" → masking is 1:1; X-Plane enables `XR_EXT_eye_gaze_interaction` and `XR_EXT_hand_tracking` itself (M3).
   - **Step 3b + feedback (user decisions):** interception is the way VR controllers are used: no `vrknob/left|right/*` commands and no joystick-axis learning for the hands. Controller lock timeout `xr_lock_timeout_s`; `xr_grip_lock` = off / hold (default: no timeout while held, release unlocks) / release (normal timeout, release unlocks). Stick settings per physical direction (`xr_<hand>_stick_lr` / `_ud`: drives + invert, deadzone, rate, expo). One laser setting (`xr_laser`, default on) and `xr_show_on_grip` (default on); crosses off; info window off by default. `xr_verbose_log` (default off). Menu without development items (encoder trace, axis learning, head probe, `vrknob/xr_mark` removed).
-- **2026-11-29:** **Name stays VRKnob** (user): the core is still efficient, ergonomic turning of knobs in VR; controllers and eye tracking are new ways to do that.
-- **2026-11-29:** **Licence: MIT stays, donationware** (user). README: name note (forks shouldn't be published as "VRKnob"). Copyright headers `SPDX-License-Identifier: MIT` + `Copyright (c) 2026 xpxop` in all own source, CMake and script files; copyright in the PluginAdmin description and the README. To do: donation link (README "Support" section, `.github/FUNDING.yml`, x-plane.org listing) once the user gives the service and link.
+- **2026-11-29:** **Name stays VRKnob**: the core is still efficient, ergonomic turning of knobs in VR; controllers and eye tracking are new ways to do that.
+- **2026-11-29:** **Licence: MIT stays, donationware**. README: name note (forks shouldn't be published as "VRKnob"). Copyright headers `SPDX-License-Identifier: MIT` + `Copyright (c) 2026 xpxop` in all own source, CMake and script files; copyright in the PluginAdmin description and the README. To do: donation link (README "Support" section, `.github/FUNDING.yml`, x-plane.org listing) once the user gives the service and link.
 - **2026-11-29:** **Cleanup round** (pure refactor, no behaviour change; 130 tests pass, `./build.sh all` clean; sim regression test pending): `XrHands` (`xplane/src/xr_hands.*`) holds the layer state, mapping upload, claimed presses and vibration; `Source` in `xplane/src/source.h`; mapping helpers and `ClaimedPresses` in core (`xr_mapping.h`, tests); the layer split into `layer_state.h` / `layer.cpp` (poses, loader) / `layer_input.cpp` (buttons); settings helpers for joystick axes and stick directions share one implementation; README VR section rewritten as one feature; this status log condensed.
-- **2026-11-29:** **Cleanup verified in VR** (user: everything works) and **smoke test 12/12** (`xp12_files/Log_smoke.txt`). **Bug found: VR can't be entered a second time** without X-Plane's "reinit OpenXR" (`Log.txt`: `OpenXR error -47 - XR_ERROR_ACTIONSETS_ALREADY_ATTACHED`, "Could not initialize HMD"). Cause: X-Plane keeps its instance on VR exit and re-suggests its bindings for the next session; the layer's action set, attached to the old session, was still alive, and VDXR refuses bindings while an attached set exists. **Fix:** the layer destroys its action set after each session and creates a fresh one (`renew_action_set()`); it logs `app action set … created/destroyed (n alive)` to confirm X-Plane's side. Fake runtime now enforces the rule; new test with two sessions in one instance (fails without the fix). `XR buttons:` log line only when a hand is switched on/off. 131 tests pass, `./build.sh all` clean. **Test (user):** enter VR, exit, enter again (no reinit), controllers work; exit/enter a third time; send `VRKnob_xr.log`.
+- **2026-11-29:** **Cleanup verified in VR** (everything works) and **smoke test 12/12** (`xp12_files/Log_smoke.txt`). **Bug found: VR can't be entered a second time** without X-Plane's "reinit OpenXR" (`Log.txt`: `OpenXR error -47 - XR_ERROR_ACTIONSETS_ALREADY_ATTACHED`, "Could not initialize HMD"). Cause: X-Plane keeps its instance on VR exit and re-suggests its bindings for the next session; the layer's action set, attached to the old session, was still alive, and VDXR refuses bindings while an attached set exists. **Fix:** the layer destroys its action set after each session and creates a fresh one (`renew_action_set()`); it logs `app action set … created/destroyed (n alive)` to confirm X-Plane's side. Fake runtime now enforces the rule; new test with two sessions in one instance (fails without the fix). `XR buttons:` log line only when a hand is switched on/off. 131 tests pass, `./build.sh all` clean. **Test:** enter VR, exit, enter again (no reinit), controllers work; exit/enter a third time; send `VRKnob_xr.log`.
 - **2026-11-29:** **VR re-entry fix verified** (user; `xp12_files/VRKnob_xr.log`, `Log.txt`): VR entered four times in one X-Plane run without "reinit", controllers working. The layer log confirms the cause: on every VR exit X-Plane destroys its action set (`app action set destroyed (0 alive)`) and creates a new one for the next session; the layer's set is renewed in between. On the fourth, very quick re-entry X-Plane logged three `XR_ERROR_TIME_INVALID` (its `vr_hardware_openxr.cpp:1503`, during `rebuild_teleport_matrix`, before `xrBeginSession`), then the session started normally; the layer doesn't touch that call path (it only adds to `xrWaitFrame` once frames run), so this is X-Plane's own and harmless.
 - **2026-11-29:** **Release 1.1.0** (user request): README (VR controllers in intro, requirements, installation with `openxr/`, updating note, info window), new `CHANGELOG.md` (also in the release zip), branch `openxr` merged into master, version 1.1.0, tag `v1.1.0`, GitHub release with both zips.
 - **2026-11-29:** **Donations:** GitHub Sponsors set up for `xpxop` (approval pending). `.github/FUNDING.yml` (`github: xpxop`, Sponsor button) and a README "Support" section; in the next release zip with the README.
 - **2026-12-02:** **Knobster** (user feedback: not a joystick in X-Plane; USB). Works only through Sim Innovations' KnobXP plugin, whose JSON "modes" map the dials/button to X-Plane commands. `extras/knobster/VRKnob.json` (outer dial `vrknob/cw|ccw`, inner `cw2|ccw2`, button `push` on release, KnobXP acceleration off) + README, in the release zip; README section; CHANGELOG "Unreleased". **Untested** (no Knobster here); waiting for user feedback.
-- **2026-12-02:** **M3 eye tracking, Step 1 built** (user: "get started on the eyetracking stuff"; no push until the user says so; release waits for the Knobster feedback).
+- **2026-12-02:** **M3 eye tracking, Step 1 built** (started on request; no push until the user says so; release waits for the Knobster feedback).
   - Layer (bridge v3): adds `XR_EXT_eye_gaze_interaction` to X-Plane's instance if X-Plane doesn't (retry without it), own `eye_gaze` pose action bound in the eye gaze profile (in X-Plane's suggestion if it makes one, else an own one before the attach), located in VIEW space per frame with location flags and sample time; system support logged. New `layer_eye.cpp`; fake-runtime tests: extension added, app's own eye profile, eye tracking off, VR entered twice.
   - Plugin: `core/eye_gaze.h` (`OneEuroFilter`, `EyeGaze`, `eye_sample_usable`): eye ray on X-Plane's head pose, 1€-filtered in the aircraft frame, blink hold, head fallback. Settings (Gaze tab): `eye_tracking`, `eye_min_cutoff_hz` 1.0, `eye_beta` 2.0, `eye_hold_s` 0.3. Logs: `EYE tracking:` lines, FOCUS `eyes=… gaze=…`, eye share in GAZE statistics; snapshot `gaze` line, used by `obj8dump --snapshot`; add_control uses the eye ray.
   - 139 tests pass; Linux + Windows build. Not tested in a headset yet.
-- **2026-12-02:** **M3 Step 1 tested in VR: "worked very well"** (C172; Pimax headset with eye tracking, SteamVR OpenXR 2.19.6, HTC Vive wands).
+- **2026-12-02:** **M3 Step 1 tested in VR: works well** (C172; Pimax headset with eye tracking, SteamVR OpenXR 2.19.6, HTC Vive wands).
   - X-Plane enables `XR_EXT_eye_gaze_interaction` itself and, with this runtime, suggests the eye gaze profile too: the layer merged its binding into X-Plane's suggestion (the path no fake test had seen in a real runtime). System support yes; location flags 0xf (orientation and position valid + tracked), sample time set.
   - 100 % of the gaze samples came from the eyes, no eyes/head switches; 55 locks; FOCUS: 120 direct hits, 243 cone picks (cone angles up to the 2° limit: material for Step 2 tuning). Resolve 13 µs average.
   - **Vive wands:** poses, lasers and locks work; buttons are not read (VRKnob's input bindings exist for the Touch profile only). Next: the other profiles' buttons.
-- **2026-12-02:** **Other controllers' buttons built** (user: agreed defaults, stick mode default plus circle option, d-pad by thumb position in circle mode: centre = swap inner/outer, up = push, down = pull, left/right optional for buttons 3/4).
+- **2026-12-02:** **Other controllers' buttons built** (agreed defaults, stick mode default plus circle option, d-pad by thumb position in circle mode: centre = swap inner/outer, up = push, down = pull, left/right optional for buttons 3/4).
   - Layer (bridge v4): per-profile role table (`profile_inputs()`: Touch, HP Reverb G2, Index with grip = squeeze force, WMR, Vive wand) for VRKnob's bindings and for masking X-Plane's (`bound_input(profile, path)`); Vive trackpad = the stick, "down" while touched (own `pad_touch` action), no position without a finger; `kind` per hand in the bridge. Fake-runtime test with X-Plane-like Vive bindings.
   - Plugin: roles in the settings (`xr_<hand>_upper/lower`, old keys still load), `HandButton::Swap` (any button), Vive tab (`xr_vive_pad` stick/circle, circle step 20°, menu = pull, pad click = push, d-pad 4/8 ways, centre zone 0.35, nine click directions), `PadCircle` (one step per frame, ≤ 10 pending), d-pad by thumb position at the click, swap lasts while the grip is held; hand pages show the controller's button names. 141 tests; Linux + Windows build.
 
@@ -1000,8 +1000,8 @@ Neither sim gives plugins eye gaze. An OpenXR API layer would read `XR_EXT_eye_g
       ▲ later: OpenXR eye-gaze layer → shared memory
 ```
 - **2026-12-02:** **Vive wands tested** (SteamVR): both trackpad modes work; the log shows circle steps, centre-click swaps, the swap ending with the grip release, d-pad clicks. User: circle mode is the better one → **default `circle`**, d-pad left = push_left, right = push_right. Button names made consistent in the UI and docs: push (btn 1), pull (btn 2), push_left (btn 3), push_right (btn 4) (settings window values, editor help, command descriptions, README, profiles/README).
-- **2026-12-02:** **Release v1.2.0** (user: "push version … make a release push everything to remote"; the push hold of earlier that day is lifted): eye tracking, Vive wands, Index/WMR/HP buttons (untested), swap, Knobster mode (untested). CHANGELOG 1.2.0, version bump, tag `v1.2.0`, GitHub release with both zips.
-- **2026-12-12:** **Highlight looks: ring size/width, per-source looks, new styles to test** (user: "go for implementation of everything … test them all in one round"; plan of the same day: ring width fixed in mm, gap relative to the control radius; one global look, the gaze and each controller can switch on an own look that starts as a copy of the global one).
+- **2026-12-02:** **Release v1.2.0** (on request; the push hold of earlier that day is lifted): eye tracking, Vive wands, Index/WMR/HP buttons (untested), swap, Knobster mode (untested). CHANGELOG 1.2.0, version bump, tag `v1.2.0`, GitHub release with both zips.
+- **2026-12-12:** **Highlight looks: ring size/width, per-source looks, new styles to test** (plan approved: implement everything, test all in one round; plan of the same day: ring width fixed in mm, gap relative to the control radius; one global look, the gaze and each controller can switch on an own look that starts as a copy of the global one).
   - **SDK check:** the XPLMInstance API has no draw mode / lighting flag, so alpha blending and "glass lighting" stay out of reach (confirms 2026-11-15). The SDK documents custom light datarefs (`LIGHT_CUSTOM` billboards and `LIGHT_SPILL_CUSTOM`, 9 floats each), which X-Plane blends itself: the one route to real see-through / glow. OBJ details (`TEXTURE_LIT`, `GLOBAL_luminance`, light lines) are from the OBJ8 spec, not the SDK docs, so they're experiments.
   - **Settings:** `HighlightLook` (style, colours, `ring_gap` 0.10 × radius, `ring_gap_min_mm` 2, `ring_width_mm` 1.5, `ring_locked_width` 2, `dither_cell_mm`, `glow_luminance`, `halo_dots`, `light_size`, `light_brightness`, `mesh_period_m`). Global look = the old flat keys (old files keep working); own looks `gaze_look` / `xr_left_look` / `xr_right_look` (objects) switched by `*_highlight_own`. `source_look(settings, source)`.
   - **Settings window:** new tab **Highlight** (window 720 px wide for 10 tabs): gaze / left / right highlight on-off, mesh/shell blend, "Edit the look of" (global, gaze, left, right; not saved), own-look switch, then only the rows the chosen style uses (`SettingRow::shown`). The controller highlight switches moved there from the hand tabs.
@@ -1016,8 +1016,8 @@ Neither sim gives plugins eye gaze. An OpenXR API layer would read `XR_EXT_eye_g
     5. Halo / spill: visible at all by day / night? Calibrate Light size (billboard size is not in metres) and brightness; halo lights 1 vs 8.
     6. Edit the look of > left controller > Own look on, pick another style: the left controller's highlight differs from the gaze.
     7. Report per style: works / doesn't / how it looks; send `Log.txt`.
-- **2026-12-12 (later):** **Highlight test results** (`xp12_files/Log.txt`, C172 G1000, VR, SteamVR; all overlay objects loaded, no OBJ errors): ring gap / gap min / width all work, but rings must get even smaller than gap 0 allows (the ring follows the click-area sphere, often larger than the visible knob; smallest ring radius was 6 mm). `brackets`, `dashed`, `dither` work: keep. `glow` (black base + lit texture) shows only in the dark. `halo` works by day and at night (night a little darker); 1 light = partly see-through with a whitish centre, which suggested "blue glass" lights. `spill` works only in the dark and looks like a small flashlight. Noted: each settings click rebuilds the whole cockpit (100–140 ms); not changed yet.
-- **2026-12-12 (later):** **Implemented the follow-up plan** (user: "go implement as described"):
+- **2026-12-12 (later):** **Highlight test results** (`xp12_files/Log.txt`, C172 G1000, VR, SteamVR; all overlay objects loaded, no OBJ errors): ring gap / gap min / width all work, but rings must get even smaller than gap 0 allows (the ring follows the click-area sphere, often larger than the visible knob; smallest ring radius was 6 mm). `brackets`, `dashed`, `dither` work: keep. `glow` (black base + lit texture) shows only in the dark. `halo` works by day and at night (night a little darker); 1 light = partly see-through with a whitish centre, which suggested glass-like blue lights. `spill` works only in the dark and looks like a small flashlight. Noted: each settings click rebuilds the whole cockpit (100–140 ms); not changed yet.
+- **2026-12-12 (later):** **Implemented the follow-up plan** (plan approved):
   - **Ring size:** `ring_size` relative / absolute; absolute = `ring_diameter_mm` (default 12, 3–60) for every control; relative `ring_gap` may go down to −0.5 (then `ring_gap_min_mm` doesn't apply). `FacingSizes` now 1.5 mm – 15 cm (96 sizes). A ring smaller than the control is placed at the front of its bounding sphere.
   - **Settings window:** rows can be greyed out (`SettingRow::enabled`; `UiItem::disabled`: label + value in dark grey, no buttons): gap / gap min vs. diameter, glow luminance (glow off), flashlight reach/brightness (flashlight off).
   - **Glow switch** (`glow`, `glow_luminance`) for ring, brackets, dashed, dither, mesh, shell: the coloured base stays and `TEXTURE_LIT` (palette_lit / the dither or mesh texture) is added (`glow_header()`), so by day it looks as before and at night it glows. Style `glow` removed.
@@ -1034,7 +1034,7 @@ Neither sim gives plugins eye gaze. An OpenXR API layer would read `XR_EXT_eye_g
     5. Halo falloff flat (1 light): still a white centre?
     6. `glass` and `glass_shell`: does it read as tinted glass? Try glass brightness 0.15–0.6 and glass size; glass_shell on knobs that move (heading bug) and larger controls.
 - **2026-12-12 (evening):** **Test results:** everything works as intended except `glass_shell`: it shows a series of dots (rather at the shell's edges), which the user likes as a "mesh" variant. `glass` works well.
-- **2026-12-12 (evening):** **Implemented** (user: "go for all as you recommended"):
+- **2026-12-12 (evening):** **Implemented** (all recommendations approved):
   - `glass` → **`light_dot`** (`light_dot_size`, `light_dot_brightness`); `glass_shell` → **`dotted_shell`** with a fixed dot diameter `dot_size_mm` (default 3; LIGHT_CUSTOM size = `billboard_size(d/2)`, 5 × radius) and `dot_brightness`. Old style names and `glass_size` / `glass_brightness` load as the new ones (style conversion logged; keys via `kRenamed`, also inside look objects).
   - Colour opacity rows: label "… opacity (darkens only)", help explains X-Plane 12 can't draw plugin objects see-through (kept, since alpha still darkens).
   - **Overlay-only rebuild:** `SettingRow::cockpit` marks the 5 settings `build_cockpit()` reads (`scene_radius_m`, `moving_parts_occlude`, `max_control_radius_m`, `added_control_radius_m`, `concentric_primary`); they rebuild everything as before. Every other rebuild row now runs `prepare_overlays()` (worker, own copy of the cockpit; `write_overlays()` shared with the full build), then `unload_overlays()` + `adopt_overlays()` on the main thread. Kept: cockpit, resolvers, locks, held buttons, no profile re-read. A queued/running full rebuild supersedes it; an overlay build waits for a running build; the shared `generation` discards stale results and names the folder. Log: `overlays rebuilt in N ms`.
@@ -1045,7 +1045,7 @@ Neither sim gives plugins eye gaze. An OpenXR API layer would read `XR_EXT_eye_g
     3. `dotted_shell` with dot size 2 / 3 / 5 mm: same dot size on small and large controls?
     4. Old settings with `glass` / `glass_shell` load as light_dot / dotted_shell (log line).
 - **2026-12-12 (night):** **Test results:** all 4 steps passed (log: `overlays rebuilt in 8–231 ms` for look changes, `cockpit built in …` only for scene settings, the lock on #109 kept, `glass_shell` converted, all overlay objects loaded). Version proposed: **1.3.0** (new features, settings compatible).
-- **2026-12-12 (night):** **Pre-release review of v1.2.0..HEAD** (user: review and cleanup before the release). Threading, generation handling, rebuild levels (the 5 cockpit keys = exactly what `build_cockpit()` reads) and palette cells checked: no blockers. Fixed (user: "yes go ahead"):
+- **2026-12-12 (night):** **Pre-release review of v1.2.0..HEAD** (review and cleanup before the release, on request). Threading, generation handling, rebuild levels (the 5 cockpit keys = exactly what `build_cockpit()` reads) and palette cells checked: no blockers. Fixed (approved):
   - A bad key inside a look object (`gaze_look`, …) stopped reading the rest of that look (the next save would have written defaults over the user's values): now reported and skipped like at the top level (test).
   - Old overlay folders `generated/ctl/g<n>` stayed until the next start (about 1 MB per facing look per rebuild): the folder of unloaded or never adopted builds is deleted by the next build on the worker (`Impl::stale_dirs`, `write_overlays(…, old_dirs)`).
   - Dotted shell: "at most 40 dots" was wrong (at least one per animated part): comments/docs say "about 40".
@@ -1053,7 +1053,7 @@ Neither sim gives plugins eye gaze. An OpenXR API layer would read `XR_EXT_eye_g
   - Stale comments (spill/glass names, the Milestone 5 header in `settings.h`, an unused variable); the test-build name note removed from `profiles/README.md` (conversions stay in code).
   - Not done (optional, touches tested code): shared helper for the ring/flashlight placement, one loop for the per-control objects in `write_overlays`.
   - Tests: 148 pass.
-- **2026-12-12 (night):** Sim check of the review fixes passed (only the newest overlay folders remain, highlight fine). **Released 1.3.0** (user: "pls release"): CHANGELOG/README, version bump, `./build.sh release`, tag `v1.3.0`, GitHub release with both zips. Highlight defaults unchanged.
+- **2026-12-12 (night):** Sim check of the review fixes passed (only the newest overlay folders remain, highlight fine). **Released 1.3.0** (on request): CHANGELOG/README, version bump, `./build.sh release`, tag `v1.3.0`, GitHub release with both zips. Highlight defaults unchanged.
 - **Lock state machine:**
   - `IDLE`: highlight the current candidate.
   - First tick or press: lock and pass the input through.
@@ -1306,7 +1306,7 @@ Split so that **target selection is tested in the sim before anything is actuate
 
 ## 9. Verification
 - **Host:** `./build.sh all` produces both plugins plus the PDB, and the tests pass. `obj8dump` on the C172 matches §4.
-- **Windows (user):**
+- **Windows:**
   - Log.txt load lines.
   - The headprobe log with marks.
   - `X-Plane.exe --script=sim-tests/c172_smoke.txt` passes.
