@@ -90,7 +90,7 @@ TEST_CASE("lock, controller kind: always-on, follows xr_pointers instead of enab
     CHECK_FALSE(m.locked());
 }
 
-TEST_CASE("lock, controller kind: own timeout; hold_open suspends it") {
+TEST_CASE("lock, controller kind: own timeout, hold_open suspends it") {
     Settings s;
     s.lock_timeout_s = 1.5;
     s.xr_lock_timeout_s = 4.0;

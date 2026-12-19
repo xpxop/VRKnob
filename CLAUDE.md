@@ -12,7 +12,7 @@ Look at a cockpit control in VR, turn a joystick encoder, and the plugin drives 
 - **`~/xpl_dev`:** the user's older BetterPushback project there should not drive decisions here.
 
 ## Test setup
-- **Dev:** Linux (Ubuntu 24.04). Claude can't run X-Plane.
+- **Dev:** Linux (CachyOS since 2026-12-19); everything is built in the Ubuntu 24.04 distrobox container `vrknob` (see Toolchain). Claude can't run X-Plane.
 - **Test:** the user runs Windows 11 with X-Plane 12.4.4 (Vulkan; 12.4.3 before) at `C:\X-Plane 12`. VR: Virtual Desktop (VDXR OpenXR runtime) with Oculus Touch controllers, or a Pimax headset with eye tracking through SteamVR OpenXR with HTC Vive wands. Input comes from the existing joysticks; their encoders show up as button presses and get bound to `vrknob/*` commands.
 - **Install:** copy `dist/VRKnob/` to `C:\X-Plane 12\Resources\plugins\VRKnob\`.
 - **Test aircraft:** Laminar Cessna 172 SP (a copy is in `xp12_files/Cessna 172 SP/`). Stress test in M2e: the Zibo mod 737-800 (files will arrive in `xp12_files/`).
@@ -27,6 +27,7 @@ Look at a cockpit control in VR, turn a joystick encoder, and the plugin drives 
   - `openxr/`: VRKnob's OpenXR API layer `VRKnob_xr.dll` + manifest `XR_APILAYER_VRKNOB_input.json` (Windows); the layer writes `openxr/VRKnob_xr.log`.
 
 ## Build & test
+Run `build.sh`, `cmake` and `ctest` inside the container, from the repo root: `distrobox enter vrknob -- ./build.sh all`. `git`, `gh` and the built Linux tools (`obj8dump`) run on the host.
 ```bash
 ./build.sh all        # dev (Linux debug + unit tests), linux-release, windows-release
 ./build.sh dev        # Linux debug + ctest only
@@ -54,6 +55,7 @@ ctest --preset tests
 ```
 - **In-sim smoke test** (run by the user on Windows, desktop): `X-Plane.exe --script="Resources/plugins/VRKnob/sim-tests/c172_smoke.txt"` (C172) or `…/zibo_smoke.txt` (Zibo 737, needs the swaps of `profiles/community/b738_4k.json`). Head poses for scripts: `obj8dump <acf> --explain N` prints an "aim pose". See `sim-tests/README.md`. `build.sh` copies `sim-tests/` to `dist/VRKnob/`. Scripts can read the `vrknob/status/*` datarefs.
 - **Toolchain:**
+  - Container `vrknob` (podman + distrobox, `ubuntu:24.04`); how to create it: project_plan.md §6. Don't build releases directly on the host: the plugin would be linked against the host's much newer glibc and might not load on older distributions. `objdump -T dist/VRKnob/lin_x64/VRKnob.xpl | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1` must not go above 2.38.
   - clang/lld **20** (the MSVC STL from xwin rejects clang < 19), Ninja, CMake 3.28.
   - Windows is cross-built with `clang-cl-20` + `lld-link-20` against `~/.xwin` (xwin 0.10). See `cmake/toolchain-clangcl-xwin.cmake`.
 - **Output:** release builds land directly in `dist/VRKnob/{lin_x64,win_x64}/` (and `dist/VRKnob/openxr/` for the layer, Windows only). Debug builds stay in `build/`.
@@ -90,7 +92,7 @@ ctest --preset tests
 - **Gaze/head pose:** `sim/graphics/view/pilots_head_{x,y,z,psi,the,phi}` follows the HMD in VR and is **relative to the CG** in the aircraft frame (confirmed by 15 aimed marks: ≤ 1.1° error, no bias). Read it in the flight loop; don't rely on draw callbacks (Modern3D is never called in XP12 Vulkan/VR). OBJ coordinates = aircraft frame + (0, cgY, cgZ)·0.3048.
 - **Tunables** (colours, timeouts, cone, modes) live in `vrknob::Settings` (`core/include/vrknob/settings.h`); read them from there and never hard-code them. Every field must also be added to the table in `core/src/settings_io.cpp` (settings.json; `HighlightLook` fields go into `look_fields()`) **and** get a row in `core/src/settings_ui.cpp` (settings window: group, label, help, step/range, `rebuild` if the cockpit/overlays must be rebuilt); a unit test fails otherwise. JSON goes through nlohmann/json, inside core `.cpp` files only.
 - Paths coming from X-Plane can mix `\` and `/`; always handle both.
-- Tests use doctest (`tests/`). Tests that need `xp12_files/` must skip when the files are absent. Hand-written fixtures go in `tests/fixtures/`.
+- Tests use doctest (`tests/`). No `;` in test names: CTest splits the name there and the test never runs. Tests that need `xp12_files/` must skip when the files are absent. Hand-written fixtures go in `tests/fixtures/`.
 - The parsers must be as lenient as X-Plane: real files contain malformed numbers and optional fields. Warn, don't fail.
 - **ACF `_obj_flags`** (observed in the C172 and Zibo, undocumented): bit value 1 = drawn in the inside view, 2 = glass lighting (translucent). The gaze scene skips glass objects and, when an aircraft uses bit 1, objects without it. The same file attached twice at the same place is used once.
 - **Frames:** OBJ/aircraft coordinates are metres with +x right, +y up, −z forward. ACF lengths (`_pe_xyz`, CG) are in feet.

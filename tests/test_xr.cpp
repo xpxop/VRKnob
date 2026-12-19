@@ -31,7 +31,7 @@ XrBridgePose rotation(Vec3 axis, double deg, Vec3 pos = {}) {
 
 } // namespace
 
-TEST_CASE("head_rotation: -z column is the gaze direction; roll turns the right axis") {
+TEST_CASE("head_rotation: -z column is the gaze direction, roll turns the right axis") {
     for (double psi : {0.0, 30.0, -100.0})
         for (double the : {0.0, -25.0, 40.0}) {
             const Mat4 r = head_rotation(psi, the, 0);

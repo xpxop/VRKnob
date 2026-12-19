@@ -2,7 +2,7 @@
 
 > **Living document.** Claude updates the status sections whenever a step finishes, a test result comes in, or the plan changes, and tells the user each time. Working rules and build commands are in `CLAUDE.md`.
 
-## Status at a glance (last updated 2026-12-12, **version 1.3.0 released**: highlight styles (brackets, dashed, dither, halo, light_dot, dotted_shell), glow and flashlight switches, absolute ring size, own look per source, overlay-only rebuild on settings changes; 1.2.0: eye tracking, Vive wands, Index/WMR/HP buttons (untested))
+## Status at a glance (last updated 2026-12-19, **version 1.3.0 released**: highlight styles (brackets, dashed, dither, halo, light_dot, dotted_shell), glow and flashlight switches, absolute ring size, own look per source, overlay-only rebuild on settings changes; 1.2.0: eye tracking, Vive wands, Index/WMR/HP buttons (untested))
 
 | Step | What | State |
 | --- | --- | --- |
@@ -1054,6 +1054,9 @@ Neither sim gives plugins eye gaze. An OpenXR API layer would read `XR_EXT_eye_g
   - Not done (optional, touches tested code): shared helper for the ring/flashlight placement, one loop for the per-control objects in `write_overlays`.
   - Tests: 148 pass.
 - **2026-12-12 (night):** Sim check of the review fixes passed (only the newest overlay folders remain, highlight fine). **Released 1.3.0** (on request): CHANGELOG/README, version bump, `./build.sh release`, tag `v1.3.0`, GitHub release with both zips. Highlight defaults unchanged.
+- **2026-12-19:** **Development moved to a new machine** (CachyOS). Repo, release zips, SDK and test aircraft checked. The toolchain now lives in an Ubuntu 24.04 distrobox container (§6), so the Linux plugin keeps running on the same distributions as 1.3.0.
+  - Clean `./build.sh all` in the container: both plugins and the OpenXR layer have the same size as in the 1.3.0 release; the Linux plugin still needs glibc 2.38. Not run in the sim (no plugin code changed).
+  - Fixed: three test names contained a `;`, so CTest split them into six entries that matched no test and always passed. Renamed. CTest now counts 145 tests (148 before), all pass.
 - **Lock state machine:**
   - `IDLE`: highlight the current candidate.
   - First tick or press: lock and pass the input through.
@@ -1078,7 +1081,15 @@ Neither sim gives plugins eye gaze. An OpenXR API layer would read `XR_EXT_eye_g
 - **Compilers:** clang/LLVM 20.
   - Linux: `clang++-20`, C++20, static libstdc++.
   - Windows: `clang-cl-20` + `lld-link-20` against the MSVC CRT and Windows SDK from **xwin** (`~/.xwin`). Uses `/MD` and `/Z7` and writes a PDB. Toolchain file: `cmake/toolchain-clangcl-xwin.cmake`.
-- **Install:** on the system, not Docker (decided 2026-11-14). A Dockerfile can come later for CI. A GitHub Actions matrix can add `mac_x64` later.
+- **Install:** in an Ubuntu 24.04 container (distrobox with podman) since 2026-12-19; before that directly on an Ubuntu 24.04 system. The container keeps the toolchain fixed and the glibc requirement of the Linux plugin at 2.38 (the host, CachyOS, has 2.44). Setup on a new machine:
+  ```bash
+  distrobox create --yes --name vrknob --image docker.io/library/ubuntu:24.04
+  distrobox enter vrknob -- sudo apt-get install -y clang-20 clang-tools-20 lld-20 llvm-20 clang-format-20 clang-tidy-20 cmake ninja-build g++ git
+  # xwin 0.10.0: release binary from github.com/Jake-Shadle/xwin (check the sha256) to /usr/local/bin in the container
+  distrobox enter vrknob -- xwin --accept-license --cache-dir ~/.cache/vrknob-xwin splat --output ~/.xwin   # cache and output on the same filesystem
+  distrobox enter vrknob -- ./build.sh all
+  ```
+  `XPSDK430/` and `xp12_files/` are gitignored and have to be copied by hand. A Dockerfile can come later for CI. A GitHub Actions matrix can add `mac_x64` later.
 - **Dependencies:** FetchContent with pinned versions: doctest v2.4.12. nlohmann/json comes later, for profiles.
 
 ## 7. Repository layout

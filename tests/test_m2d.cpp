@@ -161,7 +161,7 @@ TEST_CASE("C172: vrconfig, magneto key hold and flap detents" * doctest::skip(!s
 #include "vrknob/profile.h"
 #include "vrknob/settings_io.h"
 
-TEST_CASE("drag_xy: cw/ccw drive x, cw2/ccw2 drive y; detent_steps keys") {
+TEST_CASE("drag_xy: cw/ccw drive x, cw2/ccw2 drive y, detent_steps keys") {
     AircraftModel model;
     model.objects.resize(1);
     model.objects[0].obj.manips = {manip(ManipType::DragXY, {100, 100, -1, 1, 1, -1}, {}, {"sim/x", "sim/y"})};
