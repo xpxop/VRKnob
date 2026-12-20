@@ -121,4 +121,14 @@ struct StateTrack {
     [[nodiscard]] bool changed() const { return cur[0] != prev[0] || cur[1] != prev[1]; }
 };
 
+// ---- observe mode (MSFS, project_plan.md §8 M4 S1) ------------------------------------------------
+
+/// Coarse step of an input value for the observe log, so only real changes are logged:
+/// -2 (<= -0.9), -1 (< -0.2), 0, 1 (> 0.2), 2 (>= 0.9).
+int value_step(float v);
+
+/// "pos (x, y, z) yaw Y pitch P" of a pose: metres; the direction of its -z axis in degrees
+/// (yaw positive to the left, pitch positive up).
+std::string pose_text(const XrPosef& p);
+
 } // namespace vrknob::xrlayer

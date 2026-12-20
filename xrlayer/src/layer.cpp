@@ -11,7 +11,9 @@
 //   - xrWaitFrame: locates both aim poses in VIEW space at the predicted display time.
 // The plugin reads the result through vrknob_xr_get_state() (vrknob/xr_bridge.h).
 //
-// The controller buttons are in layer_input.cpp, the eye gaze in layer_eye.cpp.
+// The controller buttons are in layer_input.cpp, the eye gaze in layer_eye.cpp. Loaded as
+// XR_APILAYER_VRKNOB_msfs (manifest XR_APILAYER_VRKNOB_msfs.json), the same DLL only observes
+// Microsoft Flight Simulator (layer_observe.cpp, project_plan.md §8 M4).
 //
 // Rule: never break the app. Every call that carries VRKnob's additions is retried unchanged when
 // the runtime rejects it, and the layer then switches itself off (kXrDisabled + status).
@@ -26,6 +28,9 @@
 #include <cstdlib>
 #include <ctime>
 #include <filesystem>
+#ifndef _WIN32
+#include <dlfcn.h>
+#endif
 
 namespace vrknob::xrlayer {
 
@@ -47,7 +52,9 @@ fs::path module_dir() {
     const DWORD n = GetModuleFileNameW(self, buf, static_cast<DWORD>(std::size(buf)));
     return n ? fs::path(buf).parent_path() : fs::path();
 #else
-    return {};
+    Dl_info info{}; // the tests (tests/test_xr_layer.cpp) read the log next to the .so
+    if (dladdr(reinterpret_cast<const void*>(&module_dir), &info) == 0 || !info.dli_fname) return {};
+    return fs::path(info.dli_fname).parent_path();
 #endif
 }
 
@@ -513,10 +520,29 @@ XrResult XRAPI_CALL layer_CreateApiLayerInstance(const XrInstanceCreateInfo* inf
     const PFN_xrGetInstanceProcAddr gipa = li->nextInfo->nextGetInstanceProcAddr;
     std::string exe = exe_name();
     std::transform(exe.begin(), exe.end(), exe.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    const char* any = std::getenv("VRKNOB_XR_ANY_PROCESS");
+    const bool any_process = any && std::string_view(any) == "1";
+    if (L().msfs_layer) {
+        // Loaded through the MSFS manifest: observe mode in Microsoft Flight Simulator
+        // (FlightSimulator2024.exe; FlightSimulator.exe is 2020), pass-through without a log elsewhere
+        // (an X-Plane run must not overwrite the MSFS log). The instance is created exactly as asked.
+        const XrResult r = li->nextInfo->nextCreateApiLayerInstance(info, &next_li, instance);
+        if (XR_FAILED(r)) return r;
+        Layer& l = L();
+        l.instance = *instance;
+        l.next_gipa = gipa;
+        if (exe.starts_with("flightsimulator") || any_process) {
+            try {
+                observe_setup(*instance, gipa, info, exe);
+            } catch (...) {
+                l.observing = false;
+            }
+        }
+        return r;
+    }
     // Only X-Plane: the variables that enable the layer are inherited by child processes.
     // VRKNOB_XR_ANY_PROCESS=1: unit tests (tests/test_xr_layer.cpp) drive the layer from their own process.
-    const char* any = std::getenv("VRKNOB_XR_ANY_PROCESS");
-    const bool xplane = exe.starts_with("x-plane") || (any && std::string_view(any) == "1");
+    const bool xplane = exe.starts_with("x-plane") || any_process;
     const char* verbose = std::getenv("VRKNOB_XR_VERBOSE");
     L().verbose = verbose && std::string_view(verbose) == "1";
     // Eye gaze: X-Plane may enable XR_EXT_eye_gaze_interaction itself; otherwise VRKnob asks for it,
@@ -588,6 +614,13 @@ XrResult XRAPI_CALL layer_GetInstanceProcAddr(XrInstance instance, const char* n
         *function = nullptr;
         return XR_ERROR_HANDLE_INVALID;
     }
+    if (l.observing && l.instance != XR_NULL_HANDLE) {
+        try {
+            if (observe_gipa(instance, name, function)) return XR_SUCCESS;
+        } catch (...) {
+        }
+        return l.next_gipa(instance, name, function);
+    }
     if (l.active && l.instance != XR_NULL_HANDLE) {
 #define VRKNOB_HOOK(x)                                                                                     \
     if (n == "xr" #x) {                                                                                    \
@@ -628,7 +661,7 @@ VRKNOB_LAYER_EXPORT int vrknob_xr_get_state(vrknob::XrBridgeState* out) {
 }
 
 VRKNOB_LAYER_EXPORT XrResult XRAPI_CALL xrNegotiateLoaderApiLayerInterface(const XrNegotiateLoaderInfo* loader,
-                                                                          const char* /*layer_name*/,
+                                                                          const char* layer_name,
                                                                           XrNegotiateApiLayerRequest* request) {
     if (!loader || !request || loader->structType != XR_LOADER_INTERFACE_STRUCT_LOADER_INFO ||
         loader->structVersion != XR_LOADER_INFO_STRUCT_VERSION || loader->structSize != sizeof(XrNegotiateLoaderInfo) ||
@@ -639,6 +672,8 @@ VRKNOB_LAYER_EXPORT XrResult XRAPI_CALL xrNegotiateLoaderApiLayerInterface(const
     if (loader->minInterfaceVersion > XR_CURRENT_LOADER_API_LAYER_VERSION ||
         loader->maxInterfaceVersion < XR_CURRENT_LOADER_API_LAYER_VERSION || loader->minApiVersion > XR_API_VERSION_1_0)
         return XR_ERROR_INITIALIZATION_FAILED;
+    // The manifest's name picks the role: the X-Plane plugin's layer or the MSFS one (same DLL).
+    L().msfs_layer = layer_name && std::string_view(layer_name) == kMsfsLayerName;
     request->layerInterfaceVersion = XR_CURRENT_LOADER_API_LAYER_VERSION;
     request->layerApiVersion = XR_API_VERSION_1_0;
     request->getInstanceProcAddr = &layer_GetInstanceProcAddr;

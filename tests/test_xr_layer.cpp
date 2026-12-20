@@ -14,7 +14,10 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <map>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -274,7 +277,7 @@ struct LoadedLayer {
     XrConfigureFn configure = nullptr;
     XrHapticFn haptic = nullptr;
 
-    LoadedLayer() {
+    explicit LoadedLayer(const char* name = kXrLayerName) {
         lib = dlopen(VRKNOB_XR_LAYER_PATH, RTLD_NOW | RTLD_LOCAL);
         REQUIRE_MESSAGE(lib, dlerror());
         auto negotiate = reinterpret_cast<PFN_xrNegotiateLoaderApiLayerInterface>(
@@ -298,7 +301,7 @@ struct LoadedLayer {
         req.structType = XR_LOADER_INTERFACE_STRUCT_API_LAYER_REQUEST;
         req.structVersion = XR_API_LAYER_INFO_STRUCT_VERSION;
         req.structSize = sizeof req;
-        REQUIRE(negotiate(&info, kXrLayerName, &req) == XR_SUCCESS);
+        REQUIRE(negotiate(&info, name, &req) == XR_SUCCESS);
         CHECK(XR_VERSION_MAJOR(req.layerApiVersion) == 1);
         CHECK(XR_VERSION_MINOR(req.layerApiVersion) == 0);
         gipa = req.getInstanceProcAddr;
@@ -923,6 +926,142 @@ TEST_CASE("xr layer (fake runtime): other processes get a pure pass-through") {
     REQUIRE(layer.gipa(inst, "xrWaitFrame", &f) == XR_SUCCESS);
     CHECK(f == reinterpret_cast<PFN_xrVoidFunction>(&f_WaitFrame));
     CHECK(g.paths.empty()); // no action set, no paths created
+    CHECK(layer.state().flags == 0);
+    f_DestroyInstance(inst);
+}
+
+TEST_CASE("xr layer (fake runtime): MSFS manifest observes and changes nothing") {
+    setenv("VRKNOB_XR_ANY_PROCESS", "1", 1); // stands in for FlightSimulator2024.exe
+    unsetenv("VRKNOB_XR_EYE");
+    g = Fake{};
+    g.eye = true; // the layer must not add the eye gaze extension in observe mode either
+    LoadedLayer layer("XR_APILAYER_VRKNOB_msfs");
+    const XrInstance inst = layer.create_instance({"XR_KHR_D3D12_enable"});
+    CHECK(g.instance_creates == 1);
+    CHECK_FALSE(g.eye_enabled);
+    PFN_xrVoidFunction f = nullptr;
+    REQUIRE(layer.gipa(inst, "xrSyncActions", &f) == XR_SUCCESS);
+    CHECK(f != reinterpret_cast<PFN_xrVoidFunction>(&f_Sync)); // observed
+    REQUIRE(layer.gipa(inst, "xrStringToPath", &f) == XR_SUCCESS);
+    CHECK(f == reinterpret_cast<PFN_xrVoidFunction>(&f_StringToPath)); // not hooked
+
+    // What MSFS might do: one action set, a pose and a button action, Touch bindings.
+    XrPath right = 0, profile = 0, a_click = 0, aim = 0;
+    f_StringToPath(inst, "/user/hand/right", &right);
+    f_StringToPath(inst, "/interaction_profiles/oculus/touch_controller", &profile);
+    f_StringToPath(inst, "/user/hand/right/input/a/click", &a_click);
+    f_StringToPath(inst, "/user/hand/right/input/aim/pose", &aim);
+    const std::size_t paths_before = g.paths.size();
+    XrActionSetCreateInfo sci{};
+    sci.type = XR_TYPE_ACTION_SET_CREATE_INFO;
+    std::strcpy(sci.actionSetName, "cockpit");
+    std::strcpy(sci.localizedActionSetName, "Cockpit");
+    XrActionSet set = XR_NULL_HANDLE;
+    REQUIRE(layer.fn<PFN_xrCreateActionSet>(inst, "xrCreateActionSet")(inst, &sci, &set) == XR_SUCCESS);
+    const auto create_action = layer.fn<PFN_xrCreateAction>(inst, "xrCreateAction");
+    XrActionCreateInfo aci{};
+    aci.type = XR_TYPE_ACTION_CREATE_INFO;
+    aci.countSubactionPaths = 1;
+    aci.subactionPaths = &right;
+    aci.actionType = XR_ACTION_TYPE_BOOLEAN_INPUT;
+    std::strcpy(aci.actionName, "increase");
+    std::strcpy(aci.localizedActionName, "Increase");
+    XrAction increase = XR_NULL_HANDLE, pointer = XR_NULL_HANDLE;
+    REQUIRE(create_action(set, &aci, &increase) == XR_SUCCESS);
+    aci.actionType = XR_ACTION_TYPE_POSE_INPUT;
+    std::strcpy(aci.actionName, "pointer");
+    std::strcpy(aci.localizedActionName, "Pointer");
+    REQUIRE(create_action(set, &aci, &pointer) == XR_SUCCESS);
+    const XrActionSuggestedBinding b[2] = {{increase, a_click}, {pointer, aim}};
+    XrInteractionProfileSuggestedBinding sb{};
+    sb.type = XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING;
+    sb.interactionProfile = profile;
+    sb.countSuggestedBindings = 2;
+    sb.suggestedBindings = b;
+    CHECK(layer.fn<PFN_xrSuggestInteractionProfileBindings>(inst, "xrSuggestInteractionProfileBindings")(inst, &sb) ==
+          XR_SUCCESS);
+    CHECK(g.suggested["/interaction_profiles/oculus/touch_controller"] == 2); // only the app's bindings
+
+    const XrSession session = new_handle<XrSession>();
+    XrSessionActionSetsAttachInfo ai{};
+    ai.type = XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO;
+    ai.countActionSets = 1;
+    ai.actionSets = &set;
+    CHECK(layer.fn<PFN_xrAttachSessionActionSets>(inst, "xrAttachSessionActionSets")(session, &ai) == XR_SUCCESS);
+    CHECK(g.attached_sets == 1);
+    XrActionSpaceCreateInfo asi{};
+    asi.type = XR_TYPE_ACTION_SPACE_CREATE_INFO;
+    asi.action = pointer;
+    asi.subactionPath = right;
+    asi.poseInActionSpace.orientation.w = 1;
+    XrSpace pointer_space = XR_NULL_HANDLE, view = XR_NULL_HANDLE;
+    REQUIRE(layer.fn<PFN_xrCreateActionSpace>(inst, "xrCreateActionSpace")(session, &asi, &pointer_space) == XR_SUCCESS);
+    XrReferenceSpaceCreateInfo rsi{};
+    rsi.type = XR_TYPE_REFERENCE_SPACE_CREATE_INFO;
+    rsi.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW;
+    rsi.poseInReferenceSpace.orientation.w = 1;
+    REQUIRE(layer.fn<PFN_xrCreateReferenceSpace>(inst, "xrCreateReferenceSpace")(session, &rsi, &view) == XR_SUCCESS);
+    CHECK(g.spaces_created == 2); // the app's two, none of the layer's
+
+    const XrActiveActionSet active{set, XR_NULL_PATH};
+    XrActionsSyncInfo si{};
+    si.type = XR_TYPE_ACTIONS_SYNC_INFO;
+    si.countActiveActionSets = 1;
+    si.activeActionSets = &active;
+    CHECK(layer.fn<PFN_xrSyncActions>(inst, "xrSyncActions")(session, &si) == XR_SUCCESS);
+    CHECK(g.synced_sets == 1);
+    g.value["/user/hand/right/input/a/click"] = 1;
+    XrActionStateGetInfo gi{};
+    gi.type = XR_TYPE_ACTION_STATE_GET_INFO;
+    gi.action = increase;
+    gi.subactionPath = right;
+    XrActionStateBoolean st{};
+    st.type = XR_TYPE_ACTION_STATE_BOOLEAN;
+    CHECK(layer.fn<PFN_xrGetActionStateBoolean>(inst, "xrGetActionStateBoolean")(session, &gi, &st) == XR_SUCCESS);
+    CHECK(st.currentState == XR_TRUE); // the app sees the real state
+    XrFrameState fs{};
+    fs.type = XR_TYPE_FRAME_STATE;
+    CHECK(layer.fn<PFN_xrWaitFrame>(inst, "xrWaitFrame")(session, nullptr, &fs) == XR_SUCCESS);
+    XrSpaceLocation loc{};
+    loc.type = XR_TYPE_SPACE_LOCATION;
+    CHECK(layer.fn<PFN_xrLocateSpace>(inst, "xrLocateSpace")(pointer_space, view, 123456789, &loc) == XR_SUCCESS);
+    CHECK(loc.pose.position.x == doctest::Approx(0.25f)); // untouched
+    CHECK(g.paths.size() == paths_before);               // the layer made no paths of its own
+    CHECK(layer.state().flags == 0);                     // the X-Plane bridge stays empty
+
+    std::ifstream in(std::filesystem::path(VRKNOB_XR_LAYER_PATH).parent_path() / "VRKnob_xr.log");
+    std::stringstream log;
+    log << in.rdbuf();
+    const std::string text = log.str();
+    CHECK(text.find("observe mode in") != std::string::npos);
+    CHECK(text.find("app extensions: XR_KHR_D3D12_enable") != std::string::npos);
+    CHECK(text.find("app asks for xrSyncActions") != std::string::npos);
+    CHECK(text.find("action cockpit/increase (\"Increase\", type 1, subaction paths: /user/hand/right)") !=
+          std::string::npos);
+    CHECK(text.find("binding cockpit/pointer <- /user/hand/right/input/aim/pose") != std::string::npos);
+    CHECK(text.find("attached action sets: cockpit") != std::string::npos);
+    CHECK(text.find("space action cockpit/pointer [/user/hand/right] offset pos (0.000, 0.000, 0.000) yaw 0.0 pitch 0.0") !=
+          std::string::npos);
+    CHECK(text.find("locate: action cockpit/pointer [/user/hand/right]") != std::string::npos);
+    CHECK(text.find("input: cockpit/increase [/user/hand/right] active pressed") != std::string::npos);
+    CHECK(text.find("first frame") != std::string::npos);
+
+    CHECK(layer.fn<PFN_xrDestroySession>(inst, "xrDestroySession")(session) == XR_SUCCESS);
+    CHECK(layer.fn<PFN_xrDestroyInstance>(inst, "xrDestroyInstance")(inst) == XR_SUCCESS);
+    CHECK(g.instances_destroyed == 1);
+}
+
+TEST_CASE("xr layer (fake runtime): MSFS manifest outside MSFS is a silent pass-through") {
+    setenv("VRKNOB_XR_ANY_PROCESS", "0", 1);
+    g = Fake{};
+    LoadedLayer layer("XR_APILAYER_VRKNOB_msfs");
+    const XrInstance inst = layer.create_instance();
+    PFN_xrVoidFunction f = nullptr;
+    REQUIRE(layer.gipa(inst, "xrSyncActions", &f) == XR_SUCCESS);
+    CHECK(f == reinterpret_cast<PFN_xrVoidFunction>(&f_Sync));
+    REQUIRE(layer.gipa(inst, "xrSuggestInteractionProfileBindings", &f) == XR_SUCCESS);
+    CHECK(f == reinterpret_cast<PFN_xrVoidFunction>(&f_Suggest));
+    CHECK(g.paths.empty());
     CHECK(layer.state().flags == 0);
     f_DestroyInstance(inst);
 }

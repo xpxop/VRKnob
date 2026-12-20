@@ -12,7 +12,7 @@ target_compile_definitions(vrknob_xrlayer_logic PUBLIC XR_NO_PROTOTYPES)
 set_target_properties(vrknob_xrlayer_logic PROPERTIES POSITION_INDEPENDENT_CODE ON)
 vrknob_set_warnings(vrknob_xrlayer_logic)
 
-add_library(vrknob_xrlayer SHARED src/layer.cpp src/layer_input.cpp src/layer_eye.cpp)
+add_library(vrknob_xrlayer SHARED src/layer.cpp src/layer_input.cpp src/layer_eye.cpp src/layer_observe.cpp)
 target_link_libraries(vrknob_xrlayer PRIVATE vrknob_xrlayer_logic)
 vrknob_set_warnings(vrknob_xrlayer)
 set_target_properties(vrknob_xrlayer PROPERTIES
@@ -34,6 +34,15 @@ if(WIN32)
         add_custom_command(TARGET vrknob_xrlayer POST_BUILD
             COMMAND "${CMAKE_COMMAND}" -E copy_if_different
                     "${CMAKE_CURRENT_SOURCE_DIR}/manifest/XR_APILAYER_VRKNOB_input.json" "${_out}/"
+            VERBATIM)
+        # MSFS 2024 test package (project_plan.md §8 M4): the same DLL under its own name and manifest,
+        # so it never collides with the X-Plane plugin's copy. Not part of the X-Plane zip.
+        set(_msfs "${VRKNOB_DIST_DIR}/../VRKnob-MSFS")
+        add_custom_command(TARGET vrknob_xrlayer POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${_msfs}"
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:vrknob_xrlayer>" "${_msfs}/VRKnob_msfs.dll"
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                    "${CMAKE_CURRENT_SOURCE_DIR}/manifest/XR_APILAYER_VRKNOB_msfs.json" "${_msfs}/"
             VERBATIM)
     endif()
 endif()

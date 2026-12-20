@@ -56,6 +56,8 @@ struct Layer {
     std::FILE* log = nullptr;
     bool active = false; ///< hooks add VRKnob's action set (X-Plane, setup ok, not disabled)
     bool verbose = false; ///< VRKNOB_XR_VERBOSE=1 (plugin setting xr_verbose_log): X-Plane's actions, claims
+    bool msfs_layer = false; ///< loaded as kMsfsLayerName (MSFS), not as the X-Plane plugin's layer
+    bool observing = false;  ///< observe mode: the obs_* hooks log the app's calls (layer_observe.cpp)
 
     XrInstance instance = XR_NULL_HANDLE;
     PFN_xrGetInstanceProcAddr next_gipa = nullptr;
@@ -160,6 +162,17 @@ template <class F> bool resolve(F& fn, const char* name) {
     fn = reinterpret_cast<F>(f);
     return true;
 }
+
+/// Layer name of the MSFS manifest (XR_APILAYER_VRKNOB_msfs.json); the X-Plane one is kXrLayerName.
+inline constexpr const char* kMsfsLayerName = "XR_APILAYER_VRKNOB_msfs";
+
+// ---- layer_observe.cpp ----------------------------------------------------------------------------
+
+/// Observe mode (MSFS, S1): resolves the next functions and logs the instance. False: pass-through.
+bool observe_setup(XrInstance instance, PFN_xrGetInstanceProcAddr gipa, const XrInstanceCreateInfo* info,
+                   const std::string& exe);
+/// The observe hook for `name`, if there is one (logs every name the app asks for once).
+bool observe_gipa(XrInstance instance, const char* name, PFN_xrVoidFunction* function);
 
 // ---- layer_eye.cpp ---------------------------------------------------------------------------------
 

@@ -4,6 +4,8 @@
 #include "layer_logic.h"
 
 #include <algorithm>
+#include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <utility>
 
@@ -228,6 +230,30 @@ bool StateTrack::report(std::uint64_t n, float a, float b, bool masked) {
     cur[0] = a, cur[1] = b;
     masked_cur = masked;
     return masked_cur || masked_prev;
+}
+
+int value_step(float v) {
+    if (v <= -0.9f) return -2;
+    if (v < -0.2f) return -1;
+    if (v >= 0.9f) return 2;
+    if (v > 0.2f) return 1;
+    return 0;
+}
+
+std::string pose_text(const XrPosef& p) {
+    const XrQuaternionf& q = p.orientation;
+    // -z axis rotated by q (third column of the rotation matrix, negated).
+    const float fx = -2 * (q.x * q.z + q.w * q.y);
+    const float fy = -2 * (q.y * q.z - q.w * q.x);
+    const float fz = -(1 - 2 * (q.x * q.x + q.y * q.y));
+    constexpr float deg = 57.29578f;
+    const auto tidy = [](float v) { return std::fabs(v) < 0.05f ? 0.0f : v; }; // no "-0.0"
+    const float yaw = tidy(std::atan2(-fx, -fz) * deg);
+    const float pitch = tidy(std::asin(std::clamp(fy, -1.0f, 1.0f)) * deg);
+    char buf[128];
+    std::snprintf(buf, sizeof buf, "pos (%.3f, %.3f, %.3f) yaw %.1f pitch %.1f", p.position.x, p.position.y,
+                  p.position.z, yaw, pitch);
+    return buf;
 }
 
 } // namespace vrknob::xrlayer

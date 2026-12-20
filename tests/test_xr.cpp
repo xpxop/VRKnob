@@ -425,3 +425,21 @@ TEST_CASE("xr mapping: claimed press counters -> ordered events") {
     cp.update(fresh, ev);
     CHECK(ev.empty());
 }
+
+TEST_CASE("xr layer observe helpers: value steps and pose text") {
+    using namespace vrknob::xrlayer;
+    CHECK(value_step(0) == 0);
+    CHECK(value_step(0.1f) == 0);
+    CHECK(value_step(0.5f) == 1);
+    CHECK(value_step(1) == 2);
+    CHECK(value_step(-0.5f) == -1);
+    CHECK(value_step(-1) == -2);
+    XrPosef p{};
+    p.orientation = {0, 0, 0, 1};
+    p.position = {0.1f, -0.2f, 0.3f};
+    CHECK(pose_text(p) == "pos (0.100, -0.200, 0.300) yaw 0.0 pitch 0.0");
+    p.orientation = {0.0f, 0.258819f, 0.0f, 0.965926f}; // 30 deg about +y: to the left
+    CHECK(pose_text(p).ends_with("yaw 30.0 pitch 0.0"));
+    p.orientation = {0.258819f, 0.0f, 0.0f, 0.965926f}; // 30 deg about +x: up
+    CHECK(pose_text(p).ends_with("yaw 0.0 pitch 30.0"));
+}
