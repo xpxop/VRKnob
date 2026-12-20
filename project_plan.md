@@ -1,8 +1,8 @@
-# Plan: "Look-and-turn" VR knob plugin (VRKnob), X-Plane 12 first, MSFS 2024 on hold
+# Plan: "Look-and-turn" VR knob plugin (VRKnob), X-Plane 12 first, MSFS 2024 in planning
 
 > **Living document.** Claude updates the status sections whenever a step finishes, a test result comes in, or the plan changes, and tells the user each time. Working rules and build commands are in `CLAUDE.md`.
 
-## Status at a glance (last updated 2026-12-19, **version 1.3.0 released**: highlight styles (brackets, dashed, dither, halo, light_dot, dotted_shell), glow and flashlight switches, absolute ring size, own look per source, overlay-only rebuild on settings changes; 1.2.0: eye tracking, Vive wands, Index/WMR/HP buttons (untested))
+## Status at a glance (last updated 2026-12-20, **version 1.3.0 released**: highlight styles (brackets, dashed, dither, halo, light_dot, dotted_shell), glow and flashlight switches, absolute ring size, own look per source, overlay-only rebuild on settings changes; 1.2.0: eye tracking, Vive wands, Index/WMR/HP buttons (untested))
 
 | Step | What | State |
 | --- | --- | --- |
@@ -14,14 +14,14 @@
 | 6 | Milestone 5: M5a settings window, M5b control editor, M5d distribution (M5c sound dropped) | ✅ M5a, M5b (editor, list, ignore/activate all, groups), M5d (release zip, version, community profiles); MIT licence; on GitHub (xpxop/VRKnob); **release v1.0.2** (tag + GitHub release; v1.0.1 before) |
 | 6b | Plugin-driven cockpits (ToLiss A321): added controls, dataref_values, scene refresh, diagnostics snapshot | ✅ done: tested in VR (added controls, rename, paste, static_datarefs for the ToLiss panels); profiles carry the aircraft identity (1.0.2) |
 | 7 | M6 VR controllers + M3 eye tracking via VRKnob's OpenXR layer | ✅ M6 controllers verified in VR (pointing, per-hand locks, buttons/stick via the layer while the grip is held, vibration, touch mode); cleanup and VR re-entry fix verified; merged into master, **release v1.1.0**; ✅ M3 eye gaze Step 1 verified (Pimax, SteamVR: gaze follows the eyes, 1€ filter, blink hold, head fallback); ✅ Vive wand buttons verified (circle mode default, d-pad); Index / WMR / HP built, untested; **release v1.2.0** |
-| 7+ | M4 MSFS | ⏸ |
-| – | MSFS 2024 adapter | ⏸ on hold |
+| 8 | M4 MSFS 2024: virtual controller via VRKnob's OpenXR layer (§8 M4) | 📝 planned 2026-12-20; next: S1 observe build |
 
 **Next action:**
 0. **User:** GitHub Sponsors for `xpxop` waits for GitHub's approval; until then the README link and the Sponsor button lead nowhere. Optional: Ko-fi for people without a GitHub account.
 1. **Feedback on 1.3.0** highlight styles from users; maybe pick new highlight defaults (1.3.0 keeps ring, light blue, glow and flashlight off).
 2. **Feedback:** Knobster mode (modes folder: the KnobXP docs say `C:\Users\<name>\KnobXP\modes\` on Windows, the user expected it in `Resources/plugins/KnobXP/`; README now names both, confirm with a Knobster owner) and Index / WMR / HP buttons are untested (marked in README/CHANGELOG); fix or confirm when users report.
-3. **Later:** M3 Step 2 tuning (§8 M3).
+3. **MSFS 2024 S1 (§8 M4):** observe-only layer build; one VR session per headset in MSFS 2024, then `VRKnob_xr.log` into `xp12_files/`.
+4. **Later:** M3 Step 2 tuning (§8 M3).
 
 ### Status log
 - **2026-11-14:** Project laid out. MSFS put on hold, X-Plane first. The SDK docs (`XPSDK430/XPlane-Plugin-SDK.md`) and the C172 files were reviewed, and their findings are folded into this plan (§3, §4). Toolchain set up: clang/lld 20, ninja and xwin. clang 18 was rejected because the current MSVC STL needs clang ≥ 19.
@@ -928,8 +928,8 @@ The SDK has no "which manipulator is under this ray" API, no manipulator list, n
 
 So the plugin parses the cockpit OBJ, rebuilds the clickable geometry from live datarefs, and casts its own gaze ray against it. Risk: payware with encrypted or runtime-built geometry will need manual profiles.
 
-### MSFS 2024: on hold
-Only partly feasible: SimConnect plus WASM; marketplace models are encrypted, so a "teach mode" would map gaze direction to input events instead. The design stays as it was (see git history of this file); no work until the X-Plane plugin is usable. Placeholder: `msfs/README.md`.
+### MSFS 2024: feasible through MSFS's own VR controller interaction
+Aircraft files can't be read (almost all are encrypted), and SimConnect has no documented VR head pose. But MSFS 2024 finds and operates controls along a VR controller's laser itself. VRKnob's OpenXR layer can aim that laser with the gaze and hold it while the pilot turns (virtual controller, §8 M4). The 2026-11-14 design (SimConnect + WASM + a "teach mode" mapping gaze directions to input events; see git history of this file) is the fallback.
 
 ### Eye tracking (later)
 Neither sim gives plugins eye gaze. An OpenXR API layer would read `XR_EXT_eye_gaze_interaction` and publish gaze relative to the head through shared memory; the plugin applies it to its own head pose. Gaze accuracy is about 1–2°, so target selection snaps within an angular cone.
@@ -996,7 +996,7 @@ Neither sim gives plugins eye gaze. An OpenXR API layer would read `XR_EXT_eye_g
  │                  angle cone,      timeout)                             │
  │                  hysteresis)                                           │
  └───────────────────────────────────────────────────────────────────────┘
-      ▲ xplane/ adapter (XPLM plugin)       (msfs/ adapter: on hold)
+      ▲ xplane/ adapter (XPLM plugin)       (MSFS 2024: the OpenXR layer alone, §8 M4)
       ▲ later: OpenXR eye-gaze layer → shared memory
 ```
 - **2026-12-02:** **Vive wands tested** (SteamVR): both trackpad modes work; the log shows circle steps, centre-click swaps, the swap ending with the grip release, d-pad clicks. User: circle mode is the better one → **default `circle`**, d-pad left = push_left, right = push_right. Button names made consistent in the UI and docs: push (btn 1), pull (btn 2), push_left (btn 3), push_right (btn 4) (settings window values, editor help, command descriptions, README, profiles/README).
@@ -1057,6 +1057,7 @@ Neither sim gives plugins eye gaze. An OpenXR API layer would read `XR_EXT_eye_g
 - **2026-12-19:** **Development moved to a new machine** (CachyOS). Repo, release zips, SDK and test aircraft checked. The toolchain now lives in an Ubuntu 24.04 distrobox container (§6), so the Linux plugin keeps running on the same distributions as 1.3.0.
   - Clean `./build.sh all` in the container: both plugins and the OpenXR layer have the same size as in the 1.3.0 release; the Linux plugin still needs glibc 2.38. Not run in the sim (no plugin code changed).
   - Fixed: three test names contained a `;`, so CTest split them into six entries that matched no test and always passed. Renamed. CTest now counts 145 tests (148 before), all pass.
+- **2026-12-20:** **MSFS 2024 back in planning:** virtual controller through VRKnob's OpenXR layer instead of SimConnect/WASM/teach mode (§2, §8 M4). Research: aircraft are encrypted; no documented VR head pose in SimConnect; HTCC shows the virtual controller technique for MSFS 2020. MSFS 2024 test: knobs turn only through button bindings (A/B = increase/decrease, full stick = push/pull), so VRKnob needs only the aim and the lock there, and later axis → pulsed presses. Test setup: both headsets. Next: S1 observe build.
 - **Lock state machine:**
   - `IDLE`: highlight the current candidate.
   - First tick or press: lock and pass the input through.
@@ -1104,7 +1105,7 @@ fs_vr_controls/
 ├── tools/        obj8dump: dump an aircraft's manipulators
 ├── tests/        doctest unit tests (+ fixtures/)
 ├── sim-tests/    X-Plane --script smoke tests (Step 4)
-├── msfs/         on-hold placeholder
+├── msfs/         MSFS 2024 notes (the code will live in xrlayer/)
 ├── XPSDK430/     SDK + SDK docs (gitignored)
 ├── xp12_files/   files from X-Plane tests: Log.txt, C172 (gitignored)
 └── dist/         VRKnob/ staged fat plugin; VRKnob-<version>.zip release (gitignored)
@@ -1299,7 +1300,25 @@ Split so that **target selection is tested in the sim before anything is actuate
     4. Look at small neighbours (C172 radio stack buttons): note wrong picks / jitter; try **eye smoothing** 0.5 / 2 and **speed response** 1 / 5.
     5. Write a snapshot (`vrknob/snapshot`) while looking at a knob with the head turned away from it.
   - **Step 2 (after the test):** tuning from the logs (cone/hysteresis for eyes, filter defaults), maybe a fixation dwell before the focus moves, the gaze cross default with eyes, eye calibration offset if the eyes land consistently off.
-- **M4, MSFS bridge:** on hold.
+- **M4, MSFS 2024: virtual controller** (planning since 2026-12-20; replaces the SimConnect/WASM/teach-mode design of 2026-11-14, which stays the fallback).
+  - **Idea:** MSFS 2024 finds, highlights and operates cockpit controls itself along a VR controller's laser. VRKnob's OpenXR layer replaces one hand's **aim pose** with the gaze ray (head, later eyes), so MSFS's own laser and highlight follow the gaze, and **freezes** it while the pilot operates the control (lock + timeout as in X-Plane). MSFS does the hit test and the actuation, so it works for every aircraft (also encrypted payware), with no profiles, no SimConnect, no WASM and no MSFS SDK. Prior art: HTCC (github.com/fredemmott/HTCC, MIT; hand tracking → virtual controller for MSFS 2020/DCS; MSFS 2024 not officially supported).
+  - **MSFS 2024 behaviour (tested 2026-12-20):** knobs can't be turned by an axis, only by button bindings. With MSFS's normal control assignment, the Touch controller's A/B buttons can be bound to increase/decrease of the pointed-at knob, and full stick deflection to push/pull (Airbus knobs). So the controller buttons need no VRKnob code (unlike X-Plane, where the layer claims them): MSFS's own bindings act on whatever the laser points at.
+  - **Design:**
+    - **Gaze hand:** a setting picks the hand (default right) whose aim pose the layer replaces (`xrLocateSpace` on the app's aim spaces, as HTCC's `VirtualControllerSink`). Grip pose and buttons stay real. Ray origin a little below the eyes so the laser is visible.
+    - **Lock:** the layer already reads the hands' buttons with its own actions; a press of an input bound in MSFS to cockpit interaction on the gaze hand (A/B, stick) freezes the aim pose until `lock_timeout_s` passes without input. Joystick encoders bound in MSFS to the same interaction actions are invisible to the layer: it reads the joystick itself (read-only, HID/DirectInput; S3).
+    - **Axis (later):** a stick or joystick axis becomes pulsed button presses that the layer injects into MSFS's action state for the bound increase/decrease input: the rate grows with the deflection (deadzone, expo, rate as `AxisStepper`), full deflection = held (MSFS repeats at its fixed speed). At most one press per two frames.
+    - **Standalone layer:** no plugin in MSFS, so gaze filter, lock and settings run inside the layer (core code: `LockStateMachine`, `OneEuroFilter`, `AxisStepper`; logic unit-tested in `layer_logic`, the fake runtime in `tests/test_xr_layer.cpp` gets an MSFS-like app). Settings: a JSON file next to the DLL; no in-sim window.
+    - **Activation:** only in MSFS 2024's process; registered as an implicit layer (per-user registry key if the loader reads it, to verify) by a small installer. Never break the app, as in X-Plane.
+    - **Distribution:** a separate zip "VRKnob for MSFS 2024" from this repo (layer DLL, manifest, settings, installer, README).
+  - **Steps:**
+    - **S1, observe:** layer build that only logs in MSFS 2024 (actions and suggested bindings per controller profile, which aim/grip spaces MSFS locates and against which reference space, eye gaze support) and adds nothing. Enabled for the test through Windows user environment variables (`XR_API_LAYER_PATH`, `XR_ENABLE_API_LAYERS`, removed afterwards). Test: one VR session per headset (Quest/Touch via VDXR, Pimax/Vive wands via SteamVR), pointing at and turning a few knobs.
+    - **S2, gaze aim:** replace the right hand's aim pose with the head ray. Check: laser and highlight follow the head; A/B turn the looked-at knob; stick push/pull; a joystick button bound in MSFS to increase/decrease acts on the same knob.
+    - **S3, lock + joystick + eyes:** freeze on input with timeout; read the joystick encoders in the layer; eye gaze (Pimax).
+    - **M1:** settings file, gaze-hand rule when the real controller is used for pointing, installer, zip, README; release on request.
+    - **Later:** axis → pulsed presses, a small settings app, MSFS 2020 with the same layer.
+  - **Risks:** MSFS 2024 treats a virtual aim pose differently than 2020 (S2); MSFS updates change controller handling; joystick reading inside the sim process (S3); other OpenXR layers (OpenXR Toolkit, motion compensation) in the chain.
+  - **Test setup:** MSFS 2024 in VR with both headsets (Quest + Touch through Virtual Desktop, Pimax + Vive wands through SteamVR; eye tracking on the Pimax).
+  - **Open questions:** Steam or Microsoft Store version (process name, how the layer gets enabled); MSFS 2024 bindings for the Vive wands (no A/B buttons).
 - **M6: VR controllers** (✅ built and verified 2026-11-28/29 on branch `openxr`; history in the status log).
   - **Why a layer:** X-Plane gives plugins no controller poses or button events (no datarefs, no SDK API; checked 2026-11-27). VRKnob's own OpenXR API layer (`xrlayer/`, `VRKnob_xr.dll`) sits between X-Plane and the runtime, enabled by the plugin for X-Plane only.
   - **Design:**

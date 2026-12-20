@@ -8,7 +8,7 @@ Look at a cockpit control in VR, turn a joystick encoder, and the plugin drives 
 - **Git:** Claude commits each finished step (built, tests passing, docs updated) on the current branch and pushes to `origin` (https://github.com/xpxop/VRKnob.git; since 2026-11-16). Never force-push or rewrite pushed history; CI settings stay with the user; GitHub releases (annotated tag `vX.Y.Z` + `gh release create` with both zips) only when the user asks.
 - **Keep the docs current:** after every finished step, test result, or plan change, update `project_plan.md` (status table, status log, affected sections) and this file if the rules or commands changed. **Tell the user** in the reply which file(s) were updated and what changed.
 - **Files from X-Plane:** Log.txt, headprobe logs and aircraft files arrive in `xp12_files/` (gitignored, copyrighted Laminar content). Never copy them into tracked files, except as small trimmed test fixtures.
-- **MSFS is on hold.** Work only on X-Plane unless the user says otherwise.
+- **MSFS 2024:** in planning since 2026-12-20 as a virtual controller in VRKnob's OpenXR layer (project_plan.md §8 M4): the layer aims MSFS's own controller laser with the gaze and holds it while the pilot turns; no SimConnect, WASM or aircraft files. X-Plane stays the main product; don't change X-Plane behaviour for MSFS work.
 - **`~/xpl_dev`:** the user's older BetterPushback project there should not drive decisions here.
 
 ## Test setup
