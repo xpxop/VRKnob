@@ -1318,7 +1318,8 @@ Split so that **target selection is tested in the sim before anything is actuate
     - **Later:** axis → pulsed presses, a small settings app, MSFS 2020 with the same layer.
   - **Risks:** MSFS 2024 treats a virtual aim pose differently than 2020 (S2); MSFS updates change controller handling; joystick reading inside the sim process (S3); other OpenXR layers (OpenXR Toolkit, motion compensation) in the chain.
   - **Test setup:** MSFS 2024 in VR with both headsets (Quest + Touch through Virtual Desktop, Pimax + Vive wands through SteamVR; eye tracking on the Pimax).
-  - **Open questions:** Steam or Microsoft Store version (process name, how the layer gets enabled); MSFS 2024 bindings for the Vive wands (no A/B buttons).
+  - **Test setup, version:** Microsoft Store version of MSFS 2024. To check in S1: its process name, and whether a Store (GDK) app picks up Windows user environment variables or the layer needs a registry entry even for tests.
+  - **Open questions:** MSFS 2024 bindings for the Vive wands (no A/B buttons).
 - **M6: VR controllers** (✅ built and verified 2026-11-28/29 on branch `openxr`; history in the status log).
   - **Why a layer:** X-Plane gives plugins no controller poses or button events (no datarefs, no SDK API; checked 2026-11-27). VRKnob's own OpenXR API layer (`xrlayer/`, `VRKnob_xr.dll`) sits between X-Plane and the runtime, enabled by the plugin for X-Plane only.
   - **Design:**
