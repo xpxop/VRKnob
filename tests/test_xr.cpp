@@ -545,6 +545,23 @@ TEST_CASE("xr layer MSFS: joystick map and press queue") {
     CHECK(m[1].device == "*");
     CHECK(m[2].device == "Throttle:Left"); // a ':' in the device name: the last one splits
     CHECK(m[2].button == 9);
+    m = parse_joy_map("TCA YOKE:hat1up=b_click; TCA YOKE: hat2 left =a_click; Yoke:hat5up=a; Yoke:hat1middle=a", error);
+    REQUIRE(m.size() == 2);
+    CHECK(m[0].button == joy_hat_button(1, 0));
+    CHECK(m[1].button == joy_hat_button(2, 3));
+    CHECK(joy_button_name(m[0].button) == "hat1 up");
+    CHECK(joy_button_name(m[1].button) == "hat2 left");
+    CHECK(joy_button_name(17) == "button 17");
+    CHECK(error.find("hat5up") != std::string::npos);
+    CHECK(error.find("hat1middle") != std::string::npos);
+    error.clear();
+    CHECK(joy_hat_directions(0xFFFFFFFF) == 0);     // centred
+    CHECK(joy_hat_directions(0) == 1);              // up
+    CHECK(joy_hat_directions(9000) == 2);           // right
+    CHECK(joy_hat_directions(4500) == (1 | 2));     // up-right
+    CHECK(joy_hat_directions(18000) == 4);          // down
+    CHECK(joy_hat_directions(27000) == 8);          // left
+    CHECK(joy_hat_directions(31500) == (8 | 1));    // up-left
     m = parse_joy_map("Stick:0=a_click; Stick:129=a_click; Stick:x=a_click; Stick:3=; :3=a; Stick:3=b_click", error);
     REQUIRE(m.size() == 1);
     CHECK(m[0].action == "b_click");
@@ -576,6 +593,49 @@ TEST_CASE("xr layer MSFS: joystick map and press queue") {
     CHECK(q2.advance() == 5);
     CHECK(q2.advance() == -1);
     CHECK(q2.queued() == 0);
+}
+
+TEST_CASE("xr layer MSFS: held joystick buttons and eye correction") {
+    using namespace vrknob::xrlayer;
+    std::map<std::string, std::string> vars;
+    const auto env = [&](const char* name) -> const char* {
+        const auto it = vars.find(name);
+        return it != vars.end() ? it->second.c_str() : nullptr;
+    };
+    GazeAimSettings s = gaze_aim_settings(env);
+    CHECK(s.eye_yaw_deg == doctest::Approx(0.0f));
+    CHECK(s.joy_hold_s == doctest::Approx(0.4f));
+    CHECK(s.joy_hold_rate == doctest::Approx(15.0f));
+    vars = {{"VRKNOB_MSFS_EYE_YAW_DEG", "-1.5"}, {"VRKNOB_MSFS_EYE_PITCH_DEG", "20"},
+            {"VRKNOB_MSFS_JOY_HOLD_S", "0.13"}, {"VRKNOB_MSFS_JOY_HOLD_RATE", "40"}};
+    s = gaze_aim_settings(env);
+    CHECK(s.eye_yaw_deg == doctest::Approx(-1.5f));
+    CHECK(s.eye_pitch_deg == doctest::Approx(10.0f)); // clamped
+    CHECK(s.joy_hold_s == doctest::Approx(0.13f));
+    CHECK(s.joy_hold_rate == doctest::Approx(36.0f));
+
+    HoldRepeat r(0.4, 10.0);
+    r.press(1, 0.0);
+    CHECK(r.due(0.2).empty());
+    CHECK(r.due(0.4) == std::vector<int>{1}); // the first repeat at the hold time
+    CHECK(r.due(0.45).empty());
+    CHECK(r.due(0.5) == std::vector<int>{1}); // then 10 a second
+    r.press(2, 0.5);
+    CHECK(r.due(0.6) == std::vector<int>{1});
+    r.release(1);
+    CHECK(r.due(0.85).empty());
+    CHECK(r.due(0.9) == std::vector<int>{2}); // 0.4 s after its press
+    r.release(2);
+    CHECK(r.due(5.0).empty());
+    HoldRepeat off(0.0, 10.0);
+    off.press(1, 0.0);
+    CHECK(off.due(10.0).empty());
+
+    const XrQuaternionf id{0, 0, 0, 1};
+    CHECK(pose_text({turn(id, 5, 0), {0, 0, 0}}).ends_with("yaw 5.0 pitch 0.0"));
+    CHECK(pose_text({turn(id, 0, -3), {0, 0, 0}}).ends_with("yaw 0.0 pitch -3.0"));
+    const XrQuaternionf left30{0.0f, 0.258819f, 0.0f, 0.965926f};
+    CHECK(pose_text({turn(left30, 2, 4), {0, 0, 0}}).ends_with("yaw 32.0 pitch 4.0"));
 }
 
 TEST_CASE("xr layer MSFS: look rotation and eye smoothing") {

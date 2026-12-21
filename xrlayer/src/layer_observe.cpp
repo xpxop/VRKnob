@@ -171,6 +171,7 @@ struct Obs {
     std::uint64_t eye_poses = 0, window_eye_poses = 0, window_eye_lost = 0;
     // Joystick buttons (S3b): steps pressed on the gaze hand through the app's own actions.
     PressQueue joy_queue;
+    HoldRepeat joy_hold;                                  ///< held mapped buttons (index into gaze.joy)
     std::vector<std::string> joy_names;                   ///< target action names (queue index)
     std::map<std::string, XrAction> joy_actions;          ///< target name -> the app's boolean action
     int inject = -1;                                      ///< target pressed during this sync
@@ -962,6 +963,16 @@ double now_s() {
     return std::chrono::duration<double>(std::chrono::steady_clock::now() - O().t0).count();
 }
 
+/// One step of a mapped action (caller holds L().mu).
+void queue_step(const std::string& action) {
+    Obs& o = O();
+    const auto idx = std::find(o.joy_names.begin(), o.joy_names.end(), action) - o.joy_names.begin();
+    if (o.joy_queue.push(static_cast<int>(idx)))
+        ++o.window_joy[action];
+    else
+        ++o.window_joy_dropped;
+}
+
 XrResult XRAPI_CALL obs_LocateSpace(XrSpace space, XrSpace base, XrTime time, XrSpaceLocation* loc) {
     enum class Mode { Real, Head, Stored };
     Mode mode = Mode::Real;
@@ -1131,6 +1142,8 @@ XrResult XRAPI_CALL obs_WaitFrame(XrSession session, const XrFrameWaitInfo* info
         if (o.frames == 1) detail("first frame");
         t = now_s();
         update_toggle(t);
+        for (const int i : o.joy_hold.due(t))
+            if (o.joy_actions.contains(o.gaze.joy[i].action)) queue_step(o.gaze.joy[i].action);
         gaze = o.gaze;
         if (state) o.display_time = time = state->predictedDisplayTime;
         if (const auto v = o.own_view.find(session); v != o.own_view.end()) view = v->second;
@@ -1203,8 +1216,9 @@ XrResult XRAPI_CALL obs_WaitFrame(XrSession session, const XrFrameWaitInfo* info
         if (eye_ok && head_ok) {
             const double ts = static_cast<double>(time) * 1e-9;
             if (!eyes_fresh(session, t)) o.eye_filter.reset();
+            const XrQuaternionf eye_q = turn(e.pose.orientation, gaze.eye_yaw_deg, gaze.eye_pitch_deg);
             const XrVector3f dir =
-                o.eye_filter.filter(rotate(e.pose.orientation, {0, 0, -1}), ts, gaze.eye_min_cutoff_hz, gaze.eye_beta);
+                o.eye_filter.filter(rotate(eye_q, {0, 0, -1}), ts, gaze.eye_min_cutoff_hz, gaze.eye_beta);
             XrPosef eye_pose;
             eye_pose.orientation = look_rotation(dir, rotate(head.pose.orientation, {0, 1, 0}));
             eye_pose.position = (e.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) ? e.pose.position
@@ -1495,6 +1509,7 @@ bool observe_setup(XrInstance instance, PFN_xrGetInstanceProcAddr gipa, const Xr
     o.press = LongPress(o.gaze.toggle_s, 0.3);
     for (Obs::HandLock& hl : o.locks) hl.lock = AimLock(o.gaze.lock_s);
     o.joy_queue = PressQueue(o.gaze.joy_press_syncs, 6);
+    o.joy_hold = HoldRepeat(o.gaze.joy_hold_s, o.gaze.joy_hold_rate);
     for (const JoyMap& m : o.gaze.joy)
         if (std::find(o.joy_names.begin(), o.joy_names.end(), m.action) == o.joy_names.end())
             o.joy_names.push_back(m.action);
@@ -1534,17 +1549,19 @@ bool observe_setup(XrInstance instance, PFN_xrGetInstanceProcAddr gipa, const Xr
     }
     if (o.gaze.on && o.gaze.eyes)
         note_locked(false, "observe: eyes: the gaze follows the eyes when the runtime tracks them (1-euro %.2f Hz, "
-                           "beta %.1f, blinks held %.2f s), else the head",
-                    o.gaze.eye_min_cutoff_hz, o.gaze.eye_beta, o.gaze.eye_hold_s);
+                           "beta %.1f, blinks held %.2f s, correction yaw %+.1f pitch %+.1f deg), else the head",
+                    o.gaze.eye_min_cutoff_hz, o.gaze.eye_beta, o.gaze.eye_hold_s, o.gaze.eye_yaw_deg,
+                    o.gaze.eye_pitch_deg);
     if (o.gaze.on && o.gaze.joy_on) {
         std::string map;
         for (const JoyMap& m : o.gaze.joy)
-            add_word(map, "'" + m.device + "' button " + std::to_string(m.button) + " = " + m.action + ";");
+            add_word(map, "'" + m.device + "' " + joy_button_name(m.button) + " = " + m.action + ";");
         if (map.empty())
             note_locked(false, "observe: joystick: no buttons mapped (VRKNOB_MSFS_JOY); button presses are logged");
         else
-            note_locked(false, "observe: joystick: %s pressed on the gaze hand, %d frame(s) per step", map.c_str(),
-                        o.gaze.joy_press_syncs);
+            note_locked(false, "observe: joystick: %s pressed on the gaze hand, %d frame(s) per step, held: "
+                               "repeated after %.2f s at %.0f/s",
+                        map.c_str(), o.gaze.joy_press_syncs, o.gaze.joy_hold_s, o.gaze.joy_hold_rate);
         if (!o.gaze.joy_error.empty())
             note_locked(false, "observe: joystick: VRKNOB_MSFS_JOY: %s", o.gaze.joy_error.c_str());
     }
@@ -1572,27 +1589,31 @@ bool observe_setup(XrInstance instance, PFN_xrGetInstanceProcAddr gipa, const Xr
 
 void observe_joystick_button(const std::string& device, int button, bool pressed) {
     std::lock_guard lk(L().mu);
-    if (!L().observing || !pressed) return;
+    if (!L().observing) return;
     Obs& o = O();
     bool mapped = false;
-    for (const JoyMap& m : o.gaze.joy) {
+    for (std::size_t i = 0; i < o.gaze.joy.size(); ++i) {
+        const JoyMap& m = o.gaze.joy[i];
         if (m.button != button || !joy_device_matches(m.device, device)) continue;
         mapped = true;
-        if (!o.joy_actions.contains(m.action)) {
-            if (o.joy_told_missing.insert(m.action).second)
-                detail("joystick: '%s' button %d: the app has no boolean action %s", device.c_str(), button,
-                       m.action.c_str());
+        if (!pressed) {
+            o.joy_hold.release(static_cast<int>(i));
             continue;
         }
-        const auto idx = std::find(o.joy_names.begin(), o.joy_names.end(), m.action) - o.joy_names.begin();
-        if (o.joy_queue.push(static_cast<int>(idx)))
-            ++o.window_joy[m.action];
-        else
-            ++o.window_joy_dropped;
+        o.joy_hold.press(static_cast<int>(i), now_s());
+        if (!o.joy_actions.contains(m.action)) {
+            if (o.joy_told_missing.insert(m.action).second)
+                detail("joystick: '%s' %s: the app has no boolean action %s", device.c_str(),
+                       joy_button_name(button).c_str(), m.action.c_str());
+            continue;
+        }
+        queue_step(m.action);
     }
+    if (!pressed) return;
     if (!mapped && o.joy_unmapped_lines < 300) {
         ++o.joy_unmapped_lines;
-        detail("joystick: '%s' button %d pressed%s", device.c_str(), button, o.gaze.joy.empty() ? "" : " (not mapped)");
+        detail("joystick: '%s' %s pressed%s", device.c_str(), joy_button_name(button).c_str(),
+               o.gaze.joy.empty() ? "" : " (not mapped)");
     }
 }
 

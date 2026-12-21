@@ -169,6 +169,10 @@ struct GazeAimSettings {
     float eye_min_cutoff_hz = 1.0f; ///< VRKNOB_MSFS_EYE_MIN_CUTOFF_HZ: 1-euro cutoff at rest, 0.05..20
     float eye_beta = 2.0f;          ///< VRKNOB_MSFS_EYE_BETA: cutoff rise per rad/s of eye speed, 0..50
     float eye_hold_s = 0.3f;        ///< VRKNOB_MSFS_EYE_HOLD_S: blinks keep the last eye ray this long, 0..2 s
+    /// VRKNOB_MSFS_EYE_YAW_DEG / _PITCH_DEG: correction added to the eye direction (eye tracker bias;
+    /// + = left / up), -10..10 degrees.
+    float eye_yaw_deg = 0.0f;
+    float eye_pitch_deg = 0.0f;
     /// VRKNOB_MSFS_JOY (off/0: no joystick reading): joystick buttons that press one of the app's
     /// boolean actions on the gaze hand, "<device>:<button>=<action>" separated by ';'. Without
     /// entries the joysticks are only logged (button presses), to find the numbers.
@@ -176,11 +180,24 @@ struct GazeAimSettings {
     std::vector<JoyMap> joy;
     std::string joy_error;    ///< parse problem of VRKNOB_MSFS_JOY (logged)
     int joy_press_syncs = 1;  ///< VRKNOB_MSFS_JOY_PRESS_FRAMES: frames one step is held pressed, 1..10
+    /// VRKNOB_MSFS_JOY_HOLD_S: a mapped button held this long repeats its step (encoders like the TCA
+    /// knob hold the button when turned fast), 0 = never, 0..5 s.
+    float joy_hold_s = 0.4f;
+    float joy_hold_rate = 15.0f; ///< VRKNOB_MSFS_JOY_HOLD_RATE: repeated steps per second, 1..36
 };
 
 /// Parses "<device>:<button>=<action>;..." (the device may contain ':'; the last one splits).
 /// Bad entries are skipped and described in `error`.
 std::vector<JoyMap> parse_joy_map(std::string_view text, std::string& error);
+
+/// Hat switch directions as button numbers above the 128 real buttons: hat 1..4, direction 0 up,
+/// 1 right, 2 down, 3 left. In VRKNOB_MSFS_JOY written "hat<N><up|right|down|left>".
+int joy_hat_button(int hat, int direction);
+/// "button 17" or "hat1 up".
+std::string joy_button_name(int button);
+/// The directions (bit 0 up, 1 right, 2 down, 3 left) a DirectInput POV value points to
+/// (hundredths of a degree clockwise from up; centred = low word 0xFFFF). Diagonals set two.
+unsigned joy_hat_directions(unsigned long pov);
 
 /// Does the device name match the mapping's device pattern?
 bool joy_device_matches(std::string_view pattern, std::string_view name);
@@ -205,6 +222,28 @@ private:
     int held_ = 0;
     bool release_ = false;
 };
+
+/// Held joystick buttons repeat their step: from `hold_s` after the press, `rate` times a second,
+/// until released. Ids are the caller's (one per mapping).
+class HoldRepeat {
+public:
+    HoldRepeat() = default;
+    HoldRepeat(double hold_s, double rate) : hold_s_(hold_s), rate_(rate) {}
+    void press(int id, double t);
+    void release(int id);
+    /// The ids due for a repeated step at time t (call once per frame).
+    std::vector<int> due(double t);
+
+private:
+    struct Held {
+        double press = 0, last = 0;
+    };
+    double hold_s_ = 0.4, rate_ = 15.0;
+    std::vector<std::pair<int, Held>> held_;
+};
+
+/// `q` turned by yaw (about its +y) and then pitch (about its +x), in degrees.
+XrQuaternionf turn(const XrQuaternionf& q, float yaw_deg, float pitch_deg);
 
 /// The unit-quaternion orientation whose -z points along `forward` and whose +y is as close to `up`
 /// as possible.

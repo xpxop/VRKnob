@@ -9,8 +9,12 @@
 
 #include <dinput.h>
 
+#include "layer_logic.h"
+
 #include <atomic>
 #include <cstdio>
+#include <cstring>
+#include <set>
 #include <thread>
 #include <vector>
 
@@ -33,11 +37,23 @@ struct Device {
     IDirectInputDevice8W* dev = nullptr;
     std::string name;
     bool acquired = false;
+    bool have_state = false;
+    BYTE buttons[128]{};
+    unsigned hats[4]{};
+    std::set<long> errors; ///< failure codes logged once each
 };
 
 BOOL CALLBACK enum_device(const DIDEVICEINSTANCEW* inst, void* ctx) {
     static_cast<std::vector<DIDEVICEINSTANCEW>*>(ctx)->push_back(*inst);
     return DIENUM_CONTINUE;
+}
+
+void log_error(Device& d, const char* what, HRESULT hr, JoyLogFn log) {
+    if (!d.errors.insert(static_cast<long>(hr)).second) return;
+    char line[400];
+    std::snprintf(line, sizeof line, "joystick: '%s': %s failed (0x%08lx)", d.name.c_str(), what,
+                  static_cast<unsigned long>(hr));
+    log(line);
 }
 
 void run(JoyButtonFn on_button, JoyLogFn log) {
@@ -57,6 +73,7 @@ void run(JoyButtonFn on_button, JoyLogFn log) {
     // A hidden window of our own for the cooperative level (never shown, background access).
     HWND window = CreateWindowExW(0, L"STATIC", L"VRKnob joystick", WS_OVERLAPPED, 0, 0, 1, 1, nullptr, nullptr,
                                   module, nullptr);
+    if (!window) log("joystick: no hidden window; devices use the default cooperative level");
     std::vector<DIDEVICEINSTANCEW> found;
     di->EnumDevices(DI8DEVCLASS_GAMECTRL, enum_device, &found, DIEDFL_ATTACHEDONLY);
     std::vector<Device> devices;
@@ -69,45 +86,64 @@ void run(JoyButtonFn on_button, JoyLogFn log) {
             log(line);
             continue;
         }
-        d.dev->SetDataFormat(&c_dfDIJoystick2);
-        if (window) d.dev->SetCooperativeLevel(window, DISCL_BACKGROUND | DISCL_NONEXCLUSIVE);
-        DIPROPDWORD buffer{};
-        buffer.diph.dwSize = sizeof(DIPROPDWORD);
-        buffer.diph.dwHeaderSize = sizeof(DIPROPHEADER);
-        buffer.diph.dwHow = DIPH_DEVICE;
-        buffer.dwData = 128;
-        d.dev->SetProperty(DIPROP_BUFFERSIZE, &buffer.diph);
+        if (FAILED(hr = d.dev->SetDataFormat(&c_dfDIJoystick2))) log_error(d, "SetDataFormat", hr, log);
+        if (window && FAILED(hr = d.dev->SetCooperativeLevel(window, DISCL_BACKGROUND | DISCL_NONEXCLUSIVE)))
+            log_error(d, "SetCooperativeLevel", hr, log);
         DIDEVCAPS caps{};
         caps.dwSize = sizeof caps;
         d.dev->GetCapabilities(&caps);
-        d.acquired = SUCCEEDED(d.dev->Acquire());
-        std::snprintf(line, sizeof line, "joystick: '%s' (%lu buttons)%s", d.name.c_str(),
-                      static_cast<unsigned long>(caps.dwButtons), d.acquired ? "" : ", not acquired yet");
+        hr = d.dev->Acquire();
+        d.acquired = SUCCEEDED(hr);
+        if (!d.acquired) log_error(d, "Acquire", hr, log);
+        std::snprintf(line, sizeof line, "joystick: '%s' (%lu buttons, %lu hats)%s", d.name.c_str(),
+                      static_cast<unsigned long>(caps.dwButtons), static_cast<unsigned long>(caps.dwPOVs),
+                      d.acquired ? "" : ", not acquired yet");
         log(line);
         devices.push_back(std::move(d));
     }
     if (devices.empty()) log("joystick: no game controllers found");
+    // The button state is polled every few ms: encoder pulses last 50 ms or more, so no edge is missed.
     while (!g_stop.load()) {
         MSG msg;
-        while (window && PeekMessageW(&msg, window, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
         for (Device& d : devices) {
             if (!d.acquired) {
-                d.acquired = SUCCEEDED(d.dev->Acquire());
-                if (!d.acquired) continue;
+                hr = d.dev->Acquire();
+                d.acquired = SUCCEEDED(hr);
+                if (!d.acquired) {
+                    log_error(d, "Acquire", hr, log);
+                    continue;
+                }
             }
             d.dev->Poll();
-            DIDEVICEOBJECTDATA data[64];
-            DWORD n = 64;
-            hr = d.dev->GetDeviceData(sizeof(DIDEVICEOBJECTDATA), data, &n, 0);
-            if (hr == DIERR_INPUTLOST || hr == DIERR_NOTACQUIRED) {
-                d.acquired = false;
+            DIJOYSTATE2 st{};
+            hr = d.dev->GetDeviceState(sizeof st, &st);
+            if (FAILED(hr)) {
+                log_error(d, "GetDeviceState", hr, log);
+                if (hr == DIERR_INPUTLOST || hr == DIERR_NOTACQUIRED) d.acquired = false;
                 continue;
             }
-            if (FAILED(hr)) continue;
-            for (DWORD i = 0; i < n; ++i) {
-                const DWORD ofs = data[i].dwOfs;
-                if (ofs >= DIJOFS_BUTTON0 && ofs < DIJOFS_BUTTON(128))
-                    on_button(d.name, static_cast<int>(ofs - DIJOFS_BUTTON0) + 1, (data[i].dwData & 0x80) != 0);
+            if (!d.have_state) { // the state at the start isn't a press
+                d.have_state = true;
+                std::memcpy(d.buttons, st.rgbButtons, sizeof d.buttons);
+                for (int h = 0; h < 4; ++h) d.hats[h] = joy_hat_directions(st.rgdwPOV[h]);
+                char line[400];
+                std::snprintf(line, sizeof line, "joystick: '%s' read", d.name.c_str());
+                log(line);
+                continue;
+            }
+            for (int b = 0; b < 128; ++b) {
+                const bool now = (st.rgbButtons[b] & 0x80) != 0, was = (d.buttons[b] & 0x80) != 0;
+                if (now != was) on_button(d.name, b + 1, now);
+                d.buttons[b] = st.rgbButtons[b];
+            }
+            for (int h = 0; h < 4; ++h) {
+                const unsigned dirs = joy_hat_directions(st.rgdwPOV[h]);
+                for (int dir = 0; dir < 4; ++dir) {
+                    const bool now = (dirs >> dir) & 1u, was = (d.hats[h] >> dir) & 1u;
+                    if (now != was) on_button(d.name, joy_hat_button(h + 1, dir), now);
+                }
+                d.hats[h] = dirs;
             }
         }
         Sleep(4);

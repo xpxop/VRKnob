@@ -321,6 +321,10 @@ GazeAimSettings gaze_aim_settings(const std::function<const char*(const char*)>&
     parse_float(env("VRKNOB_MSFS_EYE_MIN_CUTOFF_HZ"), 0.05f, 20.0f, s.eye_min_cutoff_hz);
     parse_float(env("VRKNOB_MSFS_EYE_BETA"), 0.0f, 50.0f, s.eye_beta);
     parse_float(env("VRKNOB_MSFS_EYE_HOLD_S"), 0.0f, 2.0f, s.eye_hold_s);
+    parse_float(env("VRKNOB_MSFS_EYE_YAW_DEG"), -10.0f, 10.0f, s.eye_yaw_deg);
+    parse_float(env("VRKNOB_MSFS_EYE_PITCH_DEG"), -10.0f, 10.0f, s.eye_pitch_deg);
+    parse_float(env("VRKNOB_MSFS_JOY_HOLD_S"), 0.0f, 5.0f, s.joy_hold_s);
+    parse_float(env("VRKNOB_MSFS_JOY_HOLD_RATE"), 1.0f, 36.0f, s.joy_hold_rate);
     if (const char* joy = env("VRKNOB_MSFS_JOY")) {
         const std::string_view t(joy);
         if (t == "0" || t == "off" || t == "false" || t == "none")
@@ -357,19 +361,49 @@ std::vector<JoyMap> parse_joy_map(std::string_view text, std::string& error) {
         if (colon != std::string_view::npos) {
             m.device = std::string(trim(entry.substr(0, colon)));
             m.action = std::string(trim(entry.substr(eq + 1)));
-            const std::string number(trim(entry.substr(colon + 1, eq - colon - 1)));
-            char* e = nullptr;
-            const long b = std::strtol(number.c_str(), &e, 10);
-            if (!number.empty() && *e == '\0' && b >= 1 && b <= 128) m.button = static_cast<int>(b);
+            std::string number(trim(entry.substr(colon + 1, eq - colon - 1)));
+            for (char& c : number) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            std::erase(number, ' ');
+            if (number.starts_with("hat") && number.size() > 4 && number[3] >= '1' && number[3] <= '4') {
+                static constexpr const char* kDirs[] = {"up", "right", "down", "left"};
+                for (int d = 0; d < 4; ++d)
+                    if (number.substr(4) == kDirs[d]) m.button = joy_hat_button(number[3] - '0', d);
+            } else {
+                char* e = nullptr;
+                const long b = std::strtol(number.c_str(), &e, 10);
+                if (!number.empty() && *e == '\0' && b >= 1 && b <= 128) m.button = static_cast<int>(b);
+            }
         }
         if (m.device.empty() || m.button == 0 || m.action.empty()) {
             if (!error.empty()) error += "; ";
-            error += "\"" + std::string(entry) + "\" is not <device>:<button 1-128>=<action>";
+            error += "\"" + std::string(entry) + "\" is not <device>:<button 1-128 or hat1up..hat4left>=<action>";
             continue;
         }
         out.push_back(std::move(m));
     }
     return out;
+}
+
+int joy_hat_button(int hat, int direction) {
+    return 1000 + (hat - 1) * 4 + direction;
+}
+
+std::string joy_button_name(int button) {
+    if (button >= 1000) {
+        static constexpr const char* kDirs[] = {"up", "right", "down", "left"};
+        return "hat" + std::to_string((button - 1000) / 4 + 1) + " " + kDirs[(button - 1000) % 4];
+    }
+    return "button " + std::to_string(button);
+}
+
+unsigned joy_hat_directions(unsigned long pov) {
+    if ((pov & 0xFFFF) == 0xFFFF || pov >= 36000) return 0;
+    unsigned d = 0;
+    if (pov >= 31500 || pov <= 4500) d |= 1;
+    if (pov >= 4500 && pov <= 13500) d |= 2;
+    if (pov >= 13500 && pov <= 22500) d |= 4;
+    if (pov >= 22500 && pov <= 31500) d |= 8;
+    return d;
 }
 
 bool joy_device_matches(std::string_view pattern, std::string_view name) {
@@ -401,6 +435,35 @@ int PressQueue::advance() {
         release_ = true;
     }
     return target;
+}
+
+void HoldRepeat::press(int id, double t) {
+    release(id);
+    held_.push_back({id, {t, t}});
+}
+
+void HoldRepeat::release(int id) {
+    std::erase_if(held_, [id](const auto& h) { return h.first == id; });
+}
+
+std::vector<int> HoldRepeat::due(double t) {
+    std::vector<int> out;
+    if (hold_s_ <= 0 || rate_ <= 0) return out;
+    for (auto& [id, h] : held_) {
+        if (t - h.press < hold_s_) continue;
+        const double next = h.last == h.press ? h.press + hold_s_ : h.last + 1.0 / rate_;
+        if (t + 1e-9 < next) continue;
+        h.last = t;
+        out.push_back(id);
+    }
+    return out;
+}
+
+XrQuaternionf turn(const XrQuaternionf& q, float yaw_deg, float pitch_deg) {
+    const float y = yaw_deg * 3.14159265f / 360.0f, p = pitch_deg * 3.14159265f / 360.0f; // half angles
+    const XrQuaternionf r = multiply(q, multiply({0, std::sin(y), 0, std::cos(y)}, {std::sin(p), 0, 0, std::cos(p)}));
+    const float n = std::sqrt(r.x * r.x + r.y * r.y + r.z * r.z + r.w * r.w);
+    return n > 0 ? XrQuaternionf{r.x / n, r.y / n, r.z / n, r.w / n} : q;
 }
 
 XrQuaternionf look_rotation(const XrVector3f& forward, const XrVector3f& up) {

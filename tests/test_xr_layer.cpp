@@ -1128,7 +1128,9 @@ TEST_CASE("xr layer (fake runtime): MSFS gaze aim replaces the right aim pose") 
     setenv("VRKNOB_MSFS_LOCK_S", "0.2", 1);
     setenv("VRKNOB_MSFS_HAND_LOCK", "1", 1);
     setenv("VRKNOB_MSFS_EYE_HOLD_S", "0.05", 1);
-    setenv("VRKNOB_MSFS_JOY", "Test Stick:5=a_click; nonsense", 1);
+    setenv("VRKNOB_MSFS_JOY", "Test Stick:5=a_click; nonsense; Test Stick:hat1up=a_click", 1);
+    setenv("VRKNOB_MSFS_JOY_HOLD_S", "0.1", 1);
+    setenv("VRKNOB_MSFS_JOY_HOLD_RATE", "20", 1);
     unsetenv("VRKNOB_MSFS_EYES");
     unsetenv("VRKNOB_MSFS_TOGGLE");
     unsetenv("VRKNOB_MSFS_LOCK_INPUTS");
@@ -1418,6 +1420,7 @@ TEST_CASE("xr layer (fake runtime): MSFS gaze aim replaces the right aim pose") 
     joy("FAKE test stick", 5, 1);
     joy("FAKE test stick", 5, 0);
     joy("FAKE test stick", 5, 1);
+    joy("FAKE test stick", 5, 0); // released before the hold time: no repeats
     joy("FAKE test stick", 7, 1); // not mapped: logged
     joy("Other device", 5, 1);    // another device: not mapped
     REQUIRE(sync(session, &si) == XR_SUCCESS);
@@ -1437,6 +1440,22 @@ TEST_CASE("xr layer (fake runtime): MSFS gaze aim replaces the right aim pose") 
     CHECK(read_a(1).first);
     g.value["/user/hand/right/input/a/click"] = 0;
     CHECK(wait(session, nullptr, &fs) == XR_SUCCESS);
+    // A hat held (a fast-turned encoder holds its button): one step, then repeats after the hold time.
+    joy("FAKE test stick", vrknob::xrlayer::joy_hat_button(1, 0), 1);
+    joy("FAKE test stick", vrknob::xrlayer::joy_hat_button(1, 2), 1); // not mapped
+    std::this_thread::sleep_for(std::chrono::milliseconds(110));
+    CHECK(wait(session, nullptr, &fs) == XR_SUCCESS); // first repeat
+    std::this_thread::sleep_for(std::chrono::milliseconds(60));
+    CHECK(wait(session, nullptr, &fs) == XR_SUCCESS); // second repeat (1/20 s later)
+    joy("FAKE test stick", vrknob::xrlayer::joy_hat_button(1, 0), 0);
+    std::this_thread::sleep_for(std::chrono::milliseconds(60));
+    CHECK(wait(session, nullptr, &fs) == XR_SUCCESS); // released: no more
+    int presses = 0;
+    for (int i = 0; i < 8; ++i) {
+        REQUIRE(sync(session, &si) == XR_SUCCESS);
+        presses += read_a(1).first ? 1 : 0;
+    }
+    CHECK(presses == 3); // the press and two repeats
 
     std::ifstream in(std::filesystem::path(VRKNOB_XR_LAYER_PATH).parent_path() / "VRKnob_xr.log");
     std::stringstream log;
@@ -1469,15 +1488,18 @@ TEST_CASE("xr layer (fake runtime): MSFS gaze aim replaces the right aim pose") 
     CHECK(text.find("lock: left hand on (cockpit/a_click, controller): aim frozen at " + left_real) !=
           std::string::npos);
     CHECK(text.find("observe: eyes: the gaze follows the eyes when the runtime tracks them (1-euro 1.00 Hz, beta 2.0, "
-                    "blinks held 0.05 s), else the head") != std::string::npos);
+                    "blinks held 0.05 s, correction yaw +0.0 pitch +0.0 deg), else the head") != std::string::npos);
     CHECK(text.find("eyes: the app's eye gaze space is action cockpit/eye_gaze") != std::string::npos);
     CHECK(text.find("eyes: tracked; the gaze follows the eyes") != std::string::npos);
     CHECK(text.find("eyes: first aim pose from the eyes: " + eyes) != std::string::npos);
     CHECK(text.find("lock: right hand on (cockpit/a_click, eyes): aim frozen at " + eyes) != std::string::npos);
     CHECK(text.find("summary:   eyes: ") != std::string::npos);
-    CHECK(text.find("observe: joystick: 'Test Stick' button 5 = a_click; pressed on the gaze hand, 1 frame(s) per "
-                    "step") != std::string::npos);
-    CHECK(text.find("observe: joystick: VRKNOB_MSFS_JOY: \"nonsense\" is not <device>:<button 1-128>=<action>") !=
+    CHECK(text.find("observe: joystick: 'Test Stick' button 5 = a_click; 'Test Stick' hat1 up = a_click; pressed on "
+                    "the gaze hand, 1 frame(s) per step, held: repeated after 0.10 s at 20/s") != std::string::npos);
+    CHECK(text.find("joystick: 'FAKE test stick' hat1 down pressed (not mapped)") != std::string::npos);
+
+    CHECK(text.find("observe: joystick: VRKNOB_MSFS_JOY: \"nonsense\" is not <device>:<button 1-128 or "
+                    "hat1up..hat4left>=<action>") !=
           std::string::npos);
     CHECK(text.find("joystick: cockpit/a_click is pressed by joystick buttons") != std::string::npos);
     CHECK(text.find("joystick: 'FAKE test stick' button 7 pressed (not mapped)") != std::string::npos);
@@ -1493,6 +1515,8 @@ TEST_CASE("xr layer (fake runtime): MSFS gaze aim replaces the right aim pose") 
     unsetenv("VRKNOB_MSFS_HAND_LOCK");
     unsetenv("VRKNOB_MSFS_EYE_HOLD_S");
     unsetenv("VRKNOB_MSFS_JOY");
+    unsetenv("VRKNOB_MSFS_JOY_HOLD_S");
+    unsetenv("VRKNOB_MSFS_JOY_HOLD_RATE");
 }
 
 TEST_CASE("xr layer (fake runtime): MSFS manifest outside MSFS is a silent pass-through") {
