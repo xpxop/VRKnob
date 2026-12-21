@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 xpxop
 // MSFS role of VRKnob's OpenXR layer (MSFS 2024, project_plan.md §8 M4): observe mode (S1, S1b),
-// gaze aim (S2), the gaze hand toggle (S2b) and the aim lock (S3).
+// gaze aim (S2), the gaze hand toggle (S2b), the aim lock (S3a), eyes + joystick buttons (S3b) and
+// the optional controller lock (S3c).
 //
 // The layer is loaded under the name XR_APILAYER_VRKNOB_msfs into Microsoft Flight Simulator.
 // Gaze aim (S2): when the app locates the gaze hand's aim space (an action space of that hand whose
@@ -18,6 +19,12 @@
 // trigger, stick) in use on the gaze hand, the head ray of that moment is frozen in VRKnob's own
 // LOCAL space (AimLock) and returned for every locate of the gaze hand's aim, in whatever base the
 // app asks, until no lock input was used for lock_s. A hand switch or a recentre releases it.
+// Controller lock (S3c, GazeAimSettings::hand_lock): the same lock for a hand pointing with its real
+// controller; its real aim of that moment is frozen.
+// Eyes (S3b): the app's own eye gaze action space is located once per frame (xrWaitFrame) in VRKnob's
+// LOCAL space, filtered (EyeSmoother) and used as the gaze while tracked (blinks: eye_hold_s), else the
+// head. Joystick buttons (S3b, layer_joystick.cpp) press the app's own boolean actions on the gaze
+// hand, one press per step (PressQueue, inject_joystick()); the only change to what the app reads.
 // Everything else changes nothing: every hook calls the runtime first, passes its result back
 // unchanged and only writes what the app did into VRKnob_xr.log (next to the DLL):
 //   - the instance (app, API version, extensions), runtime, system;
@@ -37,6 +44,7 @@
 // The log stops adding detail lines after kMaxDetail lines; summaries continue.
 // VRKNOB_XR_SUMMARY_S overrides the summary interval (tests: 0 = every frame).
 
+#include "layer_joystick.h"
 #include "layer_state.h"
 
 #include <set>
@@ -137,17 +145,47 @@ struct Obs {
     };
     std::vector<Pulse> pulses;               ///< confirmation vibrations to send
     bool told_no_haptic = false, told_haptic_fail = false;
-    // Aim lock (S3).
-    AimLock lock;
+    // Aim lock (S3a: the gaze hand; S3c: hands pointing with their real controller, optional).
+    struct HandLock {
+        AimLock lock;
+        std::string by;          ///< the input that started the lock (log)
+        bool frozen_valid = false;
+        XrPosef frozen{};        ///< the frozen aim in own_local
+        XrSession session = XR_NULL_HANDLE;
+        double start = 0;
+        bool gaze = false;       ///< locked as the gaze hand (else as a real controller)
+    };
+    HandLock locks[2];
     std::set<XrAction> lock_actions;                      ///< the app's actions named in lock_inputs
-    std::map<std::pair<XrAction, XrPath>, bool> lock_use; ///< in use on the gaze hand, as the app read it
-    std::string lock_by;                                  ///< the input that started the lock (log)
+    std::map<std::pair<XrAction, XrPath>, bool> lock_use; ///< in use per action and hand, as the app read it
     std::map<XrSession, XrSpace> own_local;               ///< VRKnob's LOCAL space per session
-    bool frozen_valid = false;
-    XrPosef frozen{};                                     ///< the frozen aim in own_local
-    XrSession frozen_session = XR_NULL_HANDLE;
-    double lock_start = 0;
     std::uint64_t window_locks = 0, window_locked_frames = 0;
+    // Eye gaze (S3b): the app's own eye gaze action space, located once per frame.
+    std::map<XrSession, XrSpace> eye_space;               ///< XR_NULL_HANDLE = none (yet)
+    EyeSmoother eye_filter;
+    bool eye_valid = false;      ///< eye_aim holds a usable eye ray
+    XrPosef eye_aim{};           ///< the gaze aim from the eyes, in own_local
+    XrSession eye_session = XR_NULL_HANDLE;
+    double eye_t = -1;           ///< when the eyes were last tracked (seconds since t0)
+    bool told_eyes = false, told_no_eye_space = false;
+    std::uint64_t eye_poses = 0, window_eye_poses = 0, window_eye_lost = 0;
+    // Joystick buttons (S3b): steps pressed on the gaze hand through the app's own actions.
+    PressQueue joy_queue;
+    std::vector<std::string> joy_names;                   ///< target action names (queue index)
+    std::map<std::string, XrAction> joy_actions;          ///< target name -> the app's boolean action
+    int inject = -1;                                      ///< target pressed during this sync
+    std::uint64_t syncs = 0;
+    XrTime display_time = 0;                              ///< the last predicted display time
+    struct Out {
+        std::uint64_t sync = 0;
+        bool cur = false, prev = false;
+    };
+    std::map<std::pair<XrAction, XrPath>, Out> joy_out;   ///< what the app was told per target and hand
+    std::map<std::string, std::uint64_t> window_joy;      ///< steps per target since the last summary
+    std::uint64_t window_joy_dropped = 0;
+    int joy_unmapped_lines = 0;
+    bool told_first_step = false;
+    std::set<std::string> joy_told_missing;
     std::chrono::steady_clock::time_point t0{};
     std::uint64_t gaze_replaced = 0, gaze_fallbacks = 0, window_replaced = 0, window_fallbacks = 0;
     bool told_relative = false, told_locate_spaces = false;
@@ -240,6 +278,10 @@ void note_list(const char* prefix, const std::vector<std::string>& items) {
 std::string hand_of(XrPath p) {
     const std::string s = path_string(p);
     return s.empty() ? std::string("(no subaction path)") : s;
+}
+
+const char* hand_word(int hand) {
+    return hand == 0 ? "left" : "right";
 }
 
 const char* hand_name(int hand) {
@@ -354,6 +396,20 @@ void maybe_summary() {
                     frames > 0 ? 100.0 * static_cast<double>(o.window_locked_frames) / frames : 0.0);
     o.window_locks = 0;
     o.window_locked_frames = 0;
+    if (o.window_eye_poses > 0 || o.window_eye_lost > 0)
+        note_locked(false, "summary:   eyes: %llu poses from the eyes, eyes lost %llu times (head ray then)",
+                    static_cast<unsigned long long>(o.window_eye_poses),
+                    static_cast<unsigned long long>(o.window_eye_lost));
+    o.window_eye_poses = 0;
+    o.window_eye_lost = 0;
+    if (!o.window_joy.empty() || o.window_joy_dropped > 0) {
+        std::string steps;
+        for (const auto& [name, n] : o.window_joy) add_word(steps, name + " " + std::to_string(n));
+        note_locked(false, "summary:   joystick: steps %s, %llu dropped (queue full)",
+                    steps.empty() ? "none" : steps.c_str(), static_cast<unsigned long long>(o.window_joy_dropped));
+    }
+    o.window_joy.clear();
+    o.window_joy_dropped = 0;
     for (auto& [k, e] : o.located) {
         if (e.window == 0) {
             if (!e.paused) {
@@ -435,6 +491,8 @@ XrResult XRAPI_CALL obs_DestroySession(XrSession session) {
     // The runtime destroyed the session's spaces with it (VRKnob's VIEW space included).
     O().own_view.erase(session);
     O().own_local.erase(session);
+    O().eye_space.erase(session);
+    if (O().eye_session == session) O().eye_valid = false;
     release_lock("session ended");
     for (auto it = O().action_spaces.begin(); it != O().action_spaces.end();) {
         if (it->second.session == session) {
@@ -449,6 +507,7 @@ XrResult XRAPI_CALL obs_DestroySession(XrSession session) {
 }
 
 XrResult XRAPI_CALL obs_DestroyInstance(XrInstance instance) {
+    joystick_stop(); // its thread takes L().mu
     const XrResult r = O().DestroyInstance(instance);
     std::lock_guard lk(L().mu);
     note_locked(false, "observe: instance destroyed after %llu frames",
@@ -542,6 +601,15 @@ XrResult XRAPI_CALL obs_CreateAction(XrActionSet set, const XrActionCreateInfo* 
         O().lock_actions.insert(*action);
         detail("lock: %s locks the aim", name.c_str());
     }
+    if (g.on && std::find(O().joy_names.begin(), O().joy_names.end(), std::string(ci->actionName)) !=
+                    O().joy_names.end()) {
+        if (ci->actionType == XR_ACTION_TYPE_BOOLEAN_INPUT && ci->countSubactionPaths > 0) {
+            O().joy_actions[ci->actionName] = *action;
+            detail("joystick: %s is pressed by joystick buttons", name.c_str());
+        } else {
+            detail("joystick: %s isn't a boolean action with hands; joystick buttons can't press it", name.c_str());
+        }
+    }
     return r;
 }
 
@@ -583,6 +651,16 @@ XrResult XRAPI_CALL obs_Sync(XrSession session, const XrActionsSyncInfo* s) {
     {
         std::lock_guard lk(L().mu);
         count_call("xrSyncActions", r);
+        if (XR_SUCCEEDED(r)) {
+            Obs& o = O();
+            ++o.syncs;
+            o.inject = o.joy_queue.advance();
+            if (o.inject >= 0 && !o.told_first_step && o.joy_actions.contains(o.joy_names[o.inject])) {
+                o.told_first_step = true;
+                detail("joystick: first step: %s pressed on the %s hand", o.joy_names[o.inject].c_str(),
+                       o.now.hand == 0 ? "left" : "right");
+            }
+        }
     }
     if (!s) return r;
     std::string names;
@@ -601,16 +679,47 @@ XrResult XRAPI_CALL obs_Sync(XrSession session, const XrActionsSyncInfo* s) {
     return r;
 }
 
-/// A lock input as the app read it (caller holds L().mu): in use on the gaze hand when pressed or
-/// deflected by >= 0.5.
+/// A lock input as the app read it (caller holds L().mu): in use when pressed or deflected by >= 0.5.
+/// Whether it may lock that hand is decided per frame (may_lock()).
 void note_lock_input(const XrActionStateGetInfo* info, bool active, float magnitude) {
     Obs& o = O();
-    if (!info || !o.lock_actions.contains(info->action) || !o.now.on) return;
-    if (info->subactionPath == XR_NULL_PATH || info->subactionPath != o.hand_path[o.now.hand]) return;
-    const bool use = active && magnitude >= 0.5f;
-    bool& was = o.lock_use[{info->action, info->subactionPath}];
-    if (use && !was && !o.lock.locked()) o.lock_by = action_name(info->action);
-    was = use;
+    if (!info || !o.lock_actions.contains(info->action) || info->subactionPath == XR_NULL_PATH) return;
+    for (int h = 0; h < 2; ++h) {
+        if (info->subactionPath != o.hand_path[h]) continue;
+        const bool use = active && magnitude >= 0.5f;
+        bool& was = o.lock_use[{info->action, info->subactionPath}];
+        if (use && !was && !o.locks[h].lock.locked()) o.locks[h].by = action_name(info->action);
+        was = use;
+    }
+}
+
+/// Joystick steps (caller holds L().mu): the app's target action reads pressed on the gaze hand (and
+/// in both-hands queries) during the sync the step is due. changedSinceLastSync follows what the app
+/// was told.
+void inject_joystick(const XrActionStateGetInfo* info, XrActionStateBoolean* st) {
+    Obs& o = O();
+    if (!info || o.joy_actions.empty()) return;
+    bool target = false;
+    for (const auto& [name, action] : o.joy_actions) target = target || action == info->action;
+    if (!target) return;
+    const bool hand = info->subactionPath == XR_NULL_PATH || info->subactionPath == o.hand_path[o.now.hand];
+    const bool pressed = hand && o.inject >= 0 && o.joy_actions[o.joy_names[o.inject]] == info->action;
+    Obs::Out& out = o.joy_out[{info->action, info->subactionPath}];
+    if (out.sync != o.syncs) {
+        out.prev = out.cur;
+        out.sync = o.syncs;
+    }
+    const bool real = st->isActive && st->currentState;
+    out.cur = real || pressed;
+    if (pressed) {
+        st->isActive = XR_TRUE;
+        st->currentState = XR_TRUE;
+    }
+    const bool changed = out.cur != out.prev;
+    if (changed != (st->changedSinceLastSync != XR_FALSE)) {
+        st->changedSinceLastSync = changed ? XR_TRUE : XR_FALSE;
+        if (changed) st->lastChangeTime = o.display_time;
+    }
 }
 
 XrResult XRAPI_CALL obs_GetBool(XrSession session, const XrActionStateGetInfo* info, XrActionStateBoolean* st) {
@@ -618,6 +727,7 @@ XrResult XRAPI_CALL obs_GetBool(XrSession session, const XrActionStateGetInfo* i
     std::lock_guard lk(L().mu);
     count_call("xrGetActionStateBoolean", r);
     if (XR_FAILED(r) || !st) return r;
+    inject_joystick(info, st);
     const float v = st->currentState ? 1.0f : 0.0f;
     record_input(info, st->isActive != XR_FALSE, v, 0, st->currentState ? "pressed" : "released");
     Obs& o = O();
@@ -773,6 +883,8 @@ XrResult XRAPI_CALL obs_CreateReferenceSpace(XrSession session, const XrReferenc
 XrResult XRAPI_CALL obs_DestroySpace(XrSpace space) {
     const XrResult r = O().DestroySpace(space);
     std::lock_guard lk(L().mu);
+    for (auto& [session, eye] : O().eye_space)
+        if (eye == space) eye = XR_NULL_HANDLE;
     count_call("xrDestroySpace", r);
     detail("space destroyed: %s", space_name(space).c_str());
     O().action_spaces.erase(space);
@@ -803,57 +915,106 @@ int aim_hand_of(XrSpace space) {
     return hand;
 }
 
-/// Unlocks at once (caller holds L().mu).
+/// Unlocks both hands at once (caller holds L().mu).
 void release_lock(const char* why) {
     Obs& o = O();
     o.lock_use.clear();
-    if (!o.lock.release()) return;
-    o.frozen_valid = false;
-    detail("lock: released (%s)", why);
+    for (int h = 0; h < 2; ++h) {
+        Obs::HandLock& hl = o.locks[h];
+        hl.frozen_valid = false;
+        if (hl.lock.release()) detail("lock: %s hand released (%s)", h == 0 ? "left" : "right", why);
+    }
 }
 
-/// Is `space` the current gaze hand's aim (caller holds L().mu)?
-bool is_gaze_space(XrSpace space) {
-    const int hand = aim_hand_of(space);
-    return hand >= 0 && O().now.on && hand == O().now.hand;
+/// May hand h lock now (caller holds L().mu)? The gaze hand always; a hand pointing with its real
+/// controller with the hand lock setting.
+bool may_lock(int h) {
+    const Obs& o = O();
+    if (!o.gaze.on || o.gaze.lock_s <= 0) return false;
+    return (o.now.on && h == o.now.hand) || o.gaze.hand_lock;
+}
+
+/// The app's eye gaze action space of the session (bound to the eye gaze pose), or XR_NULL_HANDLE
+/// (caller holds L().mu).
+XrSpace eye_space_of(XrSession session) {
+    Obs& o = O();
+    if (const auto it = o.eye_space.find(session); it != o.eye_space.end() && it->second != XR_NULL_HANDLE)
+        return it->second;
+    for (const auto& [space, as] : o.action_spaces) {
+        if (as.session != session) continue;
+        const auto b = o.bound.find(as.action);
+        if (b != o.bound.end() && b->second.contains("/user/eyes_ext/input/gaze_ext/pose")) {
+            o.eye_space[session] = space;
+            detail("eyes: the app's eye gaze space is %s", space_name(space).c_str());
+            return space;
+        }
+    }
+    return XR_NULL_HANDLE;
+}
+
+/// Is the eye ray usable at time t (caller holds L().mu)?
+bool eyes_fresh(XrSession session, double t) {
+    const Obs& o = O();
+    return o.eye_valid && o.eye_session == session && t - o.eye_t <= std::max(0.0f, o.gaze.eye_hold_s) + 0.05;
+}
+
+double now_s() {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - O().t0).count();
 }
 
 XrResult XRAPI_CALL obs_LocateSpace(XrSpace space, XrSpace base, XrTime time, XrSpaceLocation* loc) {
+    enum class Mode { Real, Head, Stored };
+    Mode mode = Mode::Real;
+    bool frozen = false, gaze_hand = false;
     XrSpace view = XR_NULL_HANDLE, local = XR_NULL_HANDLE;
-    XrPosef frozen{};
+    XrPosef stored{};
     GazeAimSettings gaze;
     {
         std::lock_guard lk(L().mu);
-        if (is_gaze_space(space)) {
-            Obs& o = O();
+        Obs& o = O();
+        const int h = aim_hand_of(space);
+        if (h >= 0) {
             const XrSession session = o.action_spaces[space].session;
-            const auto v = o.own_view.find(session);
-            if (v != o.own_view.end()) view = v->second;
+            if (const auto v = o.own_view.find(session); v != o.own_view.end()) view = v->second;
+            if (const auto lc = o.own_local.find(session); lc != o.own_local.end()) local = lc->second;
             gaze = o.gaze;
-            if (o.lock.locked() && o.frozen_valid && o.frozen_session == session) {
-                local = o.own_local[session];
-                frozen = o.frozen;
+            gaze_hand = o.now.on && h == o.now.hand;
+            const Obs::HandLock& hl = o.locks[h];
+            if (hl.lock.locked() && hl.frozen_valid && hl.session == session && local != XR_NULL_HANDLE) {
+                mode = Mode::Stored;
+                stored = hl.frozen;
+                frozen = true;
+            } else if (gaze_hand && view != XR_NULL_HANDLE) {
+                mode = Mode::Head;
+                if (local != XR_NULL_HANDLE && eyes_fresh(session, now_s())) {
+                    mode = Mode::Stored;
+                    stored = o.eye_aim;
+                }
             }
         }
-        if (!O().told_relative && aim_hand_of(base) >= 0) {
-            O().told_relative = true;
+        if (!o.told_relative && aim_hand_of(base) >= 0) {
+            o.told_relative = true;
             detail("gaze aim: the app locates %s relative to the aim space; not adjusted", space_name(space).c_str());
         }
     }
     XrResult r = XR_ERROR_RUNTIME_FAILURE;
     bool replaced = false;
-    if (local != XR_NULL_HANDLE && loc) {
-        // Locked: the frozen aim (in VRKnob's LOCAL space) in the app's base space.
+    if (mode == Mode::Stored && loc) {
+        // A pose kept in VRKnob's LOCAL space (frozen, or the eye ray of this frame) in the app's base.
         r = O().LocateSpace(local, base, time, loc);
         replaced = XR_SUCCEEDED(r) && location_valid(loc->locationFlags);
-        if (replaced) loc->pose = compose(loc->pose, frozen);
+        if (replaced) loc->pose = compose(loc->pose, stored);
+        if (!replaced && gaze_hand) mode = Mode::Head;
     }
-    if (!replaced && view != XR_NULL_HANDLE && loc) {
+    if (!replaced && mode == Mode::Head && loc) {
         // The head in the app's base space at the app's time, through the same XrSpaceLocation
         // (a velocity in its chain becomes the head's).
+        frozen = false;
+        stored = {};
         r = O().LocateSpace(view, base, time, loc);
         replaced = XR_SUCCEEDED(r) && location_valid(loc->locationFlags);
         if (replaced) loc->pose = gaze_aim_pose(loc->pose, gaze.drop_m, gaze.converge_m);
+        else mode = Mode::Real;
     }
     if (!replaced) r = O().LocateSpace(space, base, time, loc);
     std::lock_guard lk(L().mu);
@@ -863,7 +1024,11 @@ XrResult XRAPI_CALL obs_LocateSpace(XrSpace space, XrSpace base, XrTime time, Xr
         if (o.gaze_replaced++ == 0)
             detail("gaze aim: first pose replaced: %s", loc ? pose_text(loc->pose).c_str() : "?");
         ++o.window_replaced;
-    } else if (view != XR_NULL_HANDLE) {
+        if (mode == Mode::Stored && !frozen) {
+            ++o.window_eye_poses;
+            if (o.eye_poses++ == 0) detail("eyes: first aim pose from the eyes: %s", pose_text(loc->pose).c_str());
+        }
+    } else if (gaze_hand && view != XR_NULL_HANDLE) {
         if (o.gaze_fallbacks++ == 0) detail("gaze aim: head not located; the app gets the real aim pose");
         ++o.window_fallbacks;
     }
@@ -947,9 +1112,15 @@ XrResult XRAPI_CALL obs_WaitFrame(XrSession session, const XrFrameWaitInfo* info
         XrPath hand;
     };
     std::vector<Send> send;
-    XrSpace capture_view = XR_NULL_HANDLE, capture_local = XR_NULL_HANDLE;
-    XrTime capture_time = 0;
-    GazeAimSettings capture_gaze;
+    struct Capture {
+        bool want = false, gaze = false;
+        XrSpace aim = XR_NULL_HANDLE; ///< the hand's real aim space (not the gaze hand)
+    };
+    Capture capture[2];
+    XrSpace view = XR_NULL_HANDLE, local = XR_NULL_HANDLE, eye = XR_NULL_HANDLE;
+    XrTime time = 0;
+    GazeAimSettings gaze;
+    double t = 0;
     {
         std::lock_guard lk(L().mu);
         count_call("xrWaitFrame", r);
@@ -958,31 +1129,47 @@ XrResult XRAPI_CALL obs_WaitFrame(XrSession session, const XrFrameWaitInfo* info
         ++o.frames;
         ++o.window_frames;
         if (o.frames == 1) detail("first frame");
-        const double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - o.t0).count();
+        t = now_s();
         update_toggle(t);
-        bool in_use = false;
-        for (const auto& [key, use] : o.lock_use) in_use = in_use || use;
-        const AimLock::Event le = o.lock.update(in_use && o.now.on, t);
-        if (le == AimLock::Event::Lock) {
-            ++o.window_locks;
-            o.lock_start = t;
-            o.frozen_valid = false;
-            const auto v = o.own_view.find(session);
-            const auto lc = o.own_local.find(session);
-            if (v != o.own_view.end() && lc != o.own_local.end() && v->second && lc->second && state) {
-                capture_view = v->second;
-                capture_local = lc->second;
-                capture_time = state->predictedDisplayTime;
-                capture_gaze = o.gaze;
-            } else {
-                detail("lock: on (%s), but VRKnob's spaces are missing; the aim keeps following the head",
-                       o.lock_by.c_str());
+        gaze = o.gaze;
+        if (state) o.display_time = time = state->predictedDisplayTime;
+        if (const auto v = o.own_view.find(session); v != o.own_view.end()) view = v->second;
+        if (const auto lc = o.own_local.find(session); lc != o.own_local.end()) local = lc->second;
+        const bool spaces = view != XR_NULL_HANDLE && local != XR_NULL_HANDLE && time != 0;
+        if (spaces && o.gaze.on && o.gaze.eyes && o.now.on) {
+            eye = eye_space_of(session);
+            if (eye == XR_NULL_HANDLE && o.frames >= 600 && !o.told_no_eye_space) {
+                o.told_no_eye_space = true;
+                detail("eyes: the app has no eye gaze space (eye tracking off in the app?); the head ray is used");
             }
-        } else if (le == AimLock::Event::Unlock) {
-            o.frozen_valid = false;
-            detail("lock: released after %.1f s (no lock input for %.1f s)", t - o.lock_start, o.gaze.lock_s);
         }
-        if (o.lock.locked()) ++o.window_locked_frames;
+        bool any_locked = false;
+        for (int h = 0; h < 2; ++h) {
+            Obs::HandLock& hl = o.locks[h];
+            bool in_use = false;
+            for (const auto& [key, use] : o.lock_use) in_use = in_use || (use && key.second == o.hand_path[h]);
+            const AimLock::Event le = hl.lock.update(in_use && may_lock(h), t);
+            if (le == AimLock::Event::Lock) {
+                ++o.window_locks;
+                hl.start = t;
+                hl.frozen_valid = false;
+                hl.gaze = o.now.on && h == o.now.hand;
+                capture[h].want = spaces;
+                capture[h].gaze = hl.gaze;
+                if (!hl.gaze)
+                    for (const auto& [space, as] : o.action_spaces)
+                        if (as.session == session && aim_hand_of(space) == h) capture[h].aim = space;
+                if (!spaces)
+                    detail("lock: %s hand on (%s), but VRKnob's spaces are missing; the aim isn't frozen",
+                           hand_word(h), hl.by.c_str());
+            } else if (le == AimLock::Event::Unlock) {
+                hl.frozen_valid = false;
+                detail("lock: %s hand released after %.1f s (no lock input for %.1f s)", hand_word(h), t - hl.start,
+                       o.gaze.lock_s);
+            }
+            any_locked = any_locked || hl.lock.locked();
+        }
+        if (any_locked) ++o.window_locked_frames;
         for (auto it = o.pulses.begin(); it != o.pulses.end();) {
             if (it->t > t) {
                 ++it;
@@ -1003,21 +1190,80 @@ XrResult XRAPI_CALL obs_WaitFrame(XrSession session, const XrFrameWaitInfo* info
         }
         maybe_summary();
     }
-    if (capture_view != XR_NULL_HANDLE) {
-        // The head ray of this moment, frozen in VRKnob's LOCAL space.
-        XrSpaceLocation head{};
-        head.type = XR_TYPE_SPACE_LOCATION;
-        const XrResult hr = O().LocateSpace(capture_view, capture_local, capture_time, &head);
+    if (eye != XR_NULL_HANDLE) {
+        // The eye ray of this frame in VRKnob's LOCAL space, filtered there (a control held with the
+        // eyes while the head turns stays still), with the head's up.
+        XrSpaceLocation e{}, head{};
+        e.type = head.type = XR_TYPE_SPACE_LOCATION;
+        const XrSpaceLocationFlags need = XR_SPACE_LOCATION_ORIENTATION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
+        const bool eye_ok = XR_SUCCEEDED(O().LocateSpace(eye, local, time, &e)) && (e.locationFlags & need) == need;
+        const bool head_ok = XR_SUCCEEDED(O().LocateSpace(view, local, time, &head)) && location_valid(head.locationFlags);
         std::lock_guard lk(L().mu);
         Obs& o = O();
-        if (o.lock.locked() && XR_SUCCEEDED(hr) && location_valid(head.locationFlags)) {
-            o.frozen = gaze_aim_pose(head.pose, capture_gaze.drop_m, capture_gaze.converge_m);
-            o.frozen_valid = true;
-            o.frozen_session = session;
-            detail("lock: on (%s): aim frozen at %s", o.lock_by.c_str(), pose_text(o.frozen).c_str());
-        } else if (o.lock.locked()) {
-            detail("lock: on (%s), but the head wasn't located (XrResult %d); the aim keeps following the head",
-                   o.lock_by.c_str(), static_cast<int>(hr));
+        if (eye_ok && head_ok) {
+            const double ts = static_cast<double>(time) * 1e-9;
+            if (!eyes_fresh(session, t)) o.eye_filter.reset();
+            const XrVector3f dir =
+                o.eye_filter.filter(rotate(e.pose.orientation, {0, 0, -1}), ts, gaze.eye_min_cutoff_hz, gaze.eye_beta);
+            XrPosef eye_pose;
+            eye_pose.orientation = look_rotation(dir, rotate(head.pose.orientation, {0, 1, 0}));
+            eye_pose.position = (e.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) ? e.pose.position
+                                                                                         : head.pose.position;
+            o.eye_aim = gaze_aim_pose(eye_pose, gaze.drop_m, gaze.converge_m);
+            o.eye_valid = true;
+            o.eye_t = t;
+            o.eye_session = session;
+            if (!o.told_eyes) {
+                o.told_eyes = true;
+                detail("eyes: tracked; the gaze follows the eyes (eye-in-head yaw/pitch at the start: %s)",
+                       pose_text(e.pose).c_str());
+            }
+        } else if (o.eye_valid && t - o.eye_t > gaze.eye_hold_s) {
+            o.eye_valid = false;
+            ++o.window_eye_lost;
+        }
+    }
+    for (int h = 0; h < 2; ++h) {
+        if (!capture[h].want) continue;
+        // The aim of this moment, frozen in VRKnob's LOCAL space: the gaze (eyes or head) or the
+        // hand's real aim.
+        XrPosef pose{};
+        bool ok = false;
+        const char* from = "controller";
+        if (capture[h].gaze) {
+            {
+                std::lock_guard lk(L().mu);
+                if (eyes_fresh(session, t)) {
+                    pose = O().eye_aim;
+                    ok = true;
+                    from = "eyes";
+                }
+            }
+            if (!ok) {
+                XrSpaceLocation head{};
+                head.type = XR_TYPE_SPACE_LOCATION;
+                ok = XR_SUCCEEDED(O().LocateSpace(view, local, time, &head)) && location_valid(head.locationFlags);
+                if (ok) pose = gaze_aim_pose(head.pose, gaze.drop_m, gaze.converge_m);
+                from = "head";
+            }
+        } else if (capture[h].aim != XR_NULL_HANDLE) {
+            XrSpaceLocation hand{};
+            hand.type = XR_TYPE_SPACE_LOCATION;
+            ok = XR_SUCCEEDED(O().LocateSpace(capture[h].aim, local, time, &hand)) && location_valid(hand.locationFlags);
+            if (ok) pose = hand.pose;
+        }
+        std::lock_guard lk(L().mu);
+        Obs::HandLock& hl = O().locks[h];
+        if (!hl.lock.locked()) continue;
+        if (ok) {
+            hl.frozen = pose;
+            hl.frozen_valid = true;
+            hl.session = session;
+            detail("lock: %s hand on (%s, %s): aim frozen at %s", hand_word(h), hl.by.c_str(), from,
+                   pose_text(pose).c_str());
+        } else {
+            detail("lock: %s hand on (%s), but its %s wasn't located; the aim isn't frozen", hand_word(h),
+                   hl.by.c_str(), capture[h].gaze ? "head" : "aim");
         }
     }
     for (const Send& p : send) {
@@ -1193,6 +1439,9 @@ void log_environment(const XrApiLayerCreateInfo* li) {
 
 } // namespace
 
+void observe_joystick_button(const std::string& device, int button, bool pressed);
+void joystick_log(const std::string& line);
+
 bool observe_setup(XrInstance instance, PFN_xrGetInstanceProcAddr gipa, const XrInstanceCreateInfo* info,
                    const XrApiLayerCreateInfo* li, const std::string& exe) {
     Layer& l = L();
@@ -1244,7 +1493,11 @@ bool observe_setup(XrInstance instance, PFN_xrGetInstanceProcAddr gipa, const Xr
     if (!o.LocateSpace || !o.CreateReferenceSpace) o.gaze.on = false;
     o.now = {true, o.gaze.hand};
     o.press = LongPress(o.gaze.toggle_s, 0.3);
-    o.lock = AimLock(o.gaze.lock_s);
+    for (Obs::HandLock& hl : o.locks) hl.lock = AimLock(o.gaze.lock_s);
+    o.joy_queue = PressQueue(o.gaze.joy_press_syncs, 6);
+    for (const JoyMap& m : o.gaze.joy)
+        if (std::find(o.joy_names.begin(), o.joy_names.end(), m.action) == o.joy_names.end())
+            o.joy_names.push_back(m.action);
     o.t0 = std::chrono::steady_clock::now();
     if (l.next_StringToPath) {
         l.next_StringToPath(instance, hand_name(0), &o.hand_path[0]);
@@ -1276,8 +1529,26 @@ bool observe_setup(XrInstance instance, PFN_xrGetInstanceProcAddr gipa, const Xr
         for (const std::string& n : o.gaze.lock_inputs) add_word(inputs, n);
         note_locked(false, "observe: aim lock: the gaze hand's %s freeze the aim until %.1f s after the last use",
                     inputs.c_str(), o.gaze.lock_s);
+        if (o.gaze.hand_lock)
+            note_locked(false, "observe: hand lock on: the same inputs freeze a hand pointing with its controller");
     }
-    else
+    if (o.gaze.on && o.gaze.eyes)
+        note_locked(false, "observe: eyes: the gaze follows the eyes when the runtime tracks them (1-euro %.2f Hz, "
+                           "beta %.1f, blinks held %.2f s), else the head",
+                    o.gaze.eye_min_cutoff_hz, o.gaze.eye_beta, o.gaze.eye_hold_s);
+    if (o.gaze.on && o.gaze.joy_on) {
+        std::string map;
+        for (const JoyMap& m : o.gaze.joy)
+            add_word(map, "'" + m.device + "' button " + std::to_string(m.button) + " = " + m.action + ";");
+        if (map.empty())
+            note_locked(false, "observe: joystick: no buttons mapped (VRKNOB_MSFS_JOY); button presses are logged");
+        else
+            note_locked(false, "observe: joystick: %s pressed on the gaze hand, %d frame(s) per step", map.c_str(),
+                        o.gaze.joy_press_syncs);
+        if (!o.gaze.joy_error.empty())
+            note_locked(false, "observe: joystick: VRKNOB_MSFS_JOY: %s", o.gaze.joy_error.c_str());
+    }
+    if (!o.gaze.on)
         note_locked(true, "observe mode in %s: VRKnob only logs what the app does and changes nothing", exe.c_str());
     note_locked(false, "observe: runtime %s", runtime.c_str());
     if (info) {
@@ -1295,7 +1566,39 @@ bool observe_setup(XrInstance instance, PFN_xrGetInstanceProcAddr gipa, const Xr
     log_environment(li);
     l.observing = l.next_StringToPath && l.next_PathToString && o.DestroyInstance;
     if (!l.observing) note_locked(true, "observe: the runtime lacks xrStringToPath/xrPathToString; pass-through only");
+    if (l.observing && o.gaze.on && o.gaze.joy_on) joystick_start(observe_joystick_button, joystick_log);
     return l.observing;
+}
+
+void observe_joystick_button(const std::string& device, int button, bool pressed) {
+    std::lock_guard lk(L().mu);
+    if (!L().observing || !pressed) return;
+    Obs& o = O();
+    bool mapped = false;
+    for (const JoyMap& m : o.gaze.joy) {
+        if (m.button != button || !joy_device_matches(m.device, device)) continue;
+        mapped = true;
+        if (!o.joy_actions.contains(m.action)) {
+            if (o.joy_told_missing.insert(m.action).second)
+                detail("joystick: '%s' button %d: the app has no boolean action %s", device.c_str(), button,
+                       m.action.c_str());
+            continue;
+        }
+        const auto idx = std::find(o.joy_names.begin(), o.joy_names.end(), m.action) - o.joy_names.begin();
+        if (o.joy_queue.push(static_cast<int>(idx)))
+            ++o.window_joy[m.action];
+        else
+            ++o.window_joy_dropped;
+    }
+    if (!mapped && o.joy_unmapped_lines < 300) {
+        ++o.joy_unmapped_lines;
+        detail("joystick: '%s' button %d pressed%s", device.c_str(), button, o.gaze.joy.empty() ? "" : " (not mapped)");
+    }
+}
+
+void joystick_log(const std::string& line) {
+    std::lock_guard lk(L().mu);
+    detail("%s", line.c_str());
 }
 
 bool observe_gipa(XrInstance instance, const char* name, PFN_xrVoidFunction* function) {
@@ -1353,3 +1656,10 @@ bool observe_gipa(XrInstance instance, const char* name, PFN_xrVoidFunction* fun
 }
 
 } // namespace vrknob::xrlayer
+
+#ifndef _WIN32
+/// Tests: a joystick button change, as the Windows reader thread reports it.
+VRKNOB_LAYER_EXPORT void vrknob_msfs_test_joystick(const char* device, int button, int pressed) {
+    vrknob::xrlayer::observe_joystick_button(device, button, pressed != 0);
+}
+#endif

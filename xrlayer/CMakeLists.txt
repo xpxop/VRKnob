@@ -12,7 +12,8 @@ target_compile_definitions(vrknob_xrlayer_logic PUBLIC XR_NO_PROTOTYPES)
 set_target_properties(vrknob_xrlayer_logic PROPERTIES POSITION_INDEPENDENT_CODE ON)
 vrknob_set_warnings(vrknob_xrlayer_logic)
 
-add_library(vrknob_xrlayer SHARED src/layer.cpp src/layer_input.cpp src/layer_eye.cpp src/layer_observe.cpp)
+add_library(vrknob_xrlayer SHARED src/layer.cpp src/layer_input.cpp src/layer_eye.cpp src/layer_observe.cpp
+    src/layer_joystick.cpp)
 target_link_libraries(vrknob_xrlayer PRIVATE vrknob_xrlayer_logic)
 vrknob_set_warnings(vrknob_xrlayer)
 set_target_properties(vrknob_xrlayer PROPERTIES
@@ -24,7 +25,7 @@ set_target_properties(vrknob_xrlayer PROPERTIES
 if(WIN32)
     target_compile_definitions(vrknob_xrlayer PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR
         _CRT_SECURE_NO_WARNINGS) # _wfopen, localtime (log under the layer lock), getenv (tests)
-    target_link_libraries(vrknob_xrlayer PRIVATE advapi32) # observe mode: implicit layers in the registry
+    target_link_libraries(vrknob_xrlayer PRIVATE advapi32 dinput8 dxguid user32) # MSFS role: registry, joysticks
     target_link_options(vrknob_xrlayer PRIVATE /DEBUG:FULL /OPT:REF /OPT:ICF /MANIFEST:NO
         "/PDB:$<TARGET_FILE_DIR:vrknob_xrlayer>/VRKnob_xr.pdb")
     set_target_properties(vrknob_xrlayer PROPERTIES ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/implib")

@@ -134,6 +134,14 @@ std::string pose_text(const XrPosef& p);
 
 // ---- gaze aim (MSFS, project_plan.md §8 M4 S2) ----------------------------------------------------
 
+/// One joystick button mapping: a press of `button` (1-based, as Windows numbers them) on a device
+/// whose name contains `device` (case-insensitive; "*" = any device) presses the app's `action`.
+struct JoyMap {
+    std::string device;
+    int button = 0;
+    std::string action;
+};
+
 /// Gaze aim settings; defaults, overridden by the environment (gaze_aim_settings()).
 struct GazeAimSettings {
     bool on = true;            ///< VRKNOB_MSFS_GAZE (0/off/false: no gaze aim and no toggle, observe only)
@@ -152,6 +160,67 @@ struct GazeAimSettings {
     /// action never locks.
     std::vector<std::string> lock_inputs = {"a_click",       "b_click",      "x_click",      "y_click",
                                             "trigger_value", "trigger_click", "thumbstick_x", "thumbstick_y"};
+    /// VRKNOB_MSFS_HAND_LOCK (1/on/true): the same lock for a hand that points with its real
+    /// controller (the other hand while the gaze is on, both while it is off). Default off.
+    bool hand_lock = false;
+    /// VRKNOB_MSFS_EYES (0/off/false: never): the gaze follows the eyes when the runtime tracks them
+    /// (through the app's own eye gaze action space), else the head.
+    bool eyes = true;
+    float eye_min_cutoff_hz = 1.0f; ///< VRKNOB_MSFS_EYE_MIN_CUTOFF_HZ: 1-euro cutoff at rest, 0.05..20
+    float eye_beta = 2.0f;          ///< VRKNOB_MSFS_EYE_BETA: cutoff rise per rad/s of eye speed, 0..50
+    float eye_hold_s = 0.3f;        ///< VRKNOB_MSFS_EYE_HOLD_S: blinks keep the last eye ray this long, 0..2 s
+    /// VRKNOB_MSFS_JOY (off/0: no joystick reading): joystick buttons that press one of the app's
+    /// boolean actions on the gaze hand, "<device>:<button>=<action>" separated by ';'. Without
+    /// entries the joysticks are only logged (button presses), to find the numbers.
+    bool joy_on = true;
+    std::vector<JoyMap> joy;
+    std::string joy_error;    ///< parse problem of VRKNOB_MSFS_JOY (logged)
+    int joy_press_syncs = 1;  ///< VRKNOB_MSFS_JOY_PRESS_FRAMES: frames one step is held pressed, 1..10
+};
+
+/// Parses "<device>:<button>=<action>;..." (the device may contain ':'; the last one splits).
+/// Bad entries are skipped and described in `error`.
+std::vector<JoyMap> parse_joy_map(std::string_view text, std::string& error);
+
+/// Does the device name match the mapping's device pattern?
+bool joy_device_matches(std::string_view pattern, std::string_view name);
+
+/// Joystick steps turned into presses of the app's actions: each step is pressed for `press_syncs`
+/// xrSyncActions and then released for one, so the app sees one press per step. At most
+/// `max_queued` steps wait; more are dropped (a fast spin can't build a backlog).
+class PressQueue {
+public:
+    PressQueue() = default;
+    PressQueue(int press_syncs, std::size_t max_queued) : press_syncs_(press_syncs), max_(max_queued) {}
+    /// Queues a step for target `target` (>= 0); false if dropped.
+    bool push(int target);
+    /// Once per xrSyncActions: the target pressed during this sync, or -1.
+    int advance();
+    [[nodiscard]] std::size_t queued() const { return queue_.size(); }
+
+private:
+    int press_syncs_ = 1;
+    std::size_t max_ = 8;
+    std::vector<int> queue_;
+    int held_ = 0;
+    bool release_ = false;
+};
+
+/// The unit-quaternion orientation whose -z points along `forward` and whose +y is as close to `up`
+/// as possible.
+XrQuaternionf look_rotation(const XrVector3f& forward, const XrVector3f& up);
+
+/// 1-euro filter of a gaze direction (unit vector): steady while the eyes rest, little lag when they
+/// move. One cutoff from the vector's speed, so the filtered direction doesn't bend.
+class EyeSmoother {
+public:
+    XrVector3f filter(const XrVector3f& dir, double t, double min_cutoff_hz, double beta);
+    void reset() { init_ = false; }
+
+private:
+    bool init_ = false;
+    XrVector3f x_{}, dx_{};
+    double t_ = 0;
 };
 
 /// Settings from the environment: `env(name)` returns a variable's value or nullptr (std::getenv).

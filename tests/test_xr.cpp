@@ -496,6 +496,123 @@ TEST_CASE("xr layer gaze aim: settings from the environment") {
     CHECK(s.toggle.empty());
 }
 
+TEST_CASE("xr layer MSFS: hand lock, eye and joystick settings") {
+    using namespace vrknob::xrlayer;
+    std::map<std::string, std::string> vars;
+    const auto env = [&](const char* name) -> const char* {
+        const auto it = vars.find(name);
+        return it != vars.end() ? it->second.c_str() : nullptr;
+    };
+    GazeAimSettings s = gaze_aim_settings(env);
+    CHECK_FALSE(s.hand_lock);
+    CHECK(s.eyes);
+    CHECK(s.eye_min_cutoff_hz == doctest::Approx(1.0f));
+    CHECK(s.eye_beta == doctest::Approx(2.0f));
+    CHECK(s.eye_hold_s == doctest::Approx(0.3f));
+    CHECK(s.joy_on);
+    CHECK(s.joy.empty());
+    CHECK(s.joy_press_syncs == 1);
+    vars = {{"VRKNOB_MSFS_HAND_LOCK", "on"},       {"VRKNOB_MSFS_EYES", "off"},
+            {"VRKNOB_MSFS_EYE_MIN_CUTOFF_HZ", "0.5"}, {"VRKNOB_MSFS_EYE_BETA", "99"},
+            {"VRKNOB_MSFS_EYE_HOLD_S", "0.2"},     {"VRKNOB_MSFS_JOY", "TCA Q-Eng 1&2:17=b_click;TCA Q-Eng 1&2:18=a_click"},
+            {"VRKNOB_MSFS_JOY_PRESS_FRAMES", "2"}};
+    s = gaze_aim_settings(env);
+    CHECK(s.hand_lock);
+    CHECK_FALSE(s.eyes);
+    CHECK(s.eye_min_cutoff_hz == doctest::Approx(0.5f));
+    CHECK(s.eye_beta == doctest::Approx(50.0f)); // clamped
+    CHECK(s.eye_hold_s == doctest::Approx(0.2f));
+    REQUIRE(s.joy.size() == 2);
+    CHECK(s.joy[0].device == "TCA Q-Eng 1&2");
+    CHECK(s.joy[0].button == 17);
+    CHECK(s.joy[0].action == "b_click");
+    CHECK(s.joy[1].button == 18);
+    CHECK(s.joy_error.empty());
+    CHECK(s.joy_press_syncs == 2);
+    vars = {{"VRKNOB_MSFS_JOY", "off"}};
+    CHECK_FALSE(gaze_aim_settings(env).joy_on);
+}
+
+TEST_CASE("xr layer MSFS: joystick map and press queue") {
+    using namespace vrknob::xrlayer;
+    std::string error;
+    auto m = parse_joy_map(" Stick: 3 = a_click ;; *:4=b_click; Throttle:Left:9=y_click ", error);
+    CHECK(error.empty());
+    REQUIRE(m.size() == 3);
+    CHECK(m[0].device == "Stick");
+    CHECK(m[0].button == 3);
+    CHECK(m[0].action == "a_click");
+    CHECK(m[1].device == "*");
+    CHECK(m[2].device == "Throttle:Left"); // a ':' in the device name: the last one splits
+    CHECK(m[2].button == 9);
+    m = parse_joy_map("Stick:0=a_click; Stick:129=a_click; Stick:x=a_click; Stick:3=; :3=a; Stick:3=b_click", error);
+    REQUIRE(m.size() == 1);
+    CHECK(m[0].action == "b_click");
+    CHECK(error.find("\"Stick:0=a_click\" is not") != std::string::npos);
+    CHECK(error.find("\":3=a\"") != std::string::npos);
+
+    CHECK(joy_device_matches("q-eng", "TCA Q-Eng 1&2"));
+    CHECK(joy_device_matches("*", "anything"));
+    CHECK_FALSE(joy_device_matches("Alpha", "TCA Q-Eng 1&2"));
+    CHECK_FALSE(joy_device_matches("", "TCA"));
+
+    PressQueue q(1, 3);
+    CHECK(q.advance() == -1);
+    CHECK(q.push(0));
+    CHECK(q.push(1));
+    CHECK(q.push(0));
+    CHECK_FALSE(q.push(1)); // full
+    CHECK_FALSE(q.push(-1));
+    CHECK(q.advance() == 0);  // pressed for one sync
+    CHECK(q.advance() == -1); // then released for one
+    CHECK(q.advance() == 1);
+    CHECK(q.advance() == -1);
+    CHECK(q.advance() == 0);
+    CHECK(q.advance() == -1);
+    CHECK(q.advance() == -1);
+    PressQueue q2(2, 8);
+    q2.push(5);
+    CHECK(q2.advance() == 5);
+    CHECK(q2.advance() == 5);
+    CHECK(q2.advance() == -1);
+    CHECK(q2.queued() == 0);
+}
+
+TEST_CASE("xr layer MSFS: look rotation and eye smoothing") {
+    using namespace vrknob::xrlayer;
+    CHECK(pose_text({look_rotation({0, 0, -1}, {0, 1, 0}), {0, 0, 0}}) == "pos (0.000, 0.000, 0.000) yaw 0.0 pitch 0.0");
+    CHECK(pose_text({look_rotation({-1, 0, 0}, {0, 1, 0}), {0, 0, 0}}).ends_with("yaw 90.0 pitch 0.0"));
+    const float c = std::cos(0.5236f), sn = std::sin(0.5236f); // 30 deg up
+    CHECK(pose_text({look_rotation({0, sn, -c}, {0, 1, 0}), {0, 0, 0}}).ends_with("yaw 0.0 pitch 30.0"));
+    // -z of the result is the forward direction, +y close to up (a tilted head keeps its roll)
+    const XrQuaternionf q = look_rotation({0.3f, -0.2f, -0.9f}, {0.1f, 1.0f, 0.0f});
+    const XrVector3f f = rotate(q, {0, 0, -1});
+    const float n = std::sqrt(0.09f + 0.04f + 0.81f);
+    CHECK(f.x == doctest::Approx(0.3f / n).epsilon(1e-4));
+    CHECK(f.y == doctest::Approx(-0.2f / n).epsilon(1e-4));
+    CHECK(f.z == doctest::Approx(-0.9f / n).epsilon(1e-4));
+    CHECK(rotate(q, {1, 0, 0}).y < 0.0f); // rolled with the up vector (x tips down to the right)
+    // looking straight up still gives a valid rotation
+    const XrVector3f upf = rotate(look_rotation({0, 1, 0}, {0, 1, 0}), {0, 0, -1});
+    CHECK(upf.y == doctest::Approx(1.0f));
+
+    EyeSmoother e;
+    const XrVector3f ahead{0, 0, -1};
+    const XrVector3f right{std::sin(0.1f), 0, -std::cos(0.1f)};
+    CHECK(e.filter(ahead, 0.0, 1.0, 2.0).z == doctest::Approx(-1.0f)); // the first sample passes
+    // small jitter at rest is damped strongly
+    const XrVector3f j = e.filter({0.01f, 0, -1}, 1.0 / 72, 1.0, 2.0);
+    CHECK(j.x > 0.0f);
+    CHECK(j.x < 0.005f);
+    // a sustained move is followed
+    XrVector3f last{};
+    for (int i = 2; i < 72; ++i) last = e.filter(right, i / 72.0, 1.0, 2.0);
+    CHECK(last.x == doctest::Approx(right.x).epsilon(0.05));
+    CHECK(std::sqrt(last.x * last.x + last.y * last.y + last.z * last.z) == doctest::Approx(1.0f));
+    e.reset();
+    CHECK(e.filter(ahead, 5.0, 1.0, 2.0).x == doctest::Approx(0.0f)); // after a reset: the new sample
+}
+
 TEST_CASE("xr layer aim lock: compose and lock timing") {
     using namespace vrknob::xrlayer;
     // compose: a frame 1 m ahead, turned 90 deg left; a point 0.5 m ahead of it lies 0.5 m to the left

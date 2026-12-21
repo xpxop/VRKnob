@@ -309,7 +309,158 @@ GazeAimSettings gaze_aim_settings(const std::function<const char*(const char*)>&
         }
     }
     std::erase(s.lock_inputs, s.toggle);
+    const auto flag = [&](const char* name, bool& out) {
+        const char* v = env(name);
+        if (!v) return;
+        const std::string_view t(v);
+        if (t == "1" || t == "on" || t == "true") out = true;
+        if (t == "0" || t == "off" || t == "false") out = false;
+    };
+    flag("VRKNOB_MSFS_HAND_LOCK", s.hand_lock);
+    flag("VRKNOB_MSFS_EYES", s.eyes);
+    parse_float(env("VRKNOB_MSFS_EYE_MIN_CUTOFF_HZ"), 0.05f, 20.0f, s.eye_min_cutoff_hz);
+    parse_float(env("VRKNOB_MSFS_EYE_BETA"), 0.0f, 50.0f, s.eye_beta);
+    parse_float(env("VRKNOB_MSFS_EYE_HOLD_S"), 0.0f, 2.0f, s.eye_hold_s);
+    if (const char* joy = env("VRKNOB_MSFS_JOY")) {
+        const std::string_view t(joy);
+        if (t == "0" || t == "off" || t == "false" || t == "none")
+            s.joy_on = false;
+        else
+            s.joy = parse_joy_map(t, s.joy_error);
+    }
+    float press = static_cast<float>(s.joy_press_syncs);
+    if (parse_float(env("VRKNOB_MSFS_JOY_PRESS_FRAMES"), 1.0f, 10.0f, press))
+        s.joy_press_syncs = static_cast<int>(std::lround(press));
     return s;
+}
+
+namespace {
+
+std::string_view trim(std::string_view t) {
+    while (!t.empty() && std::isspace(static_cast<unsigned char>(t.front()))) t.remove_prefix(1);
+    while (!t.empty() && std::isspace(static_cast<unsigned char>(t.back()))) t.remove_suffix(1);
+    return t;
+}
+
+} // namespace
+
+std::vector<JoyMap> parse_joy_map(std::string_view text, std::string& error) {
+    std::vector<JoyMap> out;
+    while (!text.empty()) {
+        const std::size_t end = text.find(';');
+        const std::string_view entry = trim(text.substr(0, end));
+        text = end == std::string_view::npos ? std::string_view() : text.substr(end + 1);
+        if (entry.empty()) continue;
+        const std::size_t eq = entry.rfind('=');
+        const std::size_t colon = eq == std::string_view::npos ? eq : entry.rfind(':', eq);
+        JoyMap m;
+        if (colon != std::string_view::npos) {
+            m.device = std::string(trim(entry.substr(0, colon)));
+            m.action = std::string(trim(entry.substr(eq + 1)));
+            const std::string number(trim(entry.substr(colon + 1, eq - colon - 1)));
+            char* e = nullptr;
+            const long b = std::strtol(number.c_str(), &e, 10);
+            if (!number.empty() && *e == '\0' && b >= 1 && b <= 128) m.button = static_cast<int>(b);
+        }
+        if (m.device.empty() || m.button == 0 || m.action.empty()) {
+            if (!error.empty()) error += "; ";
+            error += "\"" + std::string(entry) + "\" is not <device>:<button 1-128>=<action>";
+            continue;
+        }
+        out.push_back(std::move(m));
+    }
+    return out;
+}
+
+bool joy_device_matches(std::string_view pattern, std::string_view name) {
+    if (pattern == "*") return true;
+    const auto lower = [](std::string_view v) {
+        std::string r(v);
+        for (char& c : r) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return r;
+    };
+    return !pattern.empty() && lower(name).find(lower(pattern)) != std::string::npos;
+}
+
+bool PressQueue::push(int target) {
+    if (target < 0 || queue_.size() >= max_) return false;
+    queue_.push_back(target);
+    return true;
+}
+
+int PressQueue::advance() {
+    if (release_) {
+        release_ = false;
+        return -1;
+    }
+    if (queue_.empty()) return -1;
+    const int target = queue_.front();
+    if (++held_ >= press_syncs_) {
+        queue_.erase(queue_.begin());
+        held_ = 0;
+        release_ = true;
+    }
+    return target;
+}
+
+XrQuaternionf look_rotation(const XrVector3f& forward, const XrVector3f& up) {
+    const auto norm = [](XrVector3f v) {
+        const float n = std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+        return n > 0 ? XrVector3f{v.x / n, v.y / n, v.z / n} : XrVector3f{0, 0, 0};
+    };
+    const auto cross = [](const XrVector3f& a, const XrVector3f& b) {
+        return XrVector3f{a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+    };
+    const XrVector3f z = norm({-forward.x, -forward.y, -forward.z});
+    XrVector3f x = norm(cross(up, z));
+    if (x.x == 0 && x.y == 0 && x.z == 0) x = norm(cross({0, 0, 1}, z)); // looking straight along `up`
+    const XrVector3f y = cross(z, x);
+    // Rotation matrix with columns x, y, z -> quaternion.
+    const float m00 = x.x, m11 = y.y, m22 = z.z;
+    XrQuaternionf q{};
+    const float tr = m00 + m11 + m22;
+    if (tr > 0) {
+        const float s = std::sqrt(tr + 1.0f) * 2;
+        q = {(y.z - z.y) / s, (z.x - x.z) / s, (x.y - y.x) / s, 0.25f * s};
+    } else if (m00 > m11 && m00 > m22) {
+        const float s = std::sqrt(1.0f + m00 - m11 - m22) * 2;
+        q = {0.25f * s, (y.x + x.y) / s, (z.x + x.z) / s, (y.z - z.y) / s};
+    } else if (m11 > m22) {
+        const float s = std::sqrt(1.0f + m11 - m00 - m22) * 2;
+        q = {(y.x + x.y) / s, 0.25f * s, (z.y + y.z) / s, (z.x - x.z) / s};
+    } else {
+        const float s = std::sqrt(1.0f + m22 - m00 - m11) * 2;
+        q = {(z.x + x.z) / s, (z.y + y.z) / s, 0.25f * s, (x.y - y.x) / s};
+    }
+    const float n = std::sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
+    return n > 0 ? XrQuaternionf{q.x / n, q.y / n, q.z / n, q.w / n} : XrQuaternionf{0, 0, 0, 1};
+}
+
+XrVector3f EyeSmoother::filter(const XrVector3f& dir, double t, double min_cutoff_hz, double beta) {
+    if (!init_) {
+        init_ = true;
+        x_ = dir;
+        dx_ = {0, 0, 0};
+        t_ = t;
+        return dir;
+    }
+    const double dt = t - t_;
+    if (dt <= 0) return x_;
+    t_ = t;
+    const auto alpha = [dt](double cutoff) {
+        const double tau = 1.0 / (2.0 * 3.14159265358979 * cutoff);
+        return static_cast<float>(1.0 / (1.0 + tau / dt));
+    };
+    const float ad = alpha(1.0);
+    const XrVector3f d{static_cast<float>((dir.x - x_.x) / dt), static_cast<float>((dir.y - x_.y) / dt),
+                       static_cast<float>((dir.z - x_.z) / dt)};
+    dx_ = {dx_.x + ad * (d.x - dx_.x), dx_.y + ad * (d.y - dx_.y), dx_.z + ad * (d.z - dx_.z)};
+    const double speed = std::sqrt(dx_.x * dx_.x + dx_.y * dx_.y + dx_.z * dx_.z);
+    const float a = alpha(min_cutoff_hz + beta * speed);
+    x_ = {x_.x + a * (dir.x - x_.x), x_.y + a * (dir.y - x_.y), x_.z + a * (dir.z - x_.z)};
+    const float n = std::sqrt(x_.x * x_.x + x_.y * x_.y + x_.z * x_.z);
+    if (n > 0) x_ = {x_.x / n, x_.y / n, x_.z / n};
+    return x_;
 }
 
 LongPress::Event LongPress::update(bool left, bool right, double t) {

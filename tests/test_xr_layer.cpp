@@ -71,6 +71,7 @@ struct Fake {
     std::map<XrSpace, XrAction> space_actions;
     XrSpaceLocationFlags eye_flags = XR_SPACE_LOCATION_ORIENTATION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT |
                                      XR_SPACE_LOCATION_POSITION_VALID_BIT;
+    XrPosef hand_aim{{0, 0, 0, 1}, {0.25f, -0.3f, -0.2f}}; ///< every other action space
 };
 Fake g;
 
@@ -213,8 +214,7 @@ XrResult XRAPI_CALL f_LocateSpace(XrSpace space, XrSpace, XrTime t, XrSpaceLocat
         return XR_SUCCESS;
     }
     loc->locationFlags = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
-    loc->pose.position = {0.25f, -0.3f, -0.2f};
-    loc->pose.orientation = {0, 0, 0, 1};
+    loc->pose = g.hand_aim;
     return XR_SUCCESS;
 }
 XrResult XRAPI_CALL f_GetInstanceProperties(XrInstance, XrInstanceProperties* p) {
@@ -1126,6 +1126,10 @@ TEST_CASE("xr layer (fake runtime): MSFS gaze aim replaces the right aim pose") 
     setenv("VRKNOB_XR_SUMMARY_S", "0", 1);
     setenv("VRKNOB_MSFS_TOGGLE_S", "0", 1); // a long press = held at one frame
     setenv("VRKNOB_MSFS_LOCK_S", "0.2", 1);
+    setenv("VRKNOB_MSFS_HAND_LOCK", "1", 1);
+    setenv("VRKNOB_MSFS_EYE_HOLD_S", "0.05", 1);
+    setenv("VRKNOB_MSFS_JOY", "Test Stick:5=a_click; nonsense", 1);
+    unsetenv("VRKNOB_MSFS_EYES");
     unsetenv("VRKNOB_MSFS_TOGGLE");
     unsetenv("VRKNOB_MSFS_LOCK_INPUTS");
     unsetenv("VRKNOB_MSFS_GAZE");
@@ -1328,6 +1332,111 @@ TEST_CASE("xr layer (fake runtime): MSFS gaze aim replaces the right aim pose") 
             XR_SUCCESS);
     CHECK(aim_text(right).ends_with("yaw 30.0 pitch 4.9"));
     app_reads_a(0, 0);
+    g.head = ahead;
+
+    // S3c: with the hand lock, the left hand (pointing with its real controller) freezes its real aim.
+    const std::string left_real = "pos (0.250, -0.300, -0.200) yaw 0.0 pitch 0.0";
+    app_reads_a(1, 0);
+    g.hand_aim.position.x = 0.4f; // the hand moves on
+    CHECK(aim_text(left) == left_real);
+    CHECK(aim_text(right) == frozen); // the gaze hand isn't locked by the left hand
+    app_reads_a(0, 0);
+    std::this_thread::sleep_for(std::chrono::milliseconds(250));
+    CHECK(wait(session, nullptr, &fs) == XR_SUCCESS); // timeout: the real aim again
+    CHECK(aim_text(left) == "pos (0.400, -0.300, -0.200) yaw 0.0 pitch 0.0");
+    g.hand_aim.position.x = 0.25f;
+
+    // S3b eyes: the app's own eye gaze space (bound to the eye gaze pose); the eyes look 30 deg left.
+    XrAction eye_action = XR_NULL_HANDLE;
+    aci.actionType = XR_ACTION_TYPE_POSE_INPUT;
+    aci.countSubactionPaths = 0;
+    aci.subactionPaths = nullptr;
+    std::strcpy(aci.actionName, "eye_gaze");
+    std::strcpy(aci.localizedActionName, "User Intent");
+    REQUIRE(create_action(set, &aci, &eye_action) == XR_SUCCESS);
+    XrPath eye_profile = 0, eye_pose = 0;
+    f_StringToPath(inst, "/interaction_profiles/ext/eye_gaze_interaction", &eye_profile);
+    f_StringToPath(inst, "/user/eyes_ext/input/gaze_ext/pose", &eye_pose);
+    g.eye_enabled = true; // MSFS enables XR_EXT_eye_gaze_interaction itself
+    const XrActionSuggestedBinding eb{eye_action, eye_pose};
+    sb.interactionProfile = eye_profile;
+    sb.countSuggestedBindings = 1;
+    sb.suggestedBindings = &eb;
+    REQUIRE(layer.fn<PFN_xrSuggestInteractionProfileBindings>(inst, "xrSuggestInteractionProfileBindings")(inst, &sb) ==
+            XR_SUCCESS);
+    asi.action = eye_action;
+    asi.subactionPath = XR_NULL_PATH;
+    XrSpace eye_space = XR_NULL_HANDLE;
+    REQUIRE(create_space(session, &asi, &eye_space) == XR_SUCCESS);
+    const std::string eyes = "pos (0.000, -0.060, 0.000) yaw 30.0 pitch 4.9";
+    CHECK(wait(session, nullptr, &fs) == XR_SUCCESS);
+    CHECK(aim_text(right) == eyes);
+    CHECK(aim_text(left) == left_real); // the other hand stays real
+    g.eye_flags = 0; // a blink: the last eye ray is held
+    CHECK(wait(session, nullptr, &fs) == XR_SUCCESS);
+    CHECK(aim_text(right) == eyes);
+    std::this_thread::sleep_for(std::chrono::milliseconds(120));
+    CHECK(wait(session, nullptr, &fs) == XR_SUCCESS); // eyes lost: the head ray
+    CHECK(aim_text(right) == frozen);
+    g.eye_flags = XR_SPACE_LOCATION_ORIENTATION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT |
+                  XR_SPACE_LOCATION_POSITION_VALID_BIT;
+    CHECK(wait(session, nullptr, &fs) == XR_SUCCESS);
+    CHECK(aim_text(right) == eyes);
+    app_reads_a(0, 1); // lock on the eye ray; it stays when the eyes are lost
+    g.eye_flags = 0;
+    std::this_thread::sleep_for(std::chrono::milliseconds(120));
+    CHECK(wait(session, nullptr, &fs) == XR_SUCCESS);
+    CHECK(aim_text(right) == eyes);
+    app_reads_a(0, 0);
+    std::this_thread::sleep_for(std::chrono::milliseconds(250));
+    CHECK(wait(session, nullptr, &fs) == XR_SUCCESS);
+    CHECK(aim_text(right) == frozen); // unlocked, eyes still lost: the head
+    g.eye_flags = XR_SPACE_LOCATION_ORIENTATION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT |
+                  XR_SPACE_LOCATION_POSITION_VALID_BIT;
+
+    // S3b joystick: mapped button presses become presses of the app's a_click on the gaze hand, one
+    // per step with a release in between; the real state is kept otherwise.
+    using JoyFn = void (*)(const char*, int, int);
+    const auto joy = reinterpret_cast<JoyFn>(dlsym(layer.lib, "vrknob_msfs_test_joystick"));
+    REQUIRE(joy != nullptr);
+    const auto sync = layer.fn<PFN_xrSyncActions>(inst, "xrSyncActions");
+    XrActiveActionSet active{set, XR_NULL_PATH};
+    XrActionsSyncInfo si{};
+    si.type = XR_TYPE_ACTIONS_SYNC_INFO;
+    si.countActiveActionSets = 1;
+    si.activeActionSets = &active;
+    const auto read_a = [&](int h) {
+        XrActionStateGetInfo gi{};
+        gi.type = XR_TYPE_ACTION_STATE_GET_INFO;
+        gi.action = a_click;
+        gi.subactionPath = hands[h];
+        XrActionStateBoolean st{};
+        st.type = XR_TYPE_ACTION_STATE_BOOLEAN;
+        REQUIRE(get_bool(session, &gi, &st) == XR_SUCCESS);
+        return std::pair<bool, bool>{st.currentState == XR_TRUE, st.changedSinceLastSync == XR_TRUE};
+    };
+    joy("FAKE test stick", 5, 1);
+    joy("FAKE test stick", 5, 0);
+    joy("FAKE test stick", 5, 1);
+    joy("FAKE test stick", 7, 1); // not mapped: logged
+    joy("Other device", 5, 1);    // another device: not mapped
+    REQUIRE(sync(session, &si) == XR_SUCCESS);
+    CHECK(read_a(1) == std::pair{true, true});
+    CHECK(read_a(1) == std::pair{true, true}); // the same within one sync
+    CHECK(read_a(0) == std::pair{false, false}); // not the gaze hand
+    REQUIRE(sync(session, &si) == XR_SUCCESS);
+    CHECK(read_a(1) == std::pair{false, true});
+    REQUIRE(sync(session, &si) == XR_SUCCESS);
+    CHECK(read_a(1) == std::pair{true, true}); // the second step
+    REQUIRE(sync(session, &si) == XR_SUCCESS);
+    CHECK(read_a(1) == std::pair{false, true});
+    REQUIRE(sync(session, &si) == XR_SUCCESS);
+    CHECK(read_a(1) == std::pair{false, false});
+    g.value["/user/hand/right/input/a/click"] = 1; // the real button still reaches the app
+    REQUIRE(sync(session, &si) == XR_SUCCESS);
+    CHECK(read_a(1).first);
+    g.value["/user/hand/right/input/a/click"] = 0;
+    CHECK(wait(session, nullptr, &fs) == XR_SUCCESS);
 
     std::ifstream in(std::filesystem::path(VRKNOB_XR_LAYER_PATH).parent_path() / "VRKnob_xr.log");
     std::stringstream log;
@@ -1350,17 +1459,40 @@ TEST_CASE("xr layer (fake runtime): MSFS gaze aim replaces the right aim pose") 
     CHECK(text.find("observe: aim lock: the gaze hand's a_click b_click x_click y_click trigger_value trigger_click "
                     "thumbstick_x thumbstick_y freeze the aim until 0.2 s after the last use") != std::string::npos);
     CHECK(text.find("lock: cockpit/a_click locks the aim") != std::string::npos);
-    CHECK(text.find("lock: on (cockpit/a_click): aim frozen at pos (0.000, 0.040, 0.000) yaw 0.0 pitch 4.9") !=
-          std::string::npos);
-    CHECK(text.find("lock: released after 0.") != std::string::npos);
-    CHECK(text.find("lock: released (the app created a reference space (recentre))") != std::string::npos);
+    CHECK(text.find("lock: right hand on (cockpit/a_click, head): aim frozen at pos (0.000, 0.040, 0.000) yaw 0.0 "
+                    "pitch 4.9") != std::string::npos);
+    CHECK(text.find("lock: right hand released after 0.") != std::string::npos);
+    CHECK(text.find("lock: right hand released (the app created a reference space (recentre))") != std::string::npos);
     CHECK(text.find("summary:   lock: 1 new") != std::string::npos);
+    CHECK(text.find("observe: hand lock on: the same inputs freeze a hand pointing with its controller") !=
+          std::string::npos);
+    CHECK(text.find("lock: left hand on (cockpit/a_click, controller): aim frozen at " + left_real) !=
+          std::string::npos);
+    CHECK(text.find("observe: eyes: the gaze follows the eyes when the runtime tracks them (1-euro 1.00 Hz, beta 2.0, "
+                    "blinks held 0.05 s), else the head") != std::string::npos);
+    CHECK(text.find("eyes: the app's eye gaze space is action cockpit/eye_gaze") != std::string::npos);
+    CHECK(text.find("eyes: tracked; the gaze follows the eyes") != std::string::npos);
+    CHECK(text.find("eyes: first aim pose from the eyes: " + eyes) != std::string::npos);
+    CHECK(text.find("lock: right hand on (cockpit/a_click, eyes): aim frozen at " + eyes) != std::string::npos);
+    CHECK(text.find("summary:   eyes: ") != std::string::npos);
+    CHECK(text.find("observe: joystick: 'Test Stick' button 5 = a_click; pressed on the gaze hand, 1 frame(s) per "
+                    "step") != std::string::npos);
+    CHECK(text.find("observe: joystick: VRKNOB_MSFS_JOY: \"nonsense\" is not <device>:<button 1-128>=<action>") !=
+          std::string::npos);
+    CHECK(text.find("joystick: cockpit/a_click is pressed by joystick buttons") != std::string::npos);
+    CHECK(text.find("joystick: 'FAKE test stick' button 7 pressed (not mapped)") != std::string::npos);
+    CHECK(text.find("joystick: 'Other device' button 5 pressed (not mapped)") != std::string::npos);
+    CHECK(text.find("joystick: first step: a_click pressed on the right hand") != std::string::npos);
+    CHECK(text.find("summary:   joystick: steps a_click 2, 0 dropped") != std::string::npos);
 
     CHECK(layer.fn<PFN_xrDestroySession>(inst, "xrDestroySession")(session) == XR_SUCCESS);
     CHECK(layer.fn<PFN_xrDestroyInstance>(inst, "xrDestroyInstance")(inst) == XR_SUCCESS);
     unsetenv("VRKNOB_XR_SUMMARY_S");
     unsetenv("VRKNOB_MSFS_TOGGLE_S");
     unsetenv("VRKNOB_MSFS_LOCK_S");
+    unsetenv("VRKNOB_MSFS_HAND_LOCK");
+    unsetenv("VRKNOB_MSFS_EYE_HOLD_S");
+    unsetenv("VRKNOB_MSFS_JOY");
 }
 
 TEST_CASE("xr layer (fake runtime): MSFS manifest outside MSFS is a silent pass-through") {
