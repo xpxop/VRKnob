@@ -131,4 +131,25 @@ int value_step(float v);
 /// (yaw positive to the left, pitch positive up).
 std::string pose_text(const XrPosef& p);
 
+// ---- gaze aim (MSFS, project_plan.md §8 M4 S2) ----------------------------------------------------
+
+/// Gaze aim settings; defaults, overridden by the environment (gaze_aim_settings()).
+struct GazeAimSettings {
+    bool on = true;            ///< VRKNOB_MSFS_GAZE (0/off/false: observe only)
+    int hand = 1;              ///< VRKNOB_MSFS_GAZE_HAND: 0 left, 1 right (default)
+    float drop_m = 0.06f;      ///< VRKNOB_MSFS_GAZE_DROP_M: ray origin below the eyes, 0..0.3 m
+    float converge_m = 0.7f;   ///< VRKNOB_MSFS_GAZE_CONVERGE_M: the ray meets the head ray here, 0.2..5 m
+};
+
+/// Settings from the environment values (nullptr = not set; invalid values keep the default).
+GazeAimSettings gaze_aim_settings(const char* on, const char* hand, const char* drop_m, const char* converge_m);
+
+/// Rotates v by the unit quaternion q.
+XrVector3f rotate(const XrQuaternionf& q, const XrVector3f& v);
+
+/// The aim pose that replaces the gaze hand's: origin `drop_m` below the eyes (head frame), -z
+/// aimed at the point `converge_m` ahead of the head along its own -z, so the app's laser is visible
+/// and hits what the head points at (at other distances the miss is drop_m * |1 - d/converge_m|).
+XrPosef gaze_aim_pose(const XrPosef& head, float drop_m, float converge_m);
+
 } // namespace vrknob::xrlayer

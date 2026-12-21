@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <utility>
 
@@ -254,6 +255,60 @@ std::string pose_text(const XrPosef& p) {
     std::snprintf(buf, sizeof buf, "pos (%.3f, %.3f, %.3f) yaw %.1f pitch %.1f", p.position.x, p.position.y,
                   p.position.z, yaw, pitch);
     return buf;
+}
+
+namespace {
+
+bool parse_float(const char* text, float lo, float hi, float& out) {
+    if (!text || !*text) return false;
+    char* end = nullptr;
+    const float v = std::strtof(text, &end);
+    if (end == text || *end != '\0' || !std::isfinite(v)) return false;
+    out = std::clamp(v, lo, hi);
+    return true;
+}
+
+XrQuaternionf multiply(const XrQuaternionf& a, const XrQuaternionf& b) {
+    return {a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y, a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+            a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w, a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z};
+}
+
+} // namespace
+
+GazeAimSettings gaze_aim_settings(const char* on, const char* hand, const char* drop_m, const char* converge_m) {
+    GazeAimSettings s;
+    if (on) {
+        const std::string_view v(on);
+        if (v == "0" || v == "off" || v == "false") s.on = false;
+    }
+    if (hand) {
+        const std::string_view v(hand);
+        if (v == "left") s.hand = 0;
+        if (v == "right") s.hand = 1;
+    }
+    parse_float(drop_m, 0.0f, 0.3f, s.drop_m);
+    parse_float(converge_m, 0.2f, 5.0f, s.converge_m);
+    return s;
+}
+
+XrVector3f rotate(const XrQuaternionf& q, const XrVector3f& v) {
+    // v + 2w (u x v) + 2 u x (u x v), u = (x, y, z)
+    const XrVector3f t{2 * (q.y * v.z - q.z * v.y), 2 * (q.z * v.x - q.x * v.z), 2 * (q.x * v.y - q.y * v.x)};
+    return {v.x + q.w * t.x + (q.y * t.z - q.z * t.y), v.y + q.w * t.y + (q.z * t.x - q.x * t.z),
+            v.z + q.w * t.z + (q.x * t.y - q.y * t.x)};
+}
+
+XrPosef gaze_aim_pose(const XrPosef& head, float drop_m, float converge_m) {
+    // In the head frame: origin (0, -drop, 0), direction to (0, 0, -converge) = -z tilted up about +x.
+    const float half = 0.5f * std::atan2(drop_m, converge_m);
+    XrQuaternionf q = multiply(head.orientation, {std::sin(half), 0.0f, 0.0f, std::cos(half)});
+    const float n = std::sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
+    if (n > 0) q = {q.x / n, q.y / n, q.z / n, q.w / n};
+    const XrVector3f down = rotate(head.orientation, {0.0f, -drop_m, 0.0f});
+    XrPosef out;
+    out.orientation = q;
+    out.position = {head.position.x + down.x, head.position.y + down.y, head.position.z + down.z};
+    return out;
 }
 
 } // namespace vrknob::xrlayer

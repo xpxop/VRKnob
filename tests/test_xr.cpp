@@ -443,3 +443,64 @@ TEST_CASE("xr layer observe helpers: value steps and pose text") {
     p.orientation = {0.258819f, 0.0f, 0.0f, 0.965926f}; // 30 deg about +x: up
     CHECK(pose_text(p).ends_with("yaw 0.0 pitch 30.0"));
 }
+
+TEST_CASE("xr layer gaze aim: settings from the environment") {
+    using namespace vrknob::xrlayer;
+    GazeAimSettings s = gaze_aim_settings(nullptr, nullptr, nullptr, nullptr);
+    CHECK(s.on);
+    CHECK(s.hand == 1);
+    CHECK(s.drop_m == doctest::Approx(0.06f));
+    CHECK(s.converge_m == doctest::Approx(0.7f));
+    s = gaze_aim_settings("0", "left", "0.1", "1.5");
+    CHECK_FALSE(s.on);
+    CHECK(s.hand == 0);
+    CHECK(s.drop_m == doctest::Approx(0.1f));
+    CHECK(s.converge_m == doctest::Approx(1.5f));
+    s = gaze_aim_settings("1", "middle", "abc", "99"); // invalid keeps the default, out of range is clamped
+    CHECK(s.on);
+    CHECK(s.hand == 1);
+    CHECK(s.drop_m == doctest::Approx(0.06f));
+    CHECK(s.converge_m == doctest::Approx(5.0f));
+    CHECK_FALSE(gaze_aim_settings("off", nullptr, nullptr, nullptr).on);
+}
+
+TEST_CASE("xr layer gaze aim: ray below the eyes, aimed at the head's point") {
+    using namespace vrknob::xrlayer;
+    const auto check = [](const XrPosef& head, float drop, float converge) {
+        const XrPosef aim = gaze_aim_pose(head, drop, converge);
+        const XrVector3f fwd = rotate(head.orientation, {0, 0, -1});
+        const XrVector3f up = rotate(head.orientation, {0, 1, 0});
+        // origin: drop below the eyes along the head's own down
+        CHECK(aim.position.x == doctest::Approx(head.position.x - drop * up.x).epsilon(1e-4));
+        CHECK(aim.position.y == doctest::Approx(head.position.y - drop * up.y).epsilon(1e-4));
+        CHECK(aim.position.z == doctest::Approx(head.position.z - drop * up.z).epsilon(1e-4));
+        // the ray passes through the head's point at `converge`
+        const XrVector3f target{head.position.x + converge * fwd.x, head.position.y + converge * fwd.y,
+                                head.position.z + converge * fwd.z};
+        const XrVector3f dir = rotate(aim.orientation, {0, 0, -1});
+        const float len = std::sqrt(drop * drop + converge * converge);
+        CHECK(aim.position.x + len * dir.x == doctest::Approx(target.x).epsilon(1e-4));
+        CHECK(aim.position.y + len * dir.y == doctest::Approx(target.y).epsilon(1e-4));
+        CHECK(aim.position.z + len * dir.z == doctest::Approx(target.z).epsilon(1e-4));
+        const auto& q = aim.orientation;
+        CHECK(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w == doctest::Approx(1.0f));
+    };
+    XrPosef head{};
+    head.orientation = {0, 0, 0, 1};
+    head.position = {0, 0.1f, 0};
+    check(head, 0.06f, 0.7f);
+    CHECK(pose_text(gaze_aim_pose(head, 0.06f, 0.7f)) == "pos (0.000, 0.040, 0.000) yaw 0.0 pitch 4.9");
+    head.orientation = {0.0f, 0.258819f, 0.0f, 0.965926f}; // 30 deg left
+    check(head, 0.06f, 0.7f);
+    CHECK(pose_text(gaze_aim_pose(head, 0.06f, 0.7f)).ends_with("yaw 30.0 pitch 4.9"));
+    head.orientation = {0.1830127f, 0.1830127f, -0.0490381f, 0.9659258f}; // yaw, pitch and roll
+    {
+        auto& q = head.orientation;
+        const float n = std::sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
+        q = {q.x / n, q.y / n, q.z / n, q.w / n};
+    }
+    head.position = {0.3f, -0.2f, 1.1f};
+    check(head, 0.1f, 1.5f);
+    check(head, 0.0f, 0.7f); // no drop: the head ray itself
+    CHECK(pose_text(gaze_aim_pose(head, 0.0f, 0.7f)) == pose_text(head));
+}

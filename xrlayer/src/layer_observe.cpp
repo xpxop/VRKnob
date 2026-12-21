@@ -1,10 +1,17 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 xpxop
-// Observe mode of VRKnob's OpenXR layer (MSFS 2024, project_plan.md §8 M4 step S1).
+// MSFS role of VRKnob's OpenXR layer (MSFS 2024, project_plan.md §8 M4): observe mode (S1, S1b)
+// and gaze aim (S2).
 //
-// The layer is loaded under the name XR_APILAYER_VRKNOB_msfs into Microsoft Flight Simulator. It
-// changes nothing: every hook calls the runtime first, passes its result back unchanged and only
-// writes what the app did into VRKnob_xr.log (next to the DLL):
+// The layer is loaded under the name XR_APILAYER_VRKNOB_msfs into Microsoft Flight Simulator.
+// Gaze aim (S2): when the app locates the gaze hand's aim space (an action space of that hand whose
+// action is bound to <hand>/input/aim/pose), the layer answers with a ray from the head instead
+// (gaze_aim_pose(): a little below the eyes, aimed at the head's point), located for the same time
+// in the same base space through VRKnob's own VIEW space. If the head can't be located, the app gets
+// its real pose. MSFS's laser, highlight and actuation then follow the head; the hand's grip pose
+// and buttons stay real. Settings: GazeAimSettings (environment, VRKNOB_MSFS_GAZE*).
+// Everything else changes nothing: every hook calls the runtime first, passes its result back
+// unchanged and only writes what the app did into VRKnob_xr.log (next to the DLL):
 //   - the instance (app, API version, extensions), runtime, system;
 //   - every OpenXR function the app asks for (once);
 //   - action sets, actions, suggested bindings per controller profile, attach, active sets;
@@ -97,6 +104,20 @@ struct Obs {
     std::map<std::string_view, Calls> calls; ///< hooked function -> calls
     std::string frame_layers;          ///< composition layers of the last xrEndFrame
     int frame_layer_changes = 0;
+
+    // Gaze aim (S2).
+    GazeAimSettings gaze{};
+    std::map<XrAction, std::set<std::string>> bound; ///< action -> input paths suggested for it (all profiles)
+    struct ActionSpace {
+        XrSession session = XR_NULL_HANDLE;
+        XrAction action = XR_NULL_HANDLE;
+        std::string hand; ///< subaction path ("" = none)
+    };
+    std::map<XrSpace, ActionSpace> action_spaces;
+    std::map<XrSpace, bool> gaze_space;      ///< decided at the first locate (bindings are final then)
+    std::map<XrSession, XrSpace> own_view;   ///< VRKnob's VIEW space per session
+    std::uint64_t gaze_replaced = 0, gaze_fallbacks = 0, window_replaced = 0, window_fallbacks = 0;
+    bool told_relative = false, told_locate_spaces = false;
     std::map<XrActionSet, std::string> sets;
     std::map<XrAction, std::string> actions; ///< "set/action"
     std::map<XrSpace, std::string> spaces;
@@ -186,6 +207,10 @@ void note_list(const char* prefix, const std::vector<std::string>& items) {
 std::string hand_of(XrPath p) {
     const std::string s = path_string(p);
     return s.empty() ? std::string("(no subaction path)") : s;
+}
+
+std::string gaze_hand(const GazeAimSettings& g) {
+    return g.hand == 0 ? "/user/hand/left" : "/user/hand/right";
 }
 
 std::string action_name(XrAction a) {
@@ -284,6 +309,12 @@ void maybe_summary() {
     }
     note_list("summary:   calls: ", called);
     note_list("summary:   no longer called: ", stopped);
+    if (o.window_replaced > 0 || o.window_fallbacks > 0)
+        note_locked(false, "summary:   gaze aim: %llu poses replaced, %llu real poses (head not located)",
+                    static_cast<unsigned long long>(o.window_replaced),
+                    static_cast<unsigned long long>(o.window_fallbacks));
+    o.window_replaced = 0;
+    o.window_fallbacks = 0;
     for (auto& [k, e] : o.located) {
         if (e.window == 0) {
             if (!e.paused) {
@@ -360,6 +391,17 @@ XrResult XRAPI_CALL obs_DestroySession(XrSession session) {
     detail("session destroyed");
     O().located.clear();
     O().views_valid = false;
+    // The runtime destroyed the session's spaces with it (VRKnob's VIEW space included).
+    O().own_view.erase(session);
+    for (auto it = O().action_spaces.begin(); it != O().action_spaces.end();) {
+        if (it->second.session == session) {
+            O().gaze_space.erase(it->first);
+            O().spaces.erase(it->first);
+            it = O().action_spaces.erase(it);
+        } else {
+            ++it;
+        }
+    }
     return r;
 }
 
@@ -458,7 +500,10 @@ XrResult XRAPI_CALL obs_Suggest(XrInstance instance, const XrInteractionProfileS
         list.emplace_back(s->suggestedBindings[i].action, path_string(s->suggestedBindings[i].binding));
     std::lock_guard lk(L().mu);
     detail("bindings for %s: %u, XrResult %d", profile.c_str(), s->countSuggestedBindings, static_cast<int>(r));
-    for (const auto& [a, path] : list) detail("  binding %s <- %s", action_name(a).c_str(), path.c_str());
+    for (const auto& [a, path] : list) {
+        detail("  binding %s <- %s", action_name(a).c_str(), path.c_str());
+        if (XR_SUCCEEDED(r)) O().bound[a].insert(path);
+    }
     return r;
 }
 
@@ -584,10 +629,43 @@ void add_space(XrSpace s, std::string text) {
 XrResult XRAPI_CALL obs_CreateActionSpace(XrSession session, const XrActionSpaceCreateInfo* ci, XrSpace* space) {
     const XrResult r = O().CreateActionSpace(session, ci, space);
     const std::string hand = ci && XR_SUCCEEDED(r) ? hand_of(ci->subactionPath) : std::string();
-    std::lock_guard lk(L().mu);
-    count_call("xrCreateActionSpace", r);
-    if (XR_FAILED(r) || !ci || !space) return r;
-    add_space(*space, "action " + action_name(ci->action) + " [" + hand + "] offset " + pose_text(ci->poseInActionSpace));
+    bool need_view = false;
+    {
+        std::lock_guard lk(L().mu);
+        count_call("xrCreateActionSpace", r);
+        if (XR_FAILED(r) || !ci || !space) return r;
+        add_space(*space,
+                  "action " + action_name(ci->action) + " [" + hand + "] offset " + pose_text(ci->poseInActionSpace));
+        Obs& o = O();
+        o.action_spaces[*space] = {session, ci->action, ci->subactionPath != XR_NULL_PATH ? hand : std::string()};
+        o.gaze_space.erase(*space);
+        need_view = o.gaze.on && hand == gaze_hand(o.gaze) && !o.own_view.contains(session) && o.CreateReferenceSpace;
+    }
+    if (need_view) {
+        // VRKnob's own VIEW space for this session: the head pose in any base space, for any time.
+        XrReferenceSpaceCreateInfo rci{};
+        rci.type = XR_TYPE_REFERENCE_SPACE_CREATE_INFO;
+        rci.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW;
+        rci.poseInReferenceSpace.orientation.w = 1;
+        XrSpace view = XR_NULL_HANDLE;
+        const XrResult vr = O().CreateReferenceSpace(session, &rci, &view);
+        bool extra = false;
+        {
+            std::lock_guard lk(L().mu);
+            if (XR_FAILED(vr)) {
+                detail("gaze aim: the runtime refused VRKnob's VIEW space (XrResult %d); gaze aim off for this session",
+                       static_cast<int>(vr));
+                O().own_view[session] = XR_NULL_HANDLE;
+            } else if (O().own_view.contains(session)) {
+                extra = true; // another thread was faster
+            } else {
+                O().own_view[session] = view;
+                O().spaces[view] = "VRKnob VIEW";
+                detail("gaze aim: VRKnob's VIEW space created");
+            }
+        }
+        if (extra && O().DestroySpace) O().DestroySpace(view);
+    }
     return r;
 }
 
@@ -606,16 +684,67 @@ XrResult XRAPI_CALL obs_DestroySpace(XrSpace space) {
     std::lock_guard lk(L().mu);
     count_call("xrDestroySpace", r);
     detail("space destroyed: %s", space_name(space).c_str());
+    O().action_spaces.erase(space);
+    O().gaze_space.erase(space);
     for (auto it = O().located.begin(); it != O().located.end();)
         it = it->first.first == space || it->first.second == space ? O().located.erase(it) : std::next(it);
     O().spaces.erase(space);
     return r;
 }
 
+/// The gaze hand's aim space? Decided at its first locate (caller holds L().mu).
+bool is_gaze_space(XrSpace space) {
+    Obs& o = O();
+    if (!o.gaze.on) return false;
+    if (const auto it = o.gaze_space.find(space); it != o.gaze_space.end()) return it->second;
+    const auto as = o.action_spaces.find(space);
+    const std::string hand = gaze_hand(o.gaze);
+    bool gaze = false;
+    if (as != o.action_spaces.end() && as->second.hand == hand) {
+        const auto b = o.bound.find(as->second.action);
+        gaze = b != o.bound.end() && b->second.contains(hand + "/input/aim/pose");
+    }
+    o.gaze_space[space] = gaze;
+    if (gaze) detail("gaze aim: %s follows the head from now on", space_name(space).c_str());
+    return gaze;
+}
+
 XrResult XRAPI_CALL obs_LocateSpace(XrSpace space, XrSpace base, XrTime time, XrSpaceLocation* loc) {
-    const XrResult r = O().LocateSpace(space, base, time, loc);
+    XrSpace view = XR_NULL_HANDLE;
+    GazeAimSettings gaze;
+    {
+        std::lock_guard lk(L().mu);
+        if (is_gaze_space(space)) {
+            const auto v = O().own_view.find(O().action_spaces[space].session);
+            if (v != O().own_view.end()) view = v->second;
+            gaze = O().gaze;
+        }
+        if (!O().told_relative && is_gaze_space(base)) {
+            O().told_relative = true;
+            detail("gaze aim: the app locates %s relative to the aim space; not adjusted", space_name(space).c_str());
+        }
+    }
+    XrResult r = XR_ERROR_RUNTIME_FAILURE;
+    bool replaced = false;
+    if (view != XR_NULL_HANDLE && loc) {
+        // The head in the app's base space at the app's time, through the same XrSpaceLocation
+        // (a velocity in its chain becomes the head's).
+        r = O().LocateSpace(view, base, time, loc);
+        replaced = XR_SUCCEEDED(r) && location_valid(loc->locationFlags);
+        if (replaced) loc->pose = gaze_aim_pose(loc->pose, gaze.drop_m, gaze.converge_m);
+    }
+    if (!replaced) r = O().LocateSpace(space, base, time, loc);
     std::lock_guard lk(L().mu);
     count_call("xrLocateSpace", r);
+    Obs& o = O();
+    if (replaced) {
+        if (o.gaze_replaced++ == 0)
+            detail("gaze aim: first pose replaced: %s", loc ? pose_text(loc->pose).c_str() : "?");
+        ++o.window_replaced;
+    } else if (view != XR_NULL_HANDLE) {
+        if (o.gaze_fallbacks++ == 0) detail("gaze aim: head not located; the app gets the real aim pose");
+        ++o.window_fallbacks;
+    }
     if (XR_FAILED(r)) return r;
     record_location(space, base, loc);
     return r;
@@ -625,6 +754,12 @@ void record_locations(const XrSpacesLocateInfo* info, const XrSpaceLocations* ou
     std::lock_guard lk(L().mu);
     count_call(fn, r);
     if (XR_FAILED(r) || !info || !out) return;
+    for (uint32_t i = 0; !O().told_locate_spaces && i < info->spaceCount; ++i) {
+        if (is_gaze_space(info->spaces[i])) {
+            O().told_locate_spaces = true;
+            detail("gaze aim: the app locates the aim space with %s, which VRKnob doesn't adjust yet", fn);
+        }
+    }
     if (O().requested.insert(std::string("used ") + fn).second) detail("locate: the app uses %s", fn);
     for (uint32_t i = 0; i < info->spaceCount && i < out->locationCount; ++i) {
         XrSpaceLocation one{};
@@ -872,6 +1007,9 @@ bool observe_setup(XrInstance instance, PFN_xrGetInstanceProcAddr gipa, const Xr
     get(o.DestroyAction, "xrDestroyAction");
     get(o.DestroyActionSet, "xrDestroyActionSet");
     if (const char* s = std::getenv("VRKNOB_XR_SUMMARY_S")) o.summary_s = std::max(0.0, std::atof(s));
+    o.gaze = gaze_aim_settings(std::getenv("VRKNOB_MSFS_GAZE"), std::getenv("VRKNOB_MSFS_GAZE_HAND"),
+                               std::getenv("VRKNOB_MSFS_GAZE_DROP_M"), std::getenv("VRKNOB_MSFS_GAZE_CONVERGE_M"));
+    if (!o.LocateSpace || !o.CreateReferenceSpace) o.gaze.on = false;
 
     std::string runtime = "?";
     PFN_xrGetInstanceProperties props_fn = nullptr;
@@ -885,7 +1023,12 @@ bool observe_setup(XrInstance instance, PFN_xrGetInstanceProcAddr gipa, const Xr
         runtime = buf;
     }
     std::lock_guard lk(l.mu);
-    note_locked(true, "observe mode in %s: VRKnob only logs what the app does and changes nothing", exe.c_str());
+    if (o.gaze.on)
+        note_locked(true, "observe mode in %s with gaze aim: the %s hand's aim pose follows the head (ray %.2f m "
+                          "below the eyes, aimed at %.2f m); everything else is only logged",
+                    exe.c_str(), o.gaze.hand == 0 ? "left" : "right", o.gaze.drop_m, o.gaze.converge_m);
+    else
+        note_locked(true, "observe mode in %s: VRKnob only logs what the app does and changes nothing", exe.c_str());
     note_locked(false, "observe: runtime %s", runtime.c_str());
     if (info) {
         const XrApplicationInfo& a = info->applicationInfo;

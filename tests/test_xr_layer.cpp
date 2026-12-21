@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -58,6 +59,9 @@ struct Fake {
     bool eye_enabled = false; ///< the instance was created with the extension
     int instance_creates = 0;
     bool fail_locate = false; ///< xrLocateSpace returns XR_ERROR_TIME_INVALID
+    std::set<XrSpace> view_spaces; ///< VIEW reference spaces: located as the head
+    XrPosef head{{0, 0, 0, 1}, {0, 0.1f, 0}};
+    XrSpaceLocationFlags head_flags = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
     int frames_ended = 0;
     std::map<XrAction, std::string> action_names;
     std::map<XrAction, uint32_t> action_subpaths;
@@ -177,6 +181,7 @@ XrResult XRAPI_CALL f_CreateReferenceSpace(XrSession, const XrReferenceSpaceCrea
     CHECK(ci->referenceSpaceType == XR_REFERENCE_SPACE_TYPE_VIEW);
     ++g.spaces_created;
     *s = new_handle<XrSpace>();
+    g.view_spaces.insert(*s);
     return XR_SUCCESS;
 }
 XrResult XRAPI_CALL f_DestroySpace(XrSpace) {
@@ -186,6 +191,11 @@ XrResult XRAPI_CALL f_DestroySpace(XrSpace) {
 XrResult XRAPI_CALL f_LocateSpace(XrSpace space, XrSpace, XrTime t, XrSpaceLocation* loc) {
     CHECK(t == 123456789);
     if (g.fail_locate) return XR_ERROR_TIME_INVALID;
+    if (g.view_spaces.contains(space)) {
+        loc->locationFlags = g.head_flags;
+        loc->pose = g.head;
+        return XR_SUCCESS;
+    }
     if (g.action_names[g.space_actions[space]] == "eye_gaze") {
         loc->locationFlags = g.eye_flags;
         loc->pose.position = {0, 0, 0};
@@ -942,6 +952,7 @@ TEST_CASE("xr layer (fake runtime): other processes get a pure pass-through") {
 TEST_CASE("xr layer (fake runtime): MSFS manifest observes and changes nothing") {
     setenv("VRKNOB_XR_ANY_PROCESS", "1", 1); // stands in for FlightSimulator2024.exe
     setenv("VRKNOB_XR_SUMMARY_S", "0", 1);   // a summary every frame
+    setenv("VRKNOB_MSFS_GAZE", "0", 1);      // observe only (the gaze aim has its own test)
     unsetenv("VRKNOB_XR_EYE");
     g = Fake{};
     g.eye = true; // the layer must not add the eye gaze extension in observe mode either
@@ -1098,6 +1109,118 @@ TEST_CASE("xr layer (fake runtime): MSFS manifest observes and changes nothing")
     CHECK(layer.fn<PFN_xrDestroySession>(inst, "xrDestroySession")(session) == XR_SUCCESS);
     CHECK(layer.fn<PFN_xrDestroyInstance>(inst, "xrDestroyInstance")(inst) == XR_SUCCESS);
     CHECK(g.instances_destroyed == 1);
+    unsetenv("VRKNOB_XR_SUMMARY_S");
+    unsetenv("VRKNOB_MSFS_GAZE");
+}
+
+TEST_CASE("xr layer (fake runtime): MSFS gaze aim replaces the right aim pose") {
+    setenv("VRKNOB_XR_ANY_PROCESS", "1", 1);
+    setenv("VRKNOB_XR_SUMMARY_S", "0", 1);
+    unsetenv("VRKNOB_MSFS_GAZE");
+    unsetenv("VRKNOB_MSFS_GAZE_HAND");
+    unsetenv("VRKNOB_MSFS_GAZE_DROP_M");
+    unsetenv("VRKNOB_MSFS_GAZE_CONVERGE_M");
+    g = Fake{};
+    LoadedLayer layer("XR_APILAYER_VRKNOB_msfs");
+    const XrInstance inst = layer.create_instance({"XR_KHR_D3D12_enable"});
+
+    // Like MSFS: one aim pose action with both hands as subaction paths, bound for both hands.
+    XrPath hands[2] = {0, 0}, profile = 0, aim_l = 0, aim_r = 0;
+    f_StringToPath(inst, "/user/hand/left", &hands[0]);
+    f_StringToPath(inst, "/user/hand/right", &hands[1]);
+    f_StringToPath(inst, "/interaction_profiles/oculus/touch_controller", &profile);
+    f_StringToPath(inst, "/user/hand/left/input/aim/pose", &aim_l);
+    f_StringToPath(inst, "/user/hand/right/input/aim/pose", &aim_r);
+    XrActionSetCreateInfo sci{};
+    sci.type = XR_TYPE_ACTION_SET_CREATE_INFO;
+    std::strcpy(sci.actionSetName, "cockpit");
+    std::strcpy(sci.localizedActionSetName, "Cockpit");
+    XrActionSet set = XR_NULL_HANDLE;
+    REQUIRE(layer.fn<PFN_xrCreateActionSet>(inst, "xrCreateActionSet")(inst, &sci, &set) == XR_SUCCESS);
+    XrActionCreateInfo aci{};
+    aci.type = XR_TYPE_ACTION_CREATE_INFO;
+    aci.countSubactionPaths = 2;
+    aci.subactionPaths = hands;
+    aci.actionType = XR_ACTION_TYPE_POSE_INPUT;
+    std::strcpy(aci.actionName, "aim_pose");
+    std::strcpy(aci.localizedActionName, "AIM_POSE");
+    XrAction aim = XR_NULL_HANDLE;
+    REQUIRE(layer.fn<PFN_xrCreateAction>(inst, "xrCreateAction")(set, &aci, &aim) == XR_SUCCESS);
+    const XrActionSuggestedBinding b[2] = {{aim, aim_l}, {aim, aim_r}};
+    XrInteractionProfileSuggestedBinding sb{};
+    sb.type = XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING;
+    sb.interactionProfile = profile;
+    sb.countSuggestedBindings = 2;
+    sb.suggestedBindings = b;
+    REQUIRE(layer.fn<PFN_xrSuggestInteractionProfileBindings>(inst, "xrSuggestInteractionProfileBindings")(inst, &sb) ==
+            XR_SUCCESS);
+    CHECK(g.suggested["/interaction_profiles/oculus/touch_controller"] == 2); // the app's bindings only
+
+    const XrSession session = new_handle<XrSession>();
+    XrReferenceSpaceCreateInfo rsi{};
+    rsi.type = XR_TYPE_REFERENCE_SPACE_CREATE_INFO;
+    rsi.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW; // the fake knows only VIEW; stands in for LOCAL
+    rsi.poseInReferenceSpace.orientation.w = 1;
+    XrSpace base = XR_NULL_HANDLE;
+    REQUIRE(layer.fn<PFN_xrCreateReferenceSpace>(inst, "xrCreateReferenceSpace")(session, &rsi, &base) == XR_SUCCESS);
+    const auto create_space = layer.fn<PFN_xrCreateActionSpace>(inst, "xrCreateActionSpace");
+    XrActionSpaceCreateInfo asi{};
+    asi.type = XR_TYPE_ACTION_SPACE_CREATE_INFO;
+    asi.action = aim;
+    asi.poseInActionSpace.orientation.w = 1;
+    XrSpace left = XR_NULL_HANDLE, right = XR_NULL_HANDLE;
+    asi.subactionPath = hands[0];
+    REQUIRE(create_space(session, &asi, &left) == XR_SUCCESS);
+    CHECK(g.spaces_created == 2); // the left hand needs no head
+    asi.subactionPath = hands[1];
+    REQUIRE(create_space(session, &asi, &right) == XR_SUCCESS);
+    CHECK(g.spaces_created == 4); // + VRKnob's VIEW space
+    REQUIRE(create_space(session, &asi, &right) == XR_SUCCESS); // a second right aim space: same VIEW space
+    CHECK(g.spaces_created == 5);
+
+    const auto locate = layer.fn<PFN_xrLocateSpace>(inst, "xrLocateSpace");
+    XrSpaceLocation loc{};
+    loc.type = XR_TYPE_SPACE_LOCATION;
+    REQUIRE(locate(right, base, 123456789, &loc) == XR_SUCCESS);
+    // The head (0, 0.1, 0) looking ahead -> origin 6 cm lower, tilted up to meet the head ray at 0.7 m.
+    CHECK(loc.pose.position.x == doctest::Approx(0.0f));
+    CHECK(loc.pose.position.y == doctest::Approx(0.04f));
+    CHECK(loc.pose.position.z == doctest::Approx(0.0f));
+    CHECK(loc.pose.orientation.x == doctest::Approx(std::sin(0.5f * std::atan2(0.06f, 0.7f))));
+    CHECK(loc.pose.orientation.y == doctest::Approx(0.0f));
+    CHECK(loc.locationFlags == g.head_flags);
+    REQUIRE(locate(left, base, 123456789, &loc) == XR_SUCCESS); // the other hand stays real
+    CHECK(loc.pose.position.x == doctest::Approx(0.25f));
+    CHECK(loc.pose.position.y == doctest::Approx(-0.3f));
+    g.head_flags = 0; // head not tracked: the real aim pose
+    REQUIRE(locate(right, base, 123456789, &loc) == XR_SUCCESS);
+    CHECK(loc.pose.position.x == doctest::Approx(0.25f));
+    g.head_flags = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+    g.fail_locate = true; // the runtime's failure reaches the app
+    CHECK(locate(right, base, 123456789, &loc) == XR_ERROR_TIME_INVALID);
+    g.fail_locate = false;
+    XrFrameState fs{};
+    fs.type = XR_TYPE_FRAME_STATE;
+    CHECK(layer.fn<PFN_xrWaitFrame>(inst, "xrWaitFrame")(session, nullptr, &fs) == XR_SUCCESS);
+    CHECK(layer.state().flags == 0); // the X-Plane bridge stays empty
+
+    std::ifstream in(std::filesystem::path(VRKNOB_XR_LAYER_PATH).parent_path() / "VRKnob_xr.log");
+    std::stringstream log;
+    log << in.rdbuf();
+    const std::string text = log.str();
+    CHECK(text.find("with gaze aim: the right hand's aim pose follows the head "
+                    "(ray 0.06 m below the eyes, aimed at 0.70 m)") != std::string::npos);
+    CHECK(text.find("gaze aim: VRKnob's VIEW space created") != std::string::npos);
+    CHECK(text.find("gaze aim: action cockpit/aim_pose [/user/hand/right] offset pos (0.000, 0.000, 0.000) yaw 0.0 "
+                    "pitch 0.0 #2 follows the head from now on") != std::string::npos); // the second right aim space
+    CHECK(text.find("gaze aim: first pose replaced: pos (0.000, 0.040, 0.000) yaw 0.0 pitch 4.9") != std::string::npos);
+    CHECK(text.find("gaze aim: head not located; the app gets the real aim pose") != std::string::npos);
+    CHECK(text.find("summary:   gaze aim: 1 poses replaced, 2 real poses (head not located)") != std::string::npos);
+    CHECK(text.find("[/user/hand/left] offset pos (0.000, 0.000, 0.000) yaw 0.0 pitch 0.0 follows the head") ==
+          std::string::npos);
+
+    CHECK(layer.fn<PFN_xrDestroySession>(inst, "xrDestroySession")(session) == XR_SUCCESS);
+    CHECK(layer.fn<PFN_xrDestroyInstance>(inst, "xrDestroyInstance")(inst) == XR_SUCCESS);
     unsetenv("VRKNOB_XR_SUMMARY_S");
 }
 

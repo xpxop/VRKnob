@@ -5,7 +5,7 @@
     "library_path": ".\\VRKnob_msfs.dll",
     "api_version": "1.0",
     "implementation_version": "1",
-    "description": "VRKnob for Microsoft Flight Simulator 2024 (test build: observes and logs, changes nothing)",
+    "description": "VRKnob for MSFS 2024, test build: the right hand's aim follows the head; logs what MSFS does",
     "disable_environment": "DISABLE_XR_APILAYER_VRKNOB_MSFS"
   }
 }
