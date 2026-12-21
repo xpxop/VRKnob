@@ -9,6 +9,7 @@
 #include <openxr/openxr.h>
 
 #include <cstddef>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -143,11 +144,19 @@ struct GazeAimSettings {
     /// hand; "" (VRKNOB_MSFS_TOGGLE=off) = no toggle.
     std::string toggle = "thumbstick_click";
     float toggle_s = 1.0f;     ///< VRKNOB_MSFS_TOGGLE_S: hold time of a long press, 0..10 s (0: tests)
+    /// VRKNOB_MSFS_LOCK_S: the gaze hand's aim stays frozen until no lock input for this long
+    /// (as X-Plane's lock_timeout_s), 0..30 s; 0 = no lock.
+    float lock_s = 1.5f;
+    /// VRKNOB_MSFS_LOCK_INPUTS: the app's actions (names without their set, separated by commas or
+    /// spaces) whose use on the gaze hand locks the aim: pressed, or |value| >= 0.5. The toggle
+    /// action never locks.
+    std::vector<std::string> lock_inputs = {"a_click",       "b_click",      "x_click",      "y_click",
+                                            "trigger_value", "trigger_click", "thumbstick_x", "thumbstick_y"};
 };
 
-/// Settings from the environment values (nullptr = not set; invalid values keep the default).
-GazeAimSettings gaze_aim_settings(const char* on, const char* hand, const char* drop_m, const char* converge_m,
-                                  const char* toggle = nullptr, const char* toggle_s = nullptr);
+/// Settings from the environment: `env(name)` returns a variable's value or nullptr (std::getenv).
+/// Invalid values keep the default, out-of-range values are clamped.
+GazeAimSettings gaze_aim_settings(const std::function<const char*(const char*)>& env);
 
 /// Long presses of one input on both hands (S2b): a hold of `hold_s` fires once per hold, while
 /// still held. Both hands pressed within `both_s` of each other = Both (decided when the hold time is
@@ -175,6 +184,28 @@ GazeHand toggled(GazeHand g, LongPress::Event e);
 
 /// Rotates v by the unit quaternion q.
 XrVector3f rotate(const XrQuaternionf& q, const XrVector3f& v);
+
+/// `b` given in the frame of `a` (a in its parent) -> b in a's parent.
+XrPosef compose(const XrPosef& a, const XrPosef& b);
+
+/// The aim lock (S3): locks when a lock input is used, stays locked while one is held, and unlocks
+/// `timeout_s` after the last use. timeout_s <= 0: never locks.
+class AimLock {
+public:
+    enum class Event { None, Lock, Unlock };
+    AimLock() = default;
+    explicit AimLock(double timeout_s) : timeout_s_(timeout_s) {}
+    /// Once per frame: whether a lock input is in use, at time t (seconds, increasing).
+    Event update(bool in_use, double t);
+    /// Unlocks at once (gaze hand switched, app recentred); true if it was locked.
+    bool release();
+    [[nodiscard]] bool locked() const { return locked_; }
+
+private:
+    double timeout_s_ = 1.5;
+    double last_ = 0;
+    bool locked_ = false;
+};
 
 /// The aim pose that replaces the gaze hand's: origin `drop_m` below the eyes (head frame), -z
 /// aimed at the point `converge_m` ahead of the head along its own -z, so the app's laser is visible

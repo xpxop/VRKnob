@@ -4,6 +4,7 @@
 // layer library, negotiates like the OpenXR loader, creates an instance through it and makes the
 // calls X-Plane makes. Linux only (dlopen); the Windows DLL is the same code.
 
+#include "layer_logic.h"
 #include "vrknob/xr_bridge.h"
 
 #include <openxr/openxr.h>
@@ -60,7 +61,8 @@ struct Fake {
     bool eye_enabled = false; ///< the instance was created with the extension
     int instance_creates = 0;
     bool fail_locate = false; ///< xrLocateSpace returns XR_ERROR_TIME_INVALID
-    std::set<XrSpace> view_spaces; ///< VIEW reference spaces: located as the head
+    std::set<XrSpace> view_spaces;  ///< VIEW reference spaces: located as the head
+    std::set<XrSpace> local_spaces; ///< LOCAL reference spaces: located as the identity
     XrPosef head{{0, 0, 0, 1}, {0, 0.1f, 0}};
     XrSpaceLocationFlags head_flags = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
     int frames_ended = 0;
@@ -179,10 +181,10 @@ XrResult XRAPI_CALL f_CreateActionSpace(XrSession, const XrActionSpaceCreateInfo
     return XR_SUCCESS;
 }
 XrResult XRAPI_CALL f_CreateReferenceSpace(XrSession, const XrReferenceSpaceCreateInfo* ci, XrSpace* s) {
-    CHECK(ci->referenceSpaceType == XR_REFERENCE_SPACE_TYPE_VIEW);
+    CHECK((ci->referenceSpaceType == XR_REFERENCE_SPACE_TYPE_VIEW || ci->referenceSpaceType == XR_REFERENCE_SPACE_TYPE_LOCAL));
     ++g.spaces_created;
     *s = new_handle<XrSpace>();
-    g.view_spaces.insert(*s);
+    (ci->referenceSpaceType == XR_REFERENCE_SPACE_TYPE_VIEW ? g.view_spaces : g.local_spaces).insert(*s);
     return XR_SUCCESS;
 }
 XrResult XRAPI_CALL f_DestroySpace(XrSpace) {
@@ -195,6 +197,11 @@ XrResult XRAPI_CALL f_LocateSpace(XrSpace space, XrSpace, XrTime t, XrSpaceLocat
     if (g.view_spaces.contains(space)) {
         loc->locationFlags = g.head_flags;
         loc->pose = g.head;
+        return XR_SUCCESS;
+    }
+    if (g.local_spaces.contains(space)) { // the app's base stands in for LOCAL itself
+        loc->locationFlags = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+        loc->pose = {{0, 0, 0, 1}, {0, 0, 0}};
         return XR_SUCCESS;
     }
     if (g.action_names[g.space_actions[space]] == "eye_gaze") {
@@ -1118,7 +1125,9 @@ TEST_CASE("xr layer (fake runtime): MSFS gaze aim replaces the right aim pose") 
     setenv("VRKNOB_XR_ANY_PROCESS", "1", 1);
     setenv("VRKNOB_XR_SUMMARY_S", "0", 1);
     setenv("VRKNOB_MSFS_TOGGLE_S", "0", 1); // a long press = held at one frame
+    setenv("VRKNOB_MSFS_LOCK_S", "0.2", 1);
     unsetenv("VRKNOB_MSFS_TOGGLE");
+    unsetenv("VRKNOB_MSFS_LOCK_INPUTS");
     unsetenv("VRKNOB_MSFS_GAZE");
     unsetenv("VRKNOB_MSFS_GAZE_HAND");
     unsetenv("VRKNOB_MSFS_GAZE_DROP_M");
@@ -1128,7 +1137,8 @@ TEST_CASE("xr layer (fake runtime): MSFS gaze aim replaces the right aim pose") 
     const XrInstance inst = layer.create_instance({"XR_KHR_D3D12_enable"});
 
     // Like MSFS: one aim pose action with both hands as subaction paths, bound for both hands.
-    XrPath hands[2] = {0, 0}, profile = 0, aim_l = 0, aim_r = 0, click_l = 0, click_r = 0, hap_l = 0, hap_r = 0;
+    XrPath hands[2] = {0, 0}, profile = 0, aim_l = 0, aim_r = 0, click_l = 0, click_r = 0, hap_l = 0, hap_r = 0,
+           a_l = 0, a_r = 0;
     f_StringToPath(inst, "/user/hand/left", &hands[0]);
     f_StringToPath(inst, "/user/hand/right", &hands[1]);
     f_StringToPath(inst, "/interaction_profiles/oculus/touch_controller", &profile);
@@ -1138,6 +1148,8 @@ TEST_CASE("xr layer (fake runtime): MSFS gaze aim replaces the right aim pose") 
     f_StringToPath(inst, "/user/hand/right/input/thumbstick/click", &click_r);
     f_StringToPath(inst, "/user/hand/left/output/haptic", &hap_l);
     f_StringToPath(inst, "/user/hand/right/output/haptic", &hap_r);
+    f_StringToPath(inst, "/user/hand/left/input/x/click", &a_l); // stands in for the left hand's own button
+    f_StringToPath(inst, "/user/hand/right/input/a/click", &a_r);
     XrActionSetCreateInfo sci{};
     sci.type = XR_TYPE_ACTION_SET_CREATE_INFO;
     std::strcpy(sci.actionSetName, "cockpit");
@@ -1151,7 +1163,7 @@ TEST_CASE("xr layer (fake runtime): MSFS gaze aim replaces the right aim pose") 
     aci.actionType = XR_ACTION_TYPE_POSE_INPUT;
     std::strcpy(aci.actionName, "aim_pose");
     std::strcpy(aci.localizedActionName, "AIM_POSE");
-    XrAction aim = XR_NULL_HANDLE, click = XR_NULL_HANDLE, haptic = XR_NULL_HANDLE;
+    XrAction aim = XR_NULL_HANDLE, click = XR_NULL_HANDLE, haptic = XR_NULL_HANDLE, a_click = XR_NULL_HANDLE;
     const auto create_action = layer.fn<PFN_xrCreateAction>(inst, "xrCreateAction");
     REQUIRE(create_action(set, &aci, &aim) == XR_SUCCESS);
     aci.actionType = XR_ACTION_TYPE_BOOLEAN_INPUT; // MSFS's name for the stick click; the default toggle
@@ -1162,16 +1174,20 @@ TEST_CASE("xr layer (fake runtime): MSFS gaze aim replaces the right aim pose") 
     std::strcpy(aci.actionName, "haptic");
     std::strcpy(aci.localizedActionName, "HAPTIC");
     REQUIRE(create_action(set, &aci, &haptic) == XR_SUCCESS);
-    const XrActionSuggestedBinding b[6] = {{aim, aim_l},     {aim, aim_r},     {click, click_l},
-                                           {click, click_r}, {haptic, hap_l}, {haptic, hap_r}};
+    aci.actionType = XR_ACTION_TYPE_BOOLEAN_INPUT; // a lock input
+    std::strcpy(aci.actionName, "a_click");
+    std::strcpy(aci.localizedActionName, "A_CLICK");
+    REQUIRE(create_action(set, &aci, &a_click) == XR_SUCCESS);
+    const XrActionSuggestedBinding b[8] = {{aim, aim_l},     {aim, aim_r},     {click, click_l}, {click, click_r},
+                                           {haptic, hap_l}, {haptic, hap_r}, {a_click, a_l},  {a_click, a_r}};
     XrInteractionProfileSuggestedBinding sb{};
     sb.type = XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING;
     sb.interactionProfile = profile;
-    sb.countSuggestedBindings = 6;
+    sb.countSuggestedBindings = 8;
     sb.suggestedBindings = b;
     REQUIRE(layer.fn<PFN_xrSuggestInteractionProfileBindings>(inst, "xrSuggestInteractionProfileBindings")(inst, &sb) ==
             XR_SUCCESS);
-    CHECK(g.suggested["/interaction_profiles/oculus/touch_controller"] == 6); // the app's bindings only
+    CHECK(g.suggested["/interaction_profiles/oculus/touch_controller"] == 8); // the app's bindings only
 
     const XrSession session = new_handle<XrSession>();
     XrReferenceSpaceCreateInfo rsi{};
@@ -1188,12 +1204,12 @@ TEST_CASE("xr layer (fake runtime): MSFS gaze aim replaces the right aim pose") 
     XrSpace left = XR_NULL_HANDLE, right = XR_NULL_HANDLE;
     asi.subactionPath = hands[0];
     REQUIRE(create_space(session, &asi, &left) == XR_SUCCESS);
-    CHECK(g.spaces_created == 3); // + VRKnob's VIEW space (either hand can become the gaze hand)
+    CHECK(g.spaces_created == 4); // + VRKnob's VIEW and LOCAL spaces (either hand can become the gaze hand)
     asi.subactionPath = hands[1];
     REQUIRE(create_space(session, &asi, &right) == XR_SUCCESS);
-    CHECK(g.spaces_created == 4); // the same VIEW space
-    REQUIRE(create_space(session, &asi, &right) == XR_SUCCESS); // a second right aim space: same VIEW space
-    CHECK(g.spaces_created == 5);
+    CHECK(g.spaces_created == 5); // the same VRKnob spaces
+    REQUIRE(create_space(session, &asi, &right) == XR_SUCCESS); // a second right aim space
+    CHECK(g.spaces_created == 6);
 
     const auto locate = layer.fn<PFN_xrLocateSpace>(inst, "xrLocateSpace");
     XrSpaceLocation loc{};
@@ -1269,6 +1285,50 @@ TEST_CASE("xr layer (fake runtime): MSFS gaze aim replaces the right aim pose") 
     CHECK(g.haptics[5].hand == "/user/hand/right");
     app_reads_clicks(0, 0);
 
+    // S3: A on the gaze hand freezes the aim; it stays while the head turns, until the timeout.
+    const auto app_reads_a = [&](float left_down, float right_down) {
+        g.value["/user/hand/left/input/x/click"] = left_down;
+        g.value["/user/hand/right/input/a/click"] = right_down;
+        for (int h = 0; h < 2; ++h) {
+            XrActionStateGetInfo gi{};
+            gi.type = XR_TYPE_ACTION_STATE_GET_INFO;
+            gi.action = a_click;
+            gi.subactionPath = hands[h];
+            XrActionStateBoolean st{};
+            st.type = XR_TYPE_ACTION_STATE_BOOLEAN;
+            REQUIRE(get_bool(session, &gi, &st) == XR_SUCCESS);
+        }
+        CHECK(wait(session, nullptr, &fs) == XR_SUCCESS);
+    };
+    const auto aim_text = [&](XrSpace space) {
+        REQUIRE(locate(space, base, 123456789, &loc) == XR_SUCCESS);
+        return vrknob::xrlayer::pose_text(loc.pose);
+    };
+    const XrPosef ahead = g.head;
+    XrPosef turned = g.head;
+    turned.orientation = {0.0f, 0.258819f, 0.0f, 0.965926f}; // 30 deg left
+    const std::string frozen = "pos (0.000, 0.040, 0.000) yaw 0.0 pitch 4.9";
+    app_reads_a(0, 1); // A pressed on the gaze (right) hand: lock
+    g.head = turned;
+    CHECK(aim_text(right) == frozen);
+    app_reads_a(0, 0); // released: still locked within the timeout
+    CHECK(aim_text(right) == frozen);
+    std::this_thread::sleep_for(std::chrono::milliseconds(250));
+    CHECK(wait(session, nullptr, &fs) == XR_SUCCESS); // timeout: unlocked
+    CHECK(aim_text(right).ends_with("yaw 30.0 pitch 4.9"));
+    app_reads_a(1, 0); // the other hand's button doesn't lock
+    g.head = ahead;
+    CHECK(aim_text(right) == frozen); // follows the head (now ahead again)
+    app_reads_a(0, 0);
+    app_reads_a(0, 1); // lock again, then the app recentres: released at once
+    g.head = turned;
+    CHECK(aim_text(right) == frozen);
+    XrSpace recentred = XR_NULL_HANDLE;
+    REQUIRE(layer.fn<PFN_xrCreateReferenceSpace>(inst, "xrCreateReferenceSpace")(session, &rsi, &recentred) ==
+            XR_SUCCESS);
+    CHECK(aim_text(right).ends_with("yaw 30.0 pitch 4.9"));
+    app_reads_a(0, 0);
+
     std::ifstream in(std::filesystem::path(VRKNOB_XR_LAYER_PATH).parent_path() / "VRKnob_xr.log");
     std::stringstream log;
     log << in.rdbuf();
@@ -1287,11 +1347,20 @@ TEST_CASE("xr layer (fake runtime): MSFS gaze aim replaces the right aim pose") 
     CHECK(text.find("gaze aim: long press (left): gaze on the left hand") != std::string::npos);
     CHECK(text.find("gaze aim: long press (both hands): gaze off, both hands real") != std::string::npos);
     CHECK(text.find("gaze aim: long press (right): gaze on the right hand") != std::string::npos);
+    CHECK(text.find("observe: aim lock: the gaze hand's a_click b_click x_click y_click trigger_value trigger_click "
+                    "thumbstick_x thumbstick_y freeze the aim until 0.2 s after the last use") != std::string::npos);
+    CHECK(text.find("lock: cockpit/a_click locks the aim") != std::string::npos);
+    CHECK(text.find("lock: on (cockpit/a_click): aim frozen at pos (0.000, 0.040, 0.000) yaw 0.0 pitch 4.9") !=
+          std::string::npos);
+    CHECK(text.find("lock: released after 0.") != std::string::npos);
+    CHECK(text.find("lock: released (the app created a reference space (recentre))") != std::string::npos);
+    CHECK(text.find("summary:   lock: 1 new") != std::string::npos);
 
     CHECK(layer.fn<PFN_xrDestroySession>(inst, "xrDestroySession")(session) == XR_SUCCESS);
     CHECK(layer.fn<PFN_xrDestroyInstance>(inst, "xrDestroyInstance")(inst) == XR_SUCCESS);
     unsetenv("VRKNOB_XR_SUMMARY_S");
     unsetenv("VRKNOB_MSFS_TOGGLE_S");
+    unsetenv("VRKNOB_MSFS_LOCK_S");
 }
 
 TEST_CASE("xr layer (fake runtime): MSFS manifest outside MSFS is a silent pass-through") {

@@ -9,6 +9,9 @@
 #include <doctest/doctest.h>
 
 #include <cmath>
+#include <map>
+#include <string>
+#include <vector>
 
 using namespace vrknob;
 using namespace vrknob::xrlayer;
@@ -446,30 +449,86 @@ TEST_CASE("xr layer observe helpers: value steps and pose text") {
 
 TEST_CASE("xr layer gaze aim: settings from the environment") {
     using namespace vrknob::xrlayer;
-    GazeAimSettings s = gaze_aim_settings(nullptr, nullptr, nullptr, nullptr);
+    std::map<std::string, std::string> vars;
+    const auto env = [&](const char* name) -> const char* {
+        const auto it = vars.find(name);
+        return it != vars.end() ? it->second.c_str() : nullptr;
+    };
+    GazeAimSettings s = gaze_aim_settings(env);
     CHECK(s.on);
     CHECK(s.hand == 1);
     CHECK(s.drop_m == doctest::Approx(0.06f));
     CHECK(s.converge_m == doctest::Approx(0.7f));
-    s = gaze_aim_settings("0", "left", "0.1", "1.5");
+    CHECK(s.toggle == "thumbstick_click");
+    CHECK(s.toggle_s == doctest::Approx(1.0f));
+    CHECK(s.lock_s == doctest::Approx(1.5f));
+    CHECK(s.lock_inputs.size() == 8);
+    CHECK(s.lock_inputs.front() == "a_click");
+
+    vars = {{"VRKNOB_MSFS_GAZE", "0"},          {"VRKNOB_MSFS_GAZE_HAND", "left"},
+            {"VRKNOB_MSFS_GAZE_DROP_M", "0.1"}, {"VRKNOB_MSFS_GAZE_CONVERGE_M", "1.5"},
+            {"VRKNOB_MSFS_TOGGLE", "menu_click"}, {"VRKNOB_MSFS_TOGGLE_S", "3"},
+            {"VRKNOB_MSFS_LOCK_S", "2.5"},      {"VRKNOB_MSFS_LOCK_INPUTS", " a_click,b_click  menu_click,"}};
+    s = gaze_aim_settings(env);
     CHECK_FALSE(s.on);
     CHECK(s.hand == 0);
     CHECK(s.drop_m == doctest::Approx(0.1f));
     CHECK(s.converge_m == doctest::Approx(1.5f));
-    s = gaze_aim_settings("1", "middle", "abc", "99"); // invalid keeps the default, out of range is clamped
+    CHECK(s.toggle == "menu_click");
+    CHECK(s.toggle_s == doctest::Approx(3.0f));
+    CHECK(s.lock_s == doctest::Approx(2.5f));
+    CHECK(s.lock_inputs == std::vector<std::string>{"a_click", "b_click"}); // the toggle never locks
+
+    // invalid keeps the default, out of range is clamped
+    vars = {{"VRKNOB_MSFS_GAZE", "1"},          {"VRKNOB_MSFS_GAZE_HAND", "middle"},
+            {"VRKNOB_MSFS_GAZE_DROP_M", "abc"}, {"VRKNOB_MSFS_GAZE_CONVERGE_M", "99"},
+            {"VRKNOB_MSFS_TOGGLE_S", "20"},     {"VRKNOB_MSFS_LOCK_S", "-1"}};
+    s = gaze_aim_settings(env);
     CHECK(s.on);
     CHECK(s.hand == 1);
     CHECK(s.drop_m == doctest::Approx(0.06f));
     CHECK(s.converge_m == doctest::Approx(5.0f));
-    CHECK_FALSE(gaze_aim_settings("off", nullptr, nullptr, nullptr).on);
-    s = gaze_aim_settings(nullptr, nullptr, nullptr, nullptr);
-    CHECK(s.toggle == "thumbstick_click");
-    CHECK(s.toggle_s == doctest::Approx(1.0f));
-    s = gaze_aim_settings(nullptr, nullptr, nullptr, nullptr, "menu_click", "3");
-    CHECK(s.toggle == "menu_click");
-    CHECK(s.toggle_s == doctest::Approx(3.0f));
-    CHECK(gaze_aim_settings(nullptr, nullptr, nullptr, nullptr, "off", nullptr).toggle.empty());
-    CHECK(gaze_aim_settings(nullptr, nullptr, nullptr, nullptr, nullptr, "20").toggle_s == doctest::Approx(10.0f));
+    CHECK(s.toggle_s == doctest::Approx(10.0f));
+    CHECK(s.lock_s == doctest::Approx(0.0f));
+    vars = {{"VRKNOB_MSFS_GAZE", "off"}, {"VRKNOB_MSFS_TOGGLE", "off"}};
+    s = gaze_aim_settings(env);
+    CHECK_FALSE(s.on);
+    CHECK(s.toggle.empty());
+}
+
+TEST_CASE("xr layer aim lock: compose and lock timing") {
+    using namespace vrknob::xrlayer;
+    // compose: a frame 1 m ahead, turned 90 deg left; a point 0.5 m ahead of it lies 0.5 m to the left
+    XrPosef a{{0.0f, 0.7071068f, 0.0f, 0.7071068f}, {0, 0, -1}};
+    XrPosef b{{0, 0, 0, 1}, {0, 0, -0.5f}};
+    const XrPosef c = compose(a, b);
+    CHECK(c.position.x == doctest::Approx(-0.5f));
+    CHECK(c.position.y == doctest::Approx(0.0f));
+    CHECK(c.position.z == doctest::Approx(-1.0f));
+    CHECK(pose_text(c).ends_with("yaw 90.0 pitch 0.0"));
+    const XrPosef id{{0, 0, 0, 1}, {0, 0, 0}};
+    CHECK(pose_text(compose(id, b)) == pose_text(b));
+    CHECK(pose_text(compose(a, id)) == pose_text(a));
+
+    using E = AimLock::Event;
+    AimLock lock(1.5);
+    CHECK(lock.update(false, 0.0) == E::None);
+    CHECK(lock.update(true, 1.0) == E::Lock);
+    CHECK(lock.locked());
+    CHECK(lock.update(true, 3.0) == E::None);  // held: stays locked
+    CHECK(lock.update(false, 4.0) == E::None); // 1.0 s after the last use
+    CHECK(lock.update(true, 4.2) == E::None);  // used again: the timeout restarts
+    CHECK(lock.update(false, 5.6) == E::None);
+    CHECK(lock.update(false, 5.7) == E::Unlock);
+    CHECK_FALSE(lock.locked());
+    CHECK(lock.update(true, 6.0) == E::Lock);
+    CHECK(lock.release());
+    CHECK_FALSE(lock.locked());
+    CHECK_FALSE(lock.release());
+    CHECK(lock.update(false, 6.1) == E::None);
+    AimLock never(0.0);
+    CHECK(never.update(true, 0.0) == E::None);
+    CHECK_FALSE(never.locked());
 }
 
 TEST_CASE("xr layer gaze hand toggle: long presses") {

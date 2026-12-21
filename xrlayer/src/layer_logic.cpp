@@ -4,6 +4,7 @@
 #include "layer_logic.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -275,25 +276,39 @@ XrQuaternionf multiply(const XrQuaternionf& a, const XrQuaternionf& b) {
 
 } // namespace
 
-GazeAimSettings gaze_aim_settings(const char* on, const char* hand, const char* drop_m, const char* converge_m,
-                                  const char* toggle, const char* toggle_s) {
+GazeAimSettings gaze_aim_settings(const std::function<const char*(const char*)>& env) {
     GazeAimSettings s;
-    if (on) {
+    if (const char* on = env("VRKNOB_MSFS_GAZE")) {
         const std::string_view v(on);
         if (v == "0" || v == "off" || v == "false") s.on = false;
     }
-    if (hand) {
+    if (const char* hand = env("VRKNOB_MSFS_GAZE_HAND")) {
         const std::string_view v(hand);
         if (v == "left") s.hand = 0;
         if (v == "right") s.hand = 1;
     }
-    parse_float(drop_m, 0.0f, 0.3f, s.drop_m);
-    parse_float(converge_m, 0.2f, 5.0f, s.converge_m);
-    if (toggle && *toggle) {
+    parse_float(env("VRKNOB_MSFS_GAZE_DROP_M"), 0.0f, 0.3f, s.drop_m);
+    parse_float(env("VRKNOB_MSFS_GAZE_CONVERGE_M"), 0.2f, 5.0f, s.converge_m);
+    if (const char* toggle = env("VRKNOB_MSFS_TOGGLE"); toggle && *toggle) {
         const std::string_view v(toggle);
         s.toggle = v == "off" || v == "0" || v == "none" ? std::string() : std::string(v);
     }
-    parse_float(toggle_s, 0.0f, 10.0f, s.toggle_s);
+    parse_float(env("VRKNOB_MSFS_TOGGLE_S"), 0.0f, 10.0f, s.toggle_s);
+    parse_float(env("VRKNOB_MSFS_LOCK_S"), 0.0f, 30.0f, s.lock_s);
+    if (const char* list = env("VRKNOB_MSFS_LOCK_INPUTS")) {
+        s.lock_inputs.clear();
+        std::string word;
+        for (const char* c = list;; ++c) {
+            if (*c == '\0' || *c == ',' || std::isspace(static_cast<unsigned char>(*c))) {
+                if (!word.empty()) s.lock_inputs.push_back(word);
+                word.clear();
+                if (*c == '\0') break;
+            } else {
+                word += *c;
+            }
+        }
+    }
+    std::erase(s.lock_inputs, s.toggle);
     return s;
 }
 
@@ -332,6 +347,40 @@ XrVector3f rotate(const XrQuaternionf& q, const XrVector3f& v) {
     const XrVector3f t{2 * (q.y * v.z - q.z * v.y), 2 * (q.z * v.x - q.x * v.z), 2 * (q.x * v.y - q.y * v.x)};
     return {v.x + q.w * t.x + (q.y * t.z - q.z * t.y), v.y + q.w * t.y + (q.z * t.x - q.x * t.z),
             v.z + q.w * t.z + (q.x * t.y - q.y * t.x)};
+}
+
+XrPosef compose(const XrPosef& a, const XrPosef& b) {
+    XrQuaternionf q = multiply(a.orientation, b.orientation);
+    const float n = std::sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
+    if (n > 0) q = {q.x / n, q.y / n, q.z / n, q.w / n};
+    const XrVector3f p = rotate(a.orientation, b.position);
+    XrPosef out;
+    out.orientation = q;
+    out.position = {a.position.x + p.x, a.position.y + p.y, a.position.z + p.z};
+    return out;
+}
+
+AimLock::Event AimLock::update(bool in_use, double t) {
+    if (timeout_s_ <= 0) return Event::None;
+    if (in_use) {
+        last_ = t;
+        if (!locked_) {
+            locked_ = true;
+            return Event::Lock;
+        }
+        return Event::None;
+    }
+    if (locked_ && t - last_ >= timeout_s_) {
+        locked_ = false;
+        return Event::Unlock;
+    }
+    return Event::None;
+}
+
+bool AimLock::release() {
+    const bool was = locked_;
+    locked_ = false;
+    return was;
 }
 
 XrPosef gaze_aim_pose(const XrPosef& head, float drop_m, float converge_m) {
