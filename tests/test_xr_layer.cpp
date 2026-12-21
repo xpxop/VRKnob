@@ -57,6 +57,8 @@ struct Fake {
     bool eye = false;
     bool eye_enabled = false; ///< the instance was created with the extension
     int instance_creates = 0;
+    bool fail_locate = false; ///< xrLocateSpace returns XR_ERROR_TIME_INVALID
+    int frames_ended = 0;
     std::map<XrAction, std::string> action_names;
     std::map<XrAction, uint32_t> action_subpaths;
     std::map<XrSpace, XrAction> space_actions;
@@ -183,6 +185,7 @@ XrResult XRAPI_CALL f_DestroySpace(XrSpace) {
 }
 XrResult XRAPI_CALL f_LocateSpace(XrSpace space, XrSpace, XrTime t, XrSpaceLocation* loc) {
     CHECK(t == 123456789);
+    if (g.fail_locate) return XR_ERROR_TIME_INVALID;
     if (g.action_names[g.space_actions[space]] == "eye_gaze") {
         loc->locationFlags = g.eye_flags;
         loc->pose.position = {0, 0, 0};
@@ -223,6 +226,11 @@ XrResult XRAPI_CALL f_DestroyInstance(XrInstance) {
     return XR_SUCCESS;
 }
 
+XrResult XRAPI_CALL f_EndFrame(XrSession, const XrFrameEndInfo*) {
+    ++g.frames_ended;
+    return XR_SUCCESS;
+}
+
 XrResult XRAPI_CALL f_gipa(XrInstance, const char* name, PFN_xrVoidFunction* fn) {
     static const std::map<std::string, PFN_xrVoidFunction> table = {
         {"xrStringToPath", reinterpret_cast<PFN_xrVoidFunction>(&f_StringToPath)},
@@ -231,6 +239,7 @@ XrResult XRAPI_CALL f_gipa(XrInstance, const char* name, PFN_xrVoidFunction* fn)
         {"xrAttachSessionActionSets", reinterpret_cast<PFN_xrVoidFunction>(&f_Attach)},
         {"xrSyncActions", reinterpret_cast<PFN_xrVoidFunction>(&f_Sync)},
         {"xrWaitFrame", reinterpret_cast<PFN_xrVoidFunction>(&f_WaitFrame)},
+        {"xrEndFrame", reinterpret_cast<PFN_xrVoidFunction>(&f_EndFrame)},
         {"xrCreateActionSet", reinterpret_cast<PFN_xrVoidFunction>(&f_CreateActionSet)},
         {"xrDestroyActionSet", reinterpret_cast<PFN_xrVoidFunction>(&f_DestroyActionSet)},
         {"xrCreateAction", reinterpret_cast<PFN_xrVoidFunction>(&f_CreateAction)},
@@ -932,6 +941,7 @@ TEST_CASE("xr layer (fake runtime): other processes get a pure pass-through") {
 
 TEST_CASE("xr layer (fake runtime): MSFS manifest observes and changes nothing") {
     setenv("VRKNOB_XR_ANY_PROCESS", "1", 1); // stands in for FlightSimulator2024.exe
+    setenv("VRKNOB_XR_SUMMARY_S", "0", 1);   // a summary every frame
     unsetenv("VRKNOB_XR_EYE");
     g = Fake{};
     g.eye = true; // the layer must not add the eye gaze extension in observe mode either
@@ -1029,6 +1039,29 @@ TEST_CASE("xr layer (fake runtime): MSFS manifest observes and changes nothing")
     CHECK(g.paths.size() == paths_before);               // the layer made no paths of its own
     CHECK(layer.state().flags == 0);                     // the X-Plane bridge stays empty
 
+    // S1b diagnostics: calls per summary, calls that stop and resume, failures, frame layers.
+    const auto locate = layer.fn<PFN_xrLocateSpace>(inst, "xrLocateSpace"); // asked again after a frame
+    const auto wait = layer.fn<PFN_xrWaitFrame>(inst, "xrWaitFrame");
+    for (int i = 0; i < 100; ++i) CHECK(locate(pointer_space, view, 123456789, &loc) == XR_SUCCESS);
+    CHECK(wait(session, nullptr, &fs) == XR_SUCCESS); // summary: xrLocateSpace 101
+    CHECK(wait(session, nullptr, &fs) == XR_SUCCESS); // summary: xrLocateSpace no longer called
+    CHECK(locate(pointer_space, view, 123456789, &loc) == XR_SUCCESS); // resumes
+    g.fail_locate = true;
+    CHECK(locate(pointer_space, view, 123456789, &loc) == XR_ERROR_TIME_INVALID); // the runtime's result
+    g.fail_locate = false;
+    XrCompositionLayerProjection proj{};
+    proj.type = XR_TYPE_COMPOSITION_LAYER_PROJECTION;
+    proj.space = view;
+    const XrCompositionLayerBaseHeader* layers[1] = {reinterpret_cast<const XrCompositionLayerBaseHeader*>(&proj)};
+    XrFrameEndInfo fei{};
+    fei.type = XR_TYPE_FRAME_END_INFO;
+    fei.layerCount = 1;
+    fei.layers = layers;
+    CHECK(layer.fn<PFN_xrEndFrame>(inst, "xrEndFrame")(session, &fei) == XR_SUCCESS);
+    CHECK(g.frames_ended == 1);
+    CHECK(wait(session, nullptr, &fs) == XR_SUCCESS); // summary with the failure
+    CHECK(layer.fn<PFN_xrDestroySpace>(inst, "xrDestroySpace")(pointer_space) == XR_SUCCESS);
+
     std::ifstream in(std::filesystem::path(VRKNOB_XR_LAYER_PATH).parent_path() / "VRKnob_xr.log");
     std::stringstream log;
     log << in.rdbuf();
@@ -1045,10 +1078,27 @@ TEST_CASE("xr layer (fake runtime): MSFS manifest observes and changes nothing")
     CHECK(text.find("locate: action cockpit/pointer [/user/hand/right]") != std::string::npos);
     CHECK(text.find("input: cockpit/increase [/user/hand/right] active pressed") != std::string::npos);
     CHECK(text.find("first frame") != std::string::npos);
+    CHECK(text.find("observe: layers between VRKnob and the runtime: none") != std::string::npos);
+    CHECK(text.find("observe: XR_ENABLE_API_LAYERS=") != std::string::npos);
+    CHECK(text.find("thread: xrSyncActions called on thread") != std::string::npos);
+    CHECK(text.find("app asks for xrLocateSpace again (#2, frame 1)") != std::string::npos);
+    CHECK(text.find("summary:   calls: xrLocateSpace 101, xrWaitFrame 1") != std::string::npos);
+    CHECK(text.find("summary:   no longer called: xrLocateSpace (101 calls before)") != std::string::npos);
+    CHECK(text.find("not located since the last summary (101 times before)") != std::string::npos);
+    CHECK(text.find("calls: xrLocateSpace is called again") != std::string::npos);
+    CHECK(text.find("locate: action cockpit/pointer [/user/hand/right] offset pos (0.000, 0.000, 0.000) yaw 0.0 pitch 0.0 "
+                    "in reference VIEW offset pos (0.000, 0.000, 0.000) yaw 0.0 pitch 0.0 again (after a pause)") !=
+          std::string::npos);
+    CHECK(text.find("fail: xrLocateSpace returned XrResult -30 (first time; call 103)") != std::string::npos);
+    CHECK(text.find("xrLocateSpace 2 (1 failed, last -30)") != std::string::npos);
+    CHECK(text.find("frame layers (change 1): projection in [reference VIEW offset pos (0.000, 0.000, 0.000) yaw 0.0 "
+                    "pitch 0.0]") != std::string::npos);
+    CHECK(text.find("space destroyed: action cockpit/pointer") != std::string::npos);
 
     CHECK(layer.fn<PFN_xrDestroySession>(inst, "xrDestroySession")(session) == XR_SUCCESS);
     CHECK(layer.fn<PFN_xrDestroyInstance>(inst, "xrDestroyInstance")(inst) == XR_SUCCESS);
     CHECK(g.instances_destroyed == 1);
+    unsetenv("VRKNOB_XR_SUMMARY_S");
 }
 
 TEST_CASE("xr layer (fake runtime): MSFS manifest outside MSFS is a silent pass-through") {

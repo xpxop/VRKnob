@@ -168,10 +168,13 @@ inline constexpr const char* kMsfsLayerName = "XR_APILAYER_VRKNOB_msfs";
 
 // ---- layer_observe.cpp ----------------------------------------------------------------------------
 
-/// Observe mode (MSFS, S1): resolves the next functions and logs the instance. False: pass-through.
+/// Observe mode (MSFS, S1): resolves the next functions and logs the instance, the layer chain below
+/// (`li`) and, on Windows, the OpenXR environment (variables, implicit layers, XR modules in the
+/// process). False: pass-through.
 bool observe_setup(XrInstance instance, PFN_xrGetInstanceProcAddr gipa, const XrInstanceCreateInfo* info,
-                   const std::string& exe);
-/// The observe hook for `name`, if there is one (logs every name the app asks for once).
+                   const XrApiLayerCreateInfo* li, const std::string& exe);
+/// The observe hook for `name`, if there is one (logs every name the app asks for once, and asks
+/// repeated after the first frame).
 bool observe_gipa(XrInstance instance, const char* name, PFN_xrVoidFunction* function);
 
 // ---- layer_eye.cpp ---------------------------------------------------------------------------------

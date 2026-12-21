@@ -13,12 +13,23 @@
 //   - input changes per action and hand (coarse steps, so turning a knob doesn't flood the log);
 //   - session states, controller profile changes, recentering, haptics;
 //   - frames per second.
+// S1b (the first MSFS log showed hand poses located only in the first 10 s):
+//   - the OpenXR environment: layers below VRKnob, XR_* variables, implicit layers in the registry
+//     and XR modules in the process (layers above VRKnob answer calls before they reach it);
+//   - calls per function in every summary, functions that stopped being called, failed calls,
+//     the threads that call each function, spaces destroyed, located pairs that pause and resume,
+//     the composition layers of xrEndFrame, function pointers fetched again after the first frame.
 // The log stops adding detail lines after kMaxDetail lines; summaries continue.
+// VRKNOB_XR_SUMMARY_S overrides the summary interval (tests: 0 = every frame).
 
 #include "layer_state.h"
 
 #include <set>
+#include <thread>
 #include <unordered_map>
+#ifdef _WIN32
+#include <tlhelp32.h>
+#endif
 
 namespace vrknob::xrlayer {
 
@@ -31,6 +42,16 @@ struct Located {
     std::uint64_t count = 0, window = 0;
     XrPosef pose{};
     XrSpaceLocationFlags flags = 0;
+    bool paused = false; ///< a summary reported it as not located; logged again when it resumes
+};
+
+/// Calls of one hooked function.
+struct Calls {
+    std::uint64_t total = 0, window = 0, failed = 0, window_failed = 0;
+    int last_fail = 0;
+    bool quiet = false;                  ///< reported as no longer called
+    std::set<unsigned long long> threads; ///< calling threads
+    std::set<int> fail_codes;             ///< failure codes logged once each
 };
 
 struct Obs {
@@ -62,10 +83,20 @@ struct Obs {
     PFN_xrLocateSpacesKHR LocateSpacesKHR = nullptr; ///< XR_KHR_locate_spaces
     PFN_xrLocateViews LocateViews = nullptr;
     PFN_xrWaitFrame WaitFrame = nullptr;
+    PFN_xrBeginFrame BeginFrame = nullptr;
+    PFN_xrEndFrame EndFrame = nullptr;
+    PFN_xrStopHapticFeedback StopHaptic = nullptr;
+    PFN_xrDestroyAction DestroyAction = nullptr;
+    PFN_xrDestroyActionSet DestroyActionSet = nullptr;
 
     int detail = 0;
     bool capped = false;
-    std::set<std::string> requested; ///< function names the app asked for
+    double summary_s = kSummarySeconds;
+    std::set<std::string> requested;   ///< markers ("used xrLocateSpaces")
+    std::map<std::string, int> asks;   ///< function name -> times the app asked for it
+    std::map<std::string_view, Calls> calls; ///< hooked function -> calls
+    std::string frame_layers;          ///< composition layers of the last xrEndFrame
+    int frame_layer_changes = 0;
     std::map<XrActionSet, std::string> sets;
     std::map<XrAction, std::string> actions; ///< "set/action"
     std::map<XrSpace, std::string> spaces;
@@ -105,6 +136,51 @@ void detail(const char* fmt, ...) {
     std::vsnprintf(text, sizeof text, fmt, ap);
     va_end(ap);
     note_locked(false, "%s", text);
+}
+
+unsigned long long thread_id() {
+#ifdef _WIN32
+    return GetCurrentThreadId();
+#else
+    return static_cast<unsigned long long>(std::hash<std::thread::id>{}(std::this_thread::get_id()));
+#endif
+}
+
+/// One call of a hooked function (caller holds L().mu): counts it, logs the first call from each
+/// thread and the first failure with each result code.
+void count_call(std::string_view fn, XrResult r) {
+    Calls& c = O().calls[fn];
+    ++c.total;
+    ++c.window;
+    if (c.quiet) {
+        c.quiet = false;
+        detail("calls: %.*s is called again", static_cast<int>(fn.size()), fn.data());
+    }
+    if (c.threads.size() < 8 && c.threads.insert(thread_id()).second)
+        detail("thread: %.*s called on thread %llu%s", static_cast<int>(fn.size()), fn.data(), thread_id(),
+               c.threads.size() > 1 ? " (another thread)" : "");
+    if (XR_FAILED(r)) {
+        ++c.failed;
+        ++c.window_failed;
+        c.last_fail = static_cast<int>(r);
+        if (c.fail_codes.insert(c.last_fail).second)
+            detail("fail: %.*s returned XrResult %d (first time; call %llu)", static_cast<int>(fn.size()), fn.data(),
+                   c.last_fail, static_cast<unsigned long long>(c.total));
+    }
+}
+
+/// A summary line with a list, split so that no line exceeds the log's line length.
+void note_list(const char* prefix, const std::vector<std::string>& items) {
+    std::string line;
+    for (const std::string& item : items) {
+        if (!line.empty() && line.size() + item.size() > 380) {
+            note_locked(false, "%s%s", prefix, line.c_str());
+            line.clear();
+        }
+        if (!line.empty()) line += ", ";
+        line += item;
+    }
+    if (!line.empty()) note_locked(false, "%s%s", prefix, line.c_str());
 }
 
 std::string hand_of(XrPath p) {
@@ -151,6 +227,10 @@ void record_location(XrSpace space, XrSpace base, const XrSpaceLocation* loc) {
     Located& e = O().located[{space, base}];
     if (e.count == 0)
         detail("locate: %s in %s (first time)", space_name(space).c_str(), space_name(base).c_str());
+    if (e.paused) {
+        e.paused = false;
+        detail("locate: %s in %s again (after a pause)", space_name(space).c_str(), space_name(base).c_str());
+    }
     ++e.count;
     ++e.window;
     if (loc) {
@@ -184,12 +264,36 @@ void maybe_summary() {
     const auto now = std::chrono::steady_clock::now();
     if (o.window_start == std::chrono::steady_clock::time_point{}) o.window_start = now;
     const double secs = std::chrono::duration<double>(now - o.window_start).count();
-    if (secs < kSummarySeconds) return;
+    if (secs < o.summary_s) return;
     const double frames = static_cast<double>(o.window_frames);
-    note_locked(false, "summary: %.1f frames/s (%llu frames in total)", frames / secs,
+    note_locked(false, "summary: %.1f frames/s (%llu frames in total)", secs > 0 ? frames / secs : 0.0,
                 static_cast<unsigned long long>(o.frames));
+    std::vector<std::string> called, stopped;
+    for (auto& [fn, c] : o.calls) {
+        if (c.window > 0) {
+            std::string item = std::string(fn) + " " + std::to_string(c.window);
+            if (c.window_failed > 0)
+                item += " (" + std::to_string(c.window_failed) + " failed, last " + std::to_string(c.last_fail) + ")";
+            called.push_back(std::move(item));
+        } else if (!c.quiet && c.total >= 100) { // per-frame functions, not one-time setup calls
+            c.quiet = true;
+            stopped.push_back(std::string(fn) + " (" + std::to_string(c.total) + " calls before)");
+        }
+        c.window = 0;
+        c.window_failed = 0;
+    }
+    note_list("summary:   calls: ", called);
+    note_list("summary:   no longer called: ", stopped);
     for (auto& [k, e] : o.located) {
-        if (e.window == 0) continue;
+        if (e.window == 0) {
+            if (!e.paused) {
+                e.paused = true;
+                note_locked(false, "summary:   %s in %s: not located since the last summary (%llu times before)",
+                            space_name(k.first).c_str(), space_name(k.second).c_str(),
+                            static_cast<unsigned long long>(e.count));
+            }
+            continue;
+        }
         note_locked(false, "summary:   %s in %s: %.1f per frame, flags 0x%llx, %s", space_name(k.first).c_str(),
                     space_name(k.second).c_str(), frames > 0 ? static_cast<double>(e.window) / frames : 0.0,
                     static_cast<unsigned long long>(e.flags), pose_text(e.pose).c_str());
@@ -206,6 +310,10 @@ void maybe_summary() {
 
 XrResult XRAPI_CALL obs_GetSystem(XrInstance instance, const XrSystemGetInfo* gi, XrSystemId* id) {
     const XrResult r = O().GetSystem(instance, gi, id);
+    {
+        std::lock_guard lk(L().mu);
+        count_call("xrGetSystem", r);
+    }
     if (XR_SUCCEEDED(r) && id && O().GetSystemProperties) {
         XrSystemProperties p{};
         p.type = XR_TYPE_SYSTEM_PROPERTIES;
@@ -221,6 +329,7 @@ XrResult XRAPI_CALL obs_GetSystem(XrInstance instance, const XrSystemGetInfo* gi
 XrResult XRAPI_CALL obs_CreateSession(XrInstance instance, const XrSessionCreateInfo* ci, XrSession* session) {
     const XrResult r = O().CreateSession(instance, ci, session);
     std::lock_guard lk(L().mu);
+    count_call("xrCreateSession", r);
     const int graphics = ci && ci->next ? static_cast<int>(static_cast<const XrBaseInStructure*>(ci->next)->type) : 0;
     detail("session created (XrResult %d, graphics binding type %d)", static_cast<int>(r), graphics);
     return r;
@@ -229,6 +338,7 @@ XrResult XRAPI_CALL obs_CreateSession(XrInstance instance, const XrSessionCreate
 XrResult XRAPI_CALL obs_BeginSession(XrSession session, const XrSessionBeginInfo* bi) {
     const XrResult r = O().BeginSession(session, bi);
     std::lock_guard lk(L().mu);
+    count_call("xrBeginSession", r);
     detail("session begun (XrResult %d, view configuration %d)", static_cast<int>(r),
            bi ? static_cast<int>(bi->primaryViewConfigurationType) : -1);
     return r;
@@ -237,6 +347,7 @@ XrResult XRAPI_CALL obs_BeginSession(XrSession session, const XrSessionBeginInfo
 XrResult XRAPI_CALL obs_EndSession(XrSession session) {
     const XrResult r = O().EndSession(session);
     std::lock_guard lk(L().mu);
+    count_call("xrEndSession", r);
     detail("session ended (XrResult %d)", static_cast<int>(r));
     return r;
 }
@@ -244,6 +355,7 @@ XrResult XRAPI_CALL obs_EndSession(XrSession session) {
 XrResult XRAPI_CALL obs_DestroySession(XrSession session) {
     const XrResult r = O().DestroySession(session);
     std::lock_guard lk(L().mu);
+    count_call("xrDestroySession", r);
     maybe_summary();
     detail("session destroyed");
     O().located.clear();
@@ -264,6 +376,10 @@ XrResult XRAPI_CALL obs_DestroyInstance(XrInstance instance) {
 
 XrResult XRAPI_CALL obs_PollEvent(XrInstance instance, XrEventDataBuffer* ev) {
     const XrResult r = O().PollEvent(instance, ev);
+    {
+        std::lock_guard lk(L().mu);
+        count_call("xrPollEvent", r);
+    }
     if (r != XR_SUCCESS || !ev) return r;
     XrSession profile_session = XR_NULL_HANDLE;
     {
@@ -305,8 +421,9 @@ XrResult XRAPI_CALL obs_PollEvent(XrInstance instance, XrEventDataBuffer* ev) {
 
 XrResult XRAPI_CALL obs_CreateActionSet(XrInstance instance, const XrActionSetCreateInfo* ci, XrActionSet* set) {
     const XrResult r = O().CreateActionSet(instance, ci, set);
-    if (XR_FAILED(r) || !ci || !set) return r;
     std::lock_guard lk(L().mu);
+    count_call("xrCreateActionSet", r);
+    if (XR_FAILED(r) || !ci || !set) return r;
     O().sets[*set] = ci->actionSetName;
     detail("action set %s (\"%s\", priority %u)", ci->actionSetName, ci->localizedActionSetName, ci->priority);
     return r;
@@ -314,10 +431,12 @@ XrResult XRAPI_CALL obs_CreateActionSet(XrInstance instance, const XrActionSetCr
 
 XrResult XRAPI_CALL obs_CreateAction(XrActionSet set, const XrActionCreateInfo* ci, XrAction* action) {
     const XrResult r = O().CreateAction(set, ci, action);
-    if (XR_FAILED(r) || !ci || !action) return r;
     std::string subs;
-    for (uint32_t i = 0; i < ci->countSubactionPaths; ++i) add_word(subs, path_string(ci->subactionPaths[i]));
+    for (uint32_t i = 0; ci && XR_SUCCEEDED(r) && i < ci->countSubactionPaths; ++i)
+        add_word(subs, path_string(ci->subactionPaths[i]));
     std::lock_guard lk(L().mu);
+    count_call("xrCreateAction", r);
+    if (XR_FAILED(r) || !ci || !action) return r;
     const auto it = O().sets.find(set);
     const std::string name = (it != O().sets.end() ? it->second : std::string("?")) + "/" + ci->actionName;
     O().actions[*action] = name;
@@ -328,6 +447,10 @@ XrResult XRAPI_CALL obs_CreateAction(XrActionSet set, const XrActionCreateInfo* 
 
 XrResult XRAPI_CALL obs_Suggest(XrInstance instance, const XrInteractionProfileSuggestedBinding* s) {
     const XrResult r = O().Suggest(instance, s);
+    {
+        std::lock_guard lk(L().mu);
+        count_call("xrSuggestInteractionProfileBindings", r);
+    }
     if (!s) return r;
     const std::string profile = path_string(s->interactionProfile);
     std::vector<std::pair<XrAction, std::string>> list;
@@ -342,6 +465,7 @@ XrResult XRAPI_CALL obs_Suggest(XrInstance instance, const XrInteractionProfileS
 XrResult XRAPI_CALL obs_Attach(XrSession session, const XrSessionActionSetsAttachInfo* a) {
     const XrResult r = O().Attach(session, a);
     std::lock_guard lk(L().mu);
+    count_call("xrAttachSessionActionSets", r);
     std::string names;
     for (uint32_t i = 0; a && i < a->countActionSets; ++i) {
         const auto it = O().sets.find(a->actionSets[i]);
@@ -353,6 +477,10 @@ XrResult XRAPI_CALL obs_Attach(XrSession session, const XrSessionActionSetsAttac
 
 XrResult XRAPI_CALL obs_Sync(XrSession session, const XrActionsSyncInfo* s) {
     const XrResult r = O().Sync(session, s);
+    {
+        std::lock_guard lk(L().mu);
+        count_call("xrSyncActions", r);
+    }
     if (!s) return r;
     std::string names;
     for (uint32_t i = 0; i < s->countActiveActionSets; ++i) {
@@ -372,8 +500,9 @@ XrResult XRAPI_CALL obs_Sync(XrSession session, const XrActionsSyncInfo* s) {
 
 XrResult XRAPI_CALL obs_GetBool(XrSession session, const XrActionStateGetInfo* info, XrActionStateBoolean* st) {
     const XrResult r = O().GetBool(session, info, st);
-    if (XR_FAILED(r) || !st) return r;
     std::lock_guard lk(L().mu);
+    count_call("xrGetActionStateBoolean", r);
+    if (XR_FAILED(r) || !st) return r;
     const float v = st->currentState ? 1.0f : 0.0f;
     record_input(info, st->isActive != XR_FALSE, v, 0, st->currentState ? "pressed" : "released");
     return r;
@@ -381,36 +510,40 @@ XrResult XRAPI_CALL obs_GetBool(XrSession session, const XrActionStateGetInfo* i
 
 XrResult XRAPI_CALL obs_GetFloat(XrSession session, const XrActionStateGetInfo* info, XrActionStateFloat* st) {
     const XrResult r = O().GetFloat(session, info, st);
+    std::lock_guard lk(L().mu);
+    count_call("xrGetActionStateFloat", r);
     if (XR_FAILED(r) || !st) return r;
     char text[32];
     std::snprintf(text, sizeof text, "%.2f", st->currentState);
-    std::lock_guard lk(L().mu);
     record_input(info, st->isActive != XR_FALSE, st->currentState, 0, text);
     return r;
 }
 
 XrResult XRAPI_CALL obs_GetVec2(XrSession session, const XrActionStateGetInfo* info, XrActionStateVector2f* st) {
     const XrResult r = O().GetVec2(session, info, st);
+    std::lock_guard lk(L().mu);
+    count_call("xrGetActionStateVector2f", r);
     if (XR_FAILED(r) || !st) return r;
     char text[48];
     std::snprintf(text, sizeof text, "(%.2f, %.2f)", st->currentState.x, st->currentState.y);
-    std::lock_guard lk(L().mu);
     record_input(info, st->isActive != XR_FALSE, st->currentState.x, st->currentState.y, text);
     return r;
 }
 
 XrResult XRAPI_CALL obs_GetPose(XrSession session, const XrActionStateGetInfo* info, XrActionStatePose* st) {
     const XrResult r = O().GetPose(session, info, st);
-    if (XR_FAILED(r) || !st) return r;
     std::lock_guard lk(L().mu);
+    count_call("xrGetActionStatePose", r);
+    if (XR_FAILED(r) || !st) return r;
     record_input(info, st->isActive != XR_FALSE, 0, 0, "(pose)");
     return r;
 }
 
 XrResult XRAPI_CALL obs_ApplyHaptic(XrSession session, const XrHapticActionInfo* info, const XrHapticBaseHeader* h) {
     const XrResult r = O().ApplyHaptic(session, info, h);
-    if (!info) return r;
     std::lock_guard lk(L().mu);
+    count_call("xrApplyHapticFeedback", r);
+    if (!info) return r;
     int& n = O().haptics[{info->action, info->subactionPath}];
     if (++n <= 3 || n % 100 == 0) {
         float amplitude = -1, seconds = -1;
@@ -427,8 +560,9 @@ XrResult XRAPI_CALL obs_ApplyHaptic(XrSession session, const XrHapticActionInfo*
 
 XrResult XRAPI_CALL obs_GetProfile(XrSession session, XrPath hand, XrInteractionProfileState* st) {
     const XrResult r = O().GetProfile(session, hand, st);
-    if (XR_FAILED(r) || !st) return r;
     std::lock_guard lk(L().mu);
+    count_call("xrGetCurrentInteractionProfile", r);
+    if (XR_FAILED(r) || !st) return r;
     auto [it, fresh] = O().profile_of.try_emplace(hand, st->interactionProfile);
     if (fresh || it->second != st->interactionProfile) {
         it->second = st->interactionProfile;
@@ -449,17 +583,19 @@ void add_space(XrSpace s, std::string text) {
 
 XrResult XRAPI_CALL obs_CreateActionSpace(XrSession session, const XrActionSpaceCreateInfo* ci, XrSpace* space) {
     const XrResult r = O().CreateActionSpace(session, ci, space);
-    if (XR_FAILED(r) || !ci || !space) return r;
-    const std::string hand = hand_of(ci->subactionPath);
+    const std::string hand = ci && XR_SUCCEEDED(r) ? hand_of(ci->subactionPath) : std::string();
     std::lock_guard lk(L().mu);
+    count_call("xrCreateActionSpace", r);
+    if (XR_FAILED(r) || !ci || !space) return r;
     add_space(*space, "action " + action_name(ci->action) + " [" + hand + "] offset " + pose_text(ci->poseInActionSpace));
     return r;
 }
 
 XrResult XRAPI_CALL obs_CreateReferenceSpace(XrSession session, const XrReferenceSpaceCreateInfo* ci, XrSpace* space) {
     const XrResult r = O().CreateReferenceSpace(session, ci, space);
-    if (XR_FAILED(r) || !ci || !space) return r;
     std::lock_guard lk(L().mu);
+    count_call("xrCreateReferenceSpace", r);
+    if (XR_FAILED(r) || !ci || !space) return r;
     add_space(*space, std::string("reference ") + reference_name(ci->referenceSpaceType) + " offset " +
                           pose_text(ci->poseInReferenceSpace));
     return r;
@@ -468,6 +604,8 @@ XrResult XRAPI_CALL obs_CreateReferenceSpace(XrSession session, const XrReferenc
 XrResult XRAPI_CALL obs_DestroySpace(XrSpace space) {
     const XrResult r = O().DestroySpace(space);
     std::lock_guard lk(L().mu);
+    count_call("xrDestroySpace", r);
+    detail("space destroyed: %s", space_name(space).c_str());
     for (auto it = O().located.begin(); it != O().located.end();)
         it = it->first.first == space || it->first.second == space ? O().located.erase(it) : std::next(it);
     O().spaces.erase(space);
@@ -476,15 +614,17 @@ XrResult XRAPI_CALL obs_DestroySpace(XrSpace space) {
 
 XrResult XRAPI_CALL obs_LocateSpace(XrSpace space, XrSpace base, XrTime time, XrSpaceLocation* loc) {
     const XrResult r = O().LocateSpace(space, base, time, loc);
-    if (XR_FAILED(r)) return r;
     std::lock_guard lk(L().mu);
+    count_call("xrLocateSpace", r);
+    if (XR_FAILED(r)) return r;
     record_location(space, base, loc);
     return r;
 }
 
-void record_locations(const XrSpacesLocateInfo* info, const XrSpaceLocations* out, const char* fn) {
-    if (!info || !out) return;
+void record_locations(const XrSpacesLocateInfo* info, const XrSpaceLocations* out, const char* fn, XrResult r) {
     std::lock_guard lk(L().mu);
+    count_call(fn, r);
+    if (XR_FAILED(r) || !info || !out) return;
     if (O().requested.insert(std::string("used ") + fn).second) detail("locate: the app uses %s", fn);
     for (uint32_t i = 0; i < info->spaceCount && i < out->locationCount; ++i) {
         XrSpaceLocation one{};
@@ -496,21 +636,22 @@ void record_locations(const XrSpacesLocateInfo* info, const XrSpaceLocations* ou
 
 XrResult XRAPI_CALL obs_LocateSpaces(XrSession session, const XrSpacesLocateInfo* info, XrSpaceLocations* out) {
     const XrResult r = O().LocateSpaces(session, info, out);
-    if (XR_SUCCEEDED(r)) record_locations(info, out, "xrLocateSpaces");
+    record_locations(info, out, "xrLocateSpaces", r);
     return r;
 }
 
 XrResult XRAPI_CALL obs_LocateSpacesKHR(XrSession session, const XrSpacesLocateInfo* info, XrSpaceLocations* out) {
     const XrResult r = O().LocateSpacesKHR(session, info, out);
-    if (XR_SUCCEEDED(r)) record_locations(info, out, "xrLocateSpacesKHR");
+    record_locations(info, out, "xrLocateSpacesKHR", r);
     return r;
 }
 
 XrResult XRAPI_CALL obs_LocateViews(XrSession session, const XrViewLocateInfo* info, XrViewState* state,
                                     uint32_t capacity, uint32_t* count, XrView* views) {
     const XrResult r = O().LocateViews(session, info, state, capacity, count, views);
-    if (XR_FAILED(r) || !info || !views || !count || *count < 2) return r;
     std::lock_guard lk(L().mu);
+    count_call("xrLocateViews", r);
+    if (XR_FAILED(r) || !info || !views || !count || *count < 2) return r;
     if (O().views_base != info->space) {
         O().views_base = info->space;
         detail("views: located in %s (view configuration %d, %u views)", space_name(info->space).c_str(),
@@ -524,8 +665,9 @@ XrResult XRAPI_CALL obs_LocateViews(XrSession session, const XrViewLocateInfo* i
 
 XrResult XRAPI_CALL obs_WaitFrame(XrSession session, const XrFrameWaitInfo* info, XrFrameState* state) {
     const XrResult r = O().WaitFrame(session, info, state);
-    if (XR_FAILED(r)) return r;
     std::lock_guard lk(L().mu);
+    count_call("xrWaitFrame", r);
+    if (XR_FAILED(r)) return r;
     ++O().frames;
     ++O().window_frames;
     if (O().frames == 1) detail("first frame");
@@ -533,10 +675,158 @@ XrResult XRAPI_CALL obs_WaitFrame(XrSession session, const XrFrameWaitInfo* info
     return r;
 }
 
+XrResult XRAPI_CALL obs_BeginFrame(XrSession session, const XrFrameBeginInfo* info) {
+    const XrResult r = O().BeginFrame(session, info);
+    std::lock_guard lk(L().mu);
+    count_call("xrBeginFrame", r);
+    return r;
+}
+
+const char* layer_type_name(XrStructureType t) {
+    switch (t) {
+    case XR_TYPE_COMPOSITION_LAYER_PROJECTION: return "projection";
+    case XR_TYPE_COMPOSITION_LAYER_QUAD: return "quad";
+    case XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR: return "cylinder";
+    case XR_TYPE_COMPOSITION_LAYER_CUBE_KHR: return "cube";
+    case XR_TYPE_COMPOSITION_LAYER_EQUIRECT_KHR: return "equirect";
+    case XR_TYPE_COMPOSITION_LAYER_EQUIRECT2_KHR: return "equirect2";
+    default: return nullptr;
+    }
+}
+
+XrResult XRAPI_CALL obs_EndFrame(XrSession session, const XrFrameEndInfo* info) {
+    const XrResult r = O().EndFrame(session, info);
+    std::lock_guard lk(L().mu);
+    count_call("xrEndFrame", r);
+    if (!info) return r;
+    // Which composition layers the app submits, in which space (logged when the set changes).
+    std::string desc;
+    for (uint32_t i = 0; i < info->layerCount; ++i) {
+        const XrCompositionLayerBaseHeader* layer = info->layers ? info->layers[i] : nullptr;
+        if (!layer) continue;
+        const char* type = layer_type_name(layer->type);
+        add_word(desc, (type ? std::string(type) : "type " + std::to_string(static_cast<int>(layer->type))) + " in [" +
+                           space_name(layer->space) + "]");
+    }
+    if (desc.empty()) desc = "none";
+    Obs& o = O();
+    if (desc != o.frame_layers) {
+        o.frame_layers = desc;
+        if (++o.frame_layer_changes <= 20 || o.frame_layer_changes % 100 == 0)
+            detail("frame layers (change %d): %s", o.frame_layer_changes, desc.c_str());
+    }
+    return r;
+}
+
+XrResult XRAPI_CALL obs_StopHaptic(XrSession session, const XrHapticActionInfo* info) {
+    const XrResult r = O().StopHaptic(session, info);
+    std::lock_guard lk(L().mu);
+    count_call("xrStopHapticFeedback", r);
+    return r;
+}
+
+XrResult XRAPI_CALL obs_DestroyAction(XrAction action) {
+    const std::string name = [&] {
+        std::lock_guard lk(L().mu);
+        return action_name(action);
+    }();
+    const XrResult r = O().DestroyAction(action);
+    std::lock_guard lk(L().mu);
+    count_call("xrDestroyAction", r);
+    detail("action destroyed: %s", name.c_str());
+    return r;
+}
+
+XrResult XRAPI_CALL obs_DestroyActionSet(XrActionSet set) {
+    const XrResult r = O().DestroyActionSet(set);
+    std::lock_guard lk(L().mu);
+    count_call("xrDestroyActionSet", r);
+    const auto it = O().sets.find(set);
+    detail("action set destroyed: %s", it != O().sets.end() ? it->second.c_str() : "?");
+    return r;
+}
+
+std::string env_text(const char* name) {
+    const char* v = std::getenv(name);
+    return v ? std::string(v) : std::string("(not set)");
+}
+
+#ifdef _WIN32
+std::string narrow(const wchar_t* w) {
+    const int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, nullptr, 0, nullptr, nullptr);
+    if (n <= 1) return {};
+    std::string s(static_cast<std::size_t>(n - 1), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w, -1, s.data(), n, nullptr, nullptr);
+    return s;
+}
+
+/// Implicit OpenXR layers registered under `root` (caller holds L().mu). DWORD 0 = enabled.
+void log_implicit_layers(HKEY root, const char* root_name) {
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(root, L"SOFTWARE\\Khronos\\OpenXR\\1\\ApiLayers\\Implicit", 0, KEY_READ | KEY_WOW64_64KEY,
+                      &key) != ERROR_SUCCESS) {
+        note_locked(false, "observe: implicit layers in %s: none", root_name);
+        return;
+    }
+    int n = 0;
+    for (DWORD i = 0; i < 256; ++i) {
+        wchar_t name[1024];
+        DWORD name_len = static_cast<DWORD>(std::size(name));
+        DWORD type = 0, data = 0, size = sizeof data;
+        const LONG rc = RegEnumValueW(key, i, name, &name_len, nullptr, &type, reinterpret_cast<BYTE*>(&data), &size);
+        if (rc == ERROR_NO_MORE_ITEMS) break;
+        if (rc != ERROR_SUCCESS) continue;
+        ++n;
+        note_locked(false, "observe: implicit layer (%s) %s: %s", root_name, narrow(name).c_str(),
+                    type != REG_DWORD ? "value not a DWORD" : data == 0 ? "enabled" : "disabled");
+    }
+    RegCloseKey(key);
+    if (n == 0) note_locked(false, "observe: implicit layers in %s: none", root_name);
+}
+
+/// Modules in the process that look like OpenXR layers or runtimes (caller holds L().mu).
+void log_xr_modules() {
+    const HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, 0);
+    if (snap == INVALID_HANDLE_VALUE) return;
+    MODULEENTRY32W m{};
+    m.dwSize = sizeof m;
+    for (BOOL ok = Module32FirstW(snap, &m); ok; ok = Module32NextW(snap, &m)) {
+        std::string file = narrow(m.szModule);
+        std::transform(file.begin(), file.end(), file.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        for (const char* hint : {"xr", "layer", "pimax", "vrclient", "openvr", "steamvr", "toolkit", "tobii", "eye"}) {
+            if (file.find(hint) != std::string::npos) {
+                note_locked(false, "observe: module %s", narrow(m.szExePath).c_str());
+                break;
+            }
+        }
+    }
+    CloseHandle(snap);
+}
+#endif
+
+/// The OpenXR environment of the process (caller holds L().mu).
+void log_environment(const XrApiLayerCreateInfo* li) {
+    std::string below;
+    for (const XrApiLayerNextInfo* n = li && li->nextInfo ? li->nextInfo->next : nullptr; n; n = n->next)
+        add_word(below, n->layerName[0] ? std::string(n->layerName) : std::string("(unnamed)"));
+    note_locked(false, "observe: layers between VRKnob and the runtime: %s", below.empty() ? "none" : below.c_str());
+    note_locked(false, "observe: XR_ENABLE_API_LAYERS=%s", env_text("XR_ENABLE_API_LAYERS").c_str());
+    note_locked(false, "observe: XR_API_LAYER_PATH=%s", env_text("XR_API_LAYER_PATH").c_str());
+    note_locked(false, "observe: XR_RUNTIME_JSON=%s", env_text("XR_RUNTIME_JSON").c_str());
+    note_locked(false, "observe: instance created on thread %llu", thread_id());
+#ifdef _WIN32
+    // Implicit layers sit between the app and the explicitly enabled ones (VRKnob): a layer there
+    // can answer calls without passing them on.
+    log_implicit_layers(HKEY_LOCAL_MACHINE, "HKLM");
+    log_implicit_layers(HKEY_CURRENT_USER, "HKCU");
+    log_xr_modules();
+#endif
+}
+
 } // namespace
 
 bool observe_setup(XrInstance instance, PFN_xrGetInstanceProcAddr gipa, const XrInstanceCreateInfo* info,
-                   const std::string& exe) {
+                   const XrApiLayerCreateInfo* li, const std::string& exe) {
     Layer& l = L();
     l.instance = instance;
     l.next_gipa = gipa;
@@ -576,6 +866,12 @@ bool observe_setup(XrInstance instance, PFN_xrGetInstanceProcAddr gipa, const Xr
     get(o.LocateSpacesKHR, "xrLocateSpacesKHR");
     get(o.LocateViews, "xrLocateViews");
     get(o.WaitFrame, "xrWaitFrame");
+    get(o.BeginFrame, "xrBeginFrame");
+    get(o.EndFrame, "xrEndFrame");
+    get(o.StopHaptic, "xrStopHapticFeedback");
+    get(o.DestroyAction, "xrDestroyAction");
+    get(o.DestroyActionSet, "xrDestroyActionSet");
+    if (const char* s = std::getenv("VRKNOB_XR_SUMMARY_S")) o.summary_s = std::max(0.0, std::atof(s));
 
     std::string runtime = "?";
     PFN_xrGetInstanceProperties props_fn = nullptr;
@@ -603,6 +899,7 @@ bool observe_setup(XrInstance instance, PFN_xrGetInstanceProcAddr gipa, const Xr
         for (uint32_t i = 0; i < info->enabledApiLayerCount; ++i) add_word(layers, info->enabledApiLayerNames[i]);
         if (!layers.empty()) note_locked(false, "observe: layers the app asked for: %s", layers.c_str());
     }
+    log_environment(li);
     l.observing = l.next_StringToPath && l.next_PathToString && o.DestroyInstance;
     if (!l.observing) note_locked(true, "observe: the runtime lacks xrStringToPath/xrPathToString; pass-through only");
     return l.observing;
@@ -613,7 +910,11 @@ bool observe_gipa(XrInstance instance, const char* name, PFN_xrVoidFunction* fun
     const std::string_view n(name);
     {
         std::lock_guard lk(l.mu);
-        if (O().requested.insert(std::string(n)).second) detail("app asks for %s", name);
+        const int asked = ++O().asks[std::string(n)];
+        if (asked == 1)
+            detail("app asks for %s", name);
+        else if (O().frames > 0 && asked <= 5)
+            detail("app asks for %s again (#%d, frame %llu)", name, asked, static_cast<unsigned long long>(O().frames));
     }
     Obs& o = O();
 #define VRKNOB_OBSERVE(x, field)                                                                           \
@@ -648,6 +949,11 @@ bool observe_gipa(XrInstance instance, const char* name, PFN_xrVoidFunction* fun
     VRKNOB_OBSERVE(LocateSpacesKHR, LocateSpacesKHR)
     VRKNOB_OBSERVE(LocateViews, LocateViews)
     VRKNOB_OBSERVE(WaitFrame, WaitFrame)
+    VRKNOB_OBSERVE(BeginFrame, BeginFrame)
+    VRKNOB_OBSERVE(EndFrame, EndFrame)
+    VRKNOB_OBSERVE(StopHapticFeedback, StopHaptic)
+    VRKNOB_OBSERVE(DestroyAction, DestroyAction)
+    VRKNOB_OBSERVE(DestroyActionSet, DestroyActionSet)
 #undef VRKNOB_OBSERVE
     (void)instance;
     return false;

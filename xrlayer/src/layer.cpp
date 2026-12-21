@@ -533,7 +533,7 @@ XrResult XRAPI_CALL layer_CreateApiLayerInstance(const XrInstanceCreateInfo* inf
         l.next_gipa = gipa;
         if (exe.starts_with("flightsimulator") || any_process) {
             try {
-                observe_setup(*instance, gipa, info, exe);
+                observe_setup(*instance, gipa, info, li, exe);
             } catch (...) {
                 l.observing = false;
             }
