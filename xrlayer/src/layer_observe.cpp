@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 xpxop
-// MSFS role of VRKnob's OpenXR layer (MSFS 2024, project_plan.md §8 M4): observe mode (S1, S1b)
-// and gaze aim (S2).
+// MSFS role of VRKnob's OpenXR layer (MSFS 2024, project_plan.md §8 M4): observe mode (S1, S1b),
+// gaze aim (S2) and the gaze hand toggle (S2b).
 //
 // The layer is loaded under the name XR_APILAYER_VRKNOB_msfs into Microsoft Flight Simulator.
 // Gaze aim (S2): when the app locates the gaze hand's aim space (an action space of that hand whose
@@ -9,7 +9,11 @@
 // (gaze_aim_pose(): a little below the eyes, aimed at the head's point), located for the same time
 // in the same base space through VRKnob's own VIEW space. If the head can't be located, the app gets
 // its real pose. MSFS's laser, highlight and actuation then follow the head; the hand's grip pose
-// and buttons stay real. Settings: GazeAimSettings (environment, VRKNOB_MSFS_GAZE*).
+// and buttons stay real. Settings: GazeAimSettings (environment, VRKNOB_MSFS_GAZE*, VRKNOB_MSFS_TOGGLE*).
+// Gaze hand toggle (S2b): a long press (LongPress) of the app's own toggle action (default
+// thumbstick_click, read from the app's xrGetActionStateBoolean results; nothing is hidden from the
+// app) moves the gaze to that hand; both hands together switch the gaze on/off. Confirmed with a
+// vibration through the app's own haptic action: one pulse on the new gaze hand, two on both when off.
 // Everything else changes nothing: every hook calls the runtime first, passes its result back
 // unchanged and only writes what the app did into VRKnob_xr.log (next to the DLL):
 //   - the instance (app, API version, extensions), runtime, system;
@@ -114,8 +118,22 @@ struct Obs {
         std::string hand; ///< subaction path ("" = none)
     };
     std::map<XrSpace, ActionSpace> action_spaces;
-    std::map<XrSpace, bool> gaze_space;      ///< decided at the first locate (bindings are final then)
+    std::map<XrSpace, int> aim_hand;         ///< -1 no aim space, 0 left, 1 right (decided at the first locate)
     std::map<XrSession, XrSpace> own_view;   ///< VRKnob's VIEW space per session
+    // Gaze hand toggle (S2b).
+    GazeHand now{};                          ///< current gaze hand and on/off
+    LongPress press;
+    XrPath hand_path[2] = {XR_NULL_PATH, XR_NULL_PATH};
+    std::set<XrAction> toggle_actions;       ///< the app's actions named like GazeAimSettings::toggle
+    bool toggle_down[2] = {false, false};    ///< their last state per hand, as the app read it
+    std::set<XrAction> haptic_actions;       ///< the app's vibration actions with subaction paths
+    struct Pulse {
+        double t;
+        int hand;
+    };
+    std::vector<Pulse> pulses;               ///< confirmation vibrations to send
+    bool told_no_haptic = false, told_haptic_fail = false;
+    std::chrono::steady_clock::time_point t0{};
     std::uint64_t gaze_replaced = 0, gaze_fallbacks = 0, window_replaced = 0, window_fallbacks = 0;
     bool told_relative = false, told_locate_spaces = false;
     std::map<XrActionSet, std::string> sets;
@@ -209,8 +227,8 @@ std::string hand_of(XrPath p) {
     return s.empty() ? std::string("(no subaction path)") : s;
 }
 
-std::string gaze_hand(const GazeAimSettings& g) {
-    return g.hand == 0 ? "/user/hand/left" : "/user/hand/right";
+const char* hand_name(int hand) {
+    return hand == 0 ? "/user/hand/left" : "/user/hand/right";
 }
 
 std::string action_name(XrAction a) {
@@ -395,7 +413,7 @@ XrResult XRAPI_CALL obs_DestroySession(XrSession session) {
     O().own_view.erase(session);
     for (auto it = O().action_spaces.begin(); it != O().action_spaces.end();) {
         if (it->second.session == session) {
-            O().gaze_space.erase(it->first);
+            O().aim_hand.erase(it->first);
             O().spaces.erase(it->first);
             it = O().action_spaces.erase(it);
         } else {
@@ -484,6 +502,13 @@ XrResult XRAPI_CALL obs_CreateAction(XrActionSet set, const XrActionCreateInfo* 
     O().actions[*action] = name;
     detail("action %s (\"%s\", type %d, subaction paths: %s)", name.c_str(), ci->localizedActionName,
            static_cast<int>(ci->actionType), subs.empty() ? "none" : subs.c_str());
+    const GazeAimSettings& g = O().gaze;
+    if (g.on && !g.toggle.empty() && g.toggle == ci->actionName && ci->actionType == XR_ACTION_TYPE_BOOLEAN_INPUT) {
+        O().toggle_actions.insert(*action);
+        detail("gaze aim: %s is the toggle (long press %.1f s)", name.c_str(), g.toggle_s);
+    }
+    if (g.on && ci->actionType == XR_ACTION_TYPE_VIBRATION_OUTPUT && ci->countSubactionPaths > 0)
+        O().haptic_actions.insert(*action);
     return r;
 }
 
@@ -550,6 +575,11 @@ XrResult XRAPI_CALL obs_GetBool(XrSession session, const XrActionStateGetInfo* i
     if (XR_FAILED(r) || !st) return r;
     const float v = st->currentState ? 1.0f : 0.0f;
     record_input(info, st->isActive != XR_FALSE, v, 0, st->currentState ? "pressed" : "released");
+    Obs& o = O();
+    if (info && o.toggle_actions.contains(info->action)) {
+        for (int h = 0; h < 2; ++h)
+            if (info->subactionPath == o.hand_path[h]) o.toggle_down[h] = st->isActive && st->currentState;
+    }
     return r;
 }
 
@@ -638,8 +668,9 @@ XrResult XRAPI_CALL obs_CreateActionSpace(XrSession session, const XrActionSpace
                   "action " + action_name(ci->action) + " [" + hand + "] offset " + pose_text(ci->poseInActionSpace));
         Obs& o = O();
         o.action_spaces[*space] = {session, ci->action, ci->subactionPath != XR_NULL_PATH ? hand : std::string()};
-        o.gaze_space.erase(*space);
-        need_view = o.gaze.on && hand == gaze_hand(o.gaze) && !o.own_view.contains(session) && o.CreateReferenceSpace;
+        o.aim_hand.erase(*space);
+        need_view = o.gaze.on && (hand == hand_name(0) || hand == hand_name(1)) && !o.own_view.contains(session) &&
+                    o.CreateReferenceSpace;
     }
     if (need_view) {
         // VRKnob's own VIEW space for this session: the head pose in any base space, for any time.
@@ -685,28 +716,37 @@ XrResult XRAPI_CALL obs_DestroySpace(XrSpace space) {
     count_call("xrDestroySpace", r);
     detail("space destroyed: %s", space_name(space).c_str());
     O().action_spaces.erase(space);
-    O().gaze_space.erase(space);
+    O().aim_hand.erase(space);
     for (auto it = O().located.begin(); it != O().located.end();)
         it = it->first.first == space || it->first.second == space ? O().located.erase(it) : std::next(it);
     O().spaces.erase(space);
     return r;
 }
 
-/// The gaze hand's aim space? Decided at its first locate (caller holds L().mu).
-bool is_gaze_space(XrSpace space) {
+/// The hand whose aim pose `space` is: an action space of that hand whose action is bound to
+/// <hand>/input/aim/pose. -1: none. Decided at its first locate, when the bindings are final (caller
+/// holds L().mu).
+int aim_hand_of(XrSpace space) {
     Obs& o = O();
-    if (!o.gaze.on) return false;
-    if (const auto it = o.gaze_space.find(space); it != o.gaze_space.end()) return it->second;
-    const auto as = o.action_spaces.find(space);
-    const std::string hand = gaze_hand(o.gaze);
-    bool gaze = false;
-    if (as != o.action_spaces.end() && as->second.hand == hand) {
+    if (!o.gaze.on) return -1;
+    if (const auto it = o.aim_hand.find(space); it != o.aim_hand.end()) return it->second;
+    int hand = -1;
+    if (const auto as = o.action_spaces.find(space); as != o.action_spaces.end()) {
         const auto b = o.bound.find(as->second.action);
-        gaze = b != o.bound.end() && b->second.contains(hand + "/input/aim/pose");
+        for (int h = 0; h < 2; ++h)
+            if (as->second.hand == hand_name(h) && b != o.bound.end() &&
+                b->second.contains(std::string(hand_name(h)) + "/input/aim/pose"))
+                hand = h;
     }
-    o.gaze_space[space] = gaze;
-    if (gaze) detail("gaze aim: %s follows the head from now on", space_name(space).c_str());
-    return gaze;
+    o.aim_hand[space] = hand;
+    if (hand >= 0) detail("gaze aim: %s is the %s hand's aim", space_name(space).c_str(), hand == 0 ? "left" : "right");
+    return hand;
+}
+
+/// Is `space` the current gaze hand's aim (caller holds L().mu)?
+bool is_gaze_space(XrSpace space) {
+    const int hand = aim_hand_of(space);
+    return hand >= 0 && O().now.on && hand == O().now.hand;
 }
 
 XrResult XRAPI_CALL obs_LocateSpace(XrSpace space, XrSpace base, XrTime time, XrSpaceLocation* loc) {
@@ -719,7 +759,7 @@ XrResult XRAPI_CALL obs_LocateSpace(XrSpace space, XrSpace base, XrTime time, Xr
             if (v != O().own_view.end()) view = v->second;
             gaze = O().gaze;
         }
-        if (!O().told_relative && is_gaze_space(base)) {
+        if (!O().told_relative && aim_hand_of(base) >= 0) {
             O().told_relative = true;
             detail("gaze aim: the app locates %s relative to the aim space; not adjusted", space_name(space).c_str());
         }
@@ -755,7 +795,7 @@ void record_locations(const XrSpacesLocateInfo* info, const XrSpaceLocations* ou
     count_call(fn, r);
     if (XR_FAILED(r) || !info || !out) return;
     for (uint32_t i = 0; !O().told_locate_spaces && i < info->spaceCount; ++i) {
-        if (is_gaze_space(info->spaces[i])) {
+        if (aim_hand_of(info->spaces[i]) >= 0) {
             O().told_locate_spaces = true;
             detail("gaze aim: the app locates the aim space with %s, which VRKnob doesn't adjust yet", fn);
         }
@@ -798,15 +838,82 @@ XrResult XRAPI_CALL obs_LocateViews(XrSession session, const XrViewLocateInfo* i
     return r;
 }
 
+/// The toggle's long presses, once per frame (caller holds L().mu): switches the gaze hand and
+/// queues the confirmation vibrations.
+void update_toggle(double t) {
+    Obs& o = O();
+    if (o.toggle_actions.empty()) return;
+    const LongPress::Event e = o.press.update(o.toggle_down[0], o.toggle_down[1], t);
+    if (e == LongPress::Event::None) return;
+    o.now = toggled(o.now, e);
+    const char* what = e == LongPress::Event::Left ? "left" : e == LongPress::Event::Right ? "right" : "both hands";
+    if (o.now.on) {
+        detail("gaze aim: long press (%s): gaze on the %s hand", what, o.now.hand == 0 ? "left" : "right");
+        o.pulses.push_back({t, o.now.hand});
+    } else {
+        detail("gaze aim: long press (%s): gaze off, both hands real", what);
+        for (const double dt : {0.0, 0.25})
+            for (int h = 0; h < 2; ++h) o.pulses.push_back({t + dt, h});
+    }
+}
+
 XrResult XRAPI_CALL obs_WaitFrame(XrSession session, const XrFrameWaitInfo* info, XrFrameState* state) {
     const XrResult r = O().WaitFrame(session, info, state);
-    std::lock_guard lk(L().mu);
-    count_call("xrWaitFrame", r);
-    if (XR_FAILED(r)) return r;
-    ++O().frames;
-    ++O().window_frames;
-    if (O().frames == 1) detail("first frame");
-    maybe_summary();
+    struct Send {
+        XrAction action;
+        XrPath hand;
+    };
+    std::vector<Send> send;
+    {
+        std::lock_guard lk(L().mu);
+        count_call("xrWaitFrame", r);
+        if (XR_FAILED(r)) return r;
+        Obs& o = O();
+        ++o.frames;
+        ++o.window_frames;
+        if (o.frames == 1) detail("first frame");
+        const double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - o.t0).count();
+        update_toggle(t);
+        for (auto it = o.pulses.begin(); it != o.pulses.end();) {
+            if (it->t > t) {
+                ++it;
+                continue;
+            }
+            // The app's own vibration action for that hand (bound to <hand>/output/haptic).
+            XrAction action = XR_NULL_HANDLE;
+            const std::string path = std::string(hand_name(it->hand)) + "/output/haptic";
+            for (const XrAction a : o.haptic_actions)
+                if (const auto b = o.bound.find(a); b != o.bound.end() && b->second.contains(path)) action = a;
+            if (action != XR_NULL_HANDLE)
+                send.push_back({action, o.hand_path[it->hand]});
+            else if (!o.told_no_haptic) {
+                o.told_no_haptic = true;
+                detail("gaze aim: the app has no vibration action for %s; no confirmation pulse", hand_name(it->hand));
+            }
+            it = o.pulses.erase(it);
+        }
+        maybe_summary();
+    }
+    for (const Send& p : send) {
+        XrHapticActionInfo hi{};
+        hi.type = XR_TYPE_HAPTIC_ACTION_INFO;
+        hi.action = p.action;
+        hi.subactionPath = p.hand;
+        XrHapticVibration v{};
+        v.type = XR_TYPE_HAPTIC_VIBRATION;
+        v.duration = 80'000'000; // 80 ms
+        v.frequency = XR_FREQUENCY_UNSPECIFIED;
+        v.amplitude = 0.6f;
+        const auto* header = reinterpret_cast<const XrHapticBaseHeader*>(&v);
+        const XrResult hr = O().ApplyHaptic ? O().ApplyHaptic(session, &hi, header) : XR_ERROR_FUNCTION_UNSUPPORTED;
+        if (XR_FAILED(hr)) {
+            std::lock_guard lk(L().mu);
+            if (!O().told_haptic_fail) {
+                O().told_haptic_fail = true;
+                detail("gaze aim: confirmation pulse refused (XrResult %d)", static_cast<int>(hr));
+            }
+        }
+    }
     return r;
 }
 
@@ -1008,8 +1115,16 @@ bool observe_setup(XrInstance instance, PFN_xrGetInstanceProcAddr gipa, const Xr
     get(o.DestroyActionSet, "xrDestroyActionSet");
     if (const char* s = std::getenv("VRKNOB_XR_SUMMARY_S")) o.summary_s = std::max(0.0, std::atof(s));
     o.gaze = gaze_aim_settings(std::getenv("VRKNOB_MSFS_GAZE"), std::getenv("VRKNOB_MSFS_GAZE_HAND"),
-                               std::getenv("VRKNOB_MSFS_GAZE_DROP_M"), std::getenv("VRKNOB_MSFS_GAZE_CONVERGE_M"));
+                               std::getenv("VRKNOB_MSFS_GAZE_DROP_M"), std::getenv("VRKNOB_MSFS_GAZE_CONVERGE_M"),
+                               std::getenv("VRKNOB_MSFS_TOGGLE"), std::getenv("VRKNOB_MSFS_TOGGLE_S"));
     if (!o.LocateSpace || !o.CreateReferenceSpace) o.gaze.on = false;
+    o.now = {true, o.gaze.hand};
+    o.press = LongPress(o.gaze.toggle_s, 0.3);
+    o.t0 = std::chrono::steady_clock::now();
+    if (l.next_StringToPath) {
+        l.next_StringToPath(instance, hand_name(0), &o.hand_path[0]);
+        l.next_StringToPath(instance, hand_name(1), &o.hand_path[1]);
+    }
 
     std::string runtime = "?";
     PFN_xrGetInstanceProperties props_fn = nullptr;
@@ -1027,6 +1142,10 @@ bool observe_setup(XrInstance instance, PFN_xrGetInstanceProcAddr gipa, const Xr
         note_locked(true, "observe mode in %s with gaze aim: the %s hand's aim pose follows the head (ray %.2f m "
                           "below the eyes, aimed at %.2f m); everything else is only logged",
                     exe.c_str(), o.gaze.hand == 0 ? "left" : "right", o.gaze.drop_m, o.gaze.converge_m);
+    if (o.gaze.on && !o.gaze.toggle.empty())
+        note_locked(false, "observe: gaze hand toggle: long press (%.1f s) of the app's %s: left or right = gaze on "
+                           "that hand, both = gaze on/off",
+                    o.gaze.toggle_s, o.gaze.toggle.c_str());
     else
         note_locked(true, "observe mode in %s: VRKnob only logs what the app does and changes nothing", exe.c_str());
     note_locked(false, "observe: runtime %s", runtime.c_str());

@@ -275,7 +275,8 @@ XrQuaternionf multiply(const XrQuaternionf& a, const XrQuaternionf& b) {
 
 } // namespace
 
-GazeAimSettings gaze_aim_settings(const char* on, const char* hand, const char* drop_m, const char* converge_m) {
+GazeAimSettings gaze_aim_settings(const char* on, const char* hand, const char* drop_m, const char* converge_m,
+                                  const char* toggle, const char* toggle_s) {
     GazeAimSettings s;
     if (on) {
         const std::string_view v(on);
@@ -288,7 +289,42 @@ GazeAimSettings gaze_aim_settings(const char* on, const char* hand, const char* 
     }
     parse_float(drop_m, 0.0f, 0.3f, s.drop_m);
     parse_float(converge_m, 0.2f, 5.0f, s.converge_m);
+    if (toggle && *toggle) {
+        const std::string_view v(toggle);
+        s.toggle = v == "off" || v == "0" || v == "none" ? std::string() : std::string(v);
+    }
+    parse_float(toggle_s, 0.0f, 10.0f, s.toggle_s);
     return s;
+}
+
+LongPress::Event LongPress::update(bool left, bool right, double t) {
+    const bool down[2] = {left, right};
+    for (int h = 0; h < 2; ++h) {
+        if (!down[h])
+            start_[h] = -1;
+        else if (start_[h] < 0)
+            start_[h] = t;
+    }
+    if (!left && !right) {
+        fired_ = false;
+        return Event::None;
+    }
+    if (fired_) return Event::None;
+    const int first = !left ? 1 : !right ? 0 : (start_[0] <= start_[1] ? 0 : 1);
+    if (t - start_[first] < hold_s_) return Event::None;
+    fired_ = true;
+    if (left && right && std::fabs(start_[0] - start_[1]) <= both_s_) return Event::Both;
+    return first == 0 ? Event::Left : Event::Right;
+}
+
+GazeHand toggled(GazeHand g, LongPress::Event e) {
+    switch (e) {
+    case LongPress::Event::Left: return {true, 0};
+    case LongPress::Event::Right: return {true, 1};
+    case LongPress::Event::Both: return {!g.on, g.hand};
+    case LongPress::Event::None: break;
+    }
+    return g;
 }
 
 XrVector3f rotate(const XrQuaternionf& q, const XrVector3f& v) {

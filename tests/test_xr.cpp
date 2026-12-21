@@ -462,6 +462,67 @@ TEST_CASE("xr layer gaze aim: settings from the environment") {
     CHECK(s.drop_m == doctest::Approx(0.06f));
     CHECK(s.converge_m == doctest::Approx(5.0f));
     CHECK_FALSE(gaze_aim_settings("off", nullptr, nullptr, nullptr).on);
+    s = gaze_aim_settings(nullptr, nullptr, nullptr, nullptr);
+    CHECK(s.toggle == "thumbstick_click");
+    CHECK(s.toggle_s == doctest::Approx(1.0f));
+    s = gaze_aim_settings(nullptr, nullptr, nullptr, nullptr, "menu_click", "3");
+    CHECK(s.toggle == "menu_click");
+    CHECK(s.toggle_s == doctest::Approx(3.0f));
+    CHECK(gaze_aim_settings(nullptr, nullptr, nullptr, nullptr, "off", nullptr).toggle.empty());
+    CHECK(gaze_aim_settings(nullptr, nullptr, nullptr, nullptr, nullptr, "20").toggle_s == doctest::Approx(10.0f));
+}
+
+TEST_CASE("xr layer gaze hand toggle: long presses") {
+    using namespace vrknob::xrlayer;
+    using E = LongPress::Event;
+    LongPress lp(1.0, 0.3);
+    // a short click: nothing
+    CHECK(lp.update(false, true, 0.0) == E::None);
+    CHECK(lp.update(false, false, 0.5) == E::None);
+    // a long right press fires once, while held
+    CHECK(lp.update(false, true, 1.0) == E::None);
+    CHECK(lp.update(false, true, 1.9) == E::None);
+    CHECK(lp.update(false, true, 2.0) == E::Right);
+    CHECK(lp.update(false, true, 3.5) == E::None);   // still the same hold
+    CHECK(lp.update(true, true, 3.6) == E::None);    // the other hand joins later: nothing
+    CHECK(lp.update(true, false, 5.0) == E::None);   // left still held from the same hold
+    CHECK(lp.update(false, false, 5.1) == E::None);
+    // long left
+    CHECK(lp.update(true, false, 6.0) == E::None);
+    CHECK(lp.update(true, false, 7.0) == E::Left);
+    CHECK(lp.update(false, false, 7.1) == E::None);
+    // both within the window: Both, never Left or Right
+    CHECK(lp.update(true, false, 8.0) == E::None);
+    CHECK(lp.update(true, true, 8.2) == E::None);
+    CHECK(lp.update(true, true, 9.0) == E::Both);
+    CHECK(lp.update(true, true, 9.5) == E::None);
+    CHECK(lp.update(false, false, 9.6) == E::None);
+    // the second hand too late: the first hand's event
+    CHECK(lp.update(false, true, 10.0) == E::None);
+    CHECK(lp.update(true, true, 10.5) == E::None);
+    CHECK(lp.update(true, true, 11.0) == E::Right);
+    CHECK(lp.update(false, false, 11.1) == E::None);
+    // the second hand released before the hold time: a single-hand event
+    CHECK(lp.update(true, true, 12.0) == E::None);
+    CHECK(lp.update(true, false, 12.4) == E::None);
+    CHECK(lp.update(true, false, 13.0) == E::Left);
+    CHECK(lp.update(false, false, 13.1) == E::None);
+    // hold time 0 (tests): fires at the first update with the press
+    LongPress now(0.0, 0.3);
+    CHECK(now.update(true, true, 0.0) == E::Both);
+
+    GazeHand g; // right, on
+    g = toggled(g, E::Left);
+    CHECK((g.on && g.hand == 0));
+    g = toggled(g, E::Both);
+    CHECK((!g.on && g.hand == 0));
+    g = toggled(g, E::Both);
+    CHECK((g.on && g.hand == 0));
+    g = toggled(g, E::Both);
+    g = toggled(g, E::Right); // off + long right: on, right hand
+    CHECK((g.on && g.hand == 1));
+    g = toggled(g, E::None);
+    CHECK((g.on && g.hand == 1));
 }
 
 TEST_CASE("xr layer gaze aim: ray below the eyes, aimed at the head's point") {

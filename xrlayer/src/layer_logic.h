@@ -135,14 +135,43 @@ std::string pose_text(const XrPosef& p);
 
 /// Gaze aim settings; defaults, overridden by the environment (gaze_aim_settings()).
 struct GazeAimSettings {
-    bool on = true;            ///< VRKNOB_MSFS_GAZE (0/off/false: observe only)
-    int hand = 1;              ///< VRKNOB_MSFS_GAZE_HAND: 0 left, 1 right (default)
+    bool on = true;            ///< VRKNOB_MSFS_GAZE (0/off/false: no gaze aim and no toggle, observe only)
+    int hand = 1;              ///< VRKNOB_MSFS_GAZE_HAND: the gaze hand at the start, 0 left, 1 right (default)
     float drop_m = 0.06f;      ///< VRKNOB_MSFS_GAZE_DROP_M: ray origin below the eyes, 0..0.3 m
     float converge_m = 0.7f;   ///< VRKNOB_MSFS_GAZE_CONVERGE_M: the ray meets the head ray here, 0.2..5 m
+    /// VRKNOB_MSFS_TOGGLE: the app's action (name without its set) whose long press switches the gaze
+    /// hand; "" (VRKNOB_MSFS_TOGGLE=off) = no toggle.
+    std::string toggle = "thumbstick_click";
+    float toggle_s = 1.0f;     ///< VRKNOB_MSFS_TOGGLE_S: hold time of a long press, 0..10 s (0: tests)
 };
 
 /// Settings from the environment values (nullptr = not set; invalid values keep the default).
-GazeAimSettings gaze_aim_settings(const char* on, const char* hand, const char* drop_m, const char* converge_m);
+GazeAimSettings gaze_aim_settings(const char* on, const char* hand, const char* drop_m, const char* converge_m,
+                                  const char* toggle = nullptr, const char* toggle_s = nullptr);
+
+/// Long presses of one input on both hands (S2b): a hold of `hold_s` fires once per hold, while
+/// still held. Both hands pressed within `both_s` of each other = Both (decided when the hold time is
+/// reached, so it never also fires Left or Right). Nothing more until both are released.
+class LongPress {
+public:
+    enum class Event { None, Left, Right, Both };
+    LongPress() = default;
+    LongPress(double hold_s, double both_s) : hold_s_(hold_s), both_s_(both_s) {}
+    /// The input's state on both hands at time t (seconds, increasing).
+    Event update(bool left, bool right, double t);
+
+private:
+    double hold_s_ = 1.0, both_s_ = 0.3;
+    double start_[2] = {-1, -1}; ///< press start per hand, -1 = up
+    bool fired_ = false;         ///< this hold has fired; reset when both hands are up
+};
+
+/// The gaze hand state after a long press: Left/Right = gaze on that hand (turns it on), Both = on/off.
+struct GazeHand {
+    bool on = true;
+    int hand = 1; ///< 0 left, 1 right
+};
+GazeHand toggled(GazeHand g, LongPress::Event e);
 
 /// Rotates v by the unit quaternion q.
 XrVector3f rotate(const XrQuaternionf& q, const XrVector3f& v);
