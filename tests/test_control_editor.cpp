@@ -101,7 +101,7 @@ TEST_CASE("control editor: Zibo MCP heading knob" *
     CHECK(ed.choices[0][2].command == "laminar/B738/autopilot/bank_angle_up"); // own default first
 
     // Layout: every page fits and nothing clickable overlaps.
-    for (int page = 0; page < 3; ++page) {
+    for (int page = 0; page < static_cast<int>(editor_pages().size()); ++page) {
         ed.page = page;
         const auto items = editor_page(ed, s, -1);
         for (std::size_t i = 0; i < items.size(); ++i) {
@@ -145,6 +145,33 @@ TEST_CASE("control editor: Zibo MCP heading knob" *
     items = editor_page(ed, s, -1);
     click_editor(ed, s, find(UiItem::Kind::Plus, 207)); // hold_fast_s 0.4 -> 0.45
     CHECK(ed.config.hold_fast_s == doctest::Approx(0.45));
+
+    // Targeting page: gaze and hands on/off, sizes.
+    ed.page = kTargetingPage;
+    items = editor_page(ed, s, -1);
+    CHECK(find(UiItem::Kind::Value, 300).text == "on");
+    r = click_editor(ed, s, find(UiItem::Kind::Plus, 300));
+    CHECK((r.changed && !r.rebuild && ed.config.gaze == false));
+    r = click_editor(ed, s, find(UiItem::Kind::Plus, 301)); // both off = ignore (rebuild)
+    CHECK((r.rebuild && ed.config.ignore && ed.hand_area));
+    r = click_editor(ed, s, find(UiItem::Kind::Reset, 301));
+    CHECK((r.rebuild && !ed.config.ignore && ed.config.gaze == false && !ed.config.hands));
+    click_editor(ed, s, find(UiItem::Kind::Reset, 300));
+    CHECK(!ed.config.gaze);
+    for (int k = 0; k < 20; ++k) click_editor(ed, s, find(UiItem::Kind::Plus, 302));
+    CHECK((ed.config.gaze_size == kMaxResponseSize && ed.config.hand_size == 1 && !ed.hand_area));
+    click_editor(ed, s, find(UiItem::Kind::Minus, 303));
+    CHECK(ed.config.hand_size == 1);
+    click_editor(ed, s, find(UiItem::Kind::Reset, 302));
+    CHECK(ed.config.gaze_size == 1);
+    ed.gaze_only_selected = true; // off by default now
+    items = editor_page(ed, s, -1);
+    CHECK(find(UiItem::Kind::Value, 300).text == "off");
+    click_editor(ed, s, find(UiItem::Kind::Plus, 300));
+    CHECK(ed.config.gaze == true);
+    click_editor(ed, s, find(UiItem::Kind::Reset, 300));
+    CHECK(!ed.config.gaze);
+    ed.gaze_only_selected = false;
 
     // Inputs page: cycle push through the choices, type a command, reset.
     ed.page = 0;
@@ -238,12 +265,13 @@ TEST_CASE("control list: filters, search, scrolling and row buttons" *
     items = control_list_page(cp, list, "");
     CHECK(count(ListAction::Reset) == 1);
     const auto ign = std::find_if(items.begin(), items.end(), [&](const UiItem& it) {
-        return it.group == static_cast<int>(ListAction::Ignore) && it.row == wiper;
+        return it.group == static_cast<int>(ListAction::Gaze) && it.row == wiper;
     });
     REQUIRE(ign != items.end());
-    CHECK(ign->text == "ignored");
+    CHECK(ign->text == "gaze off");
     ListClick r = click_list(list, cp, *ign);
-    CHECK(r.action == ListAction::Ignore);
+    CHECK(r.action == ListAction::Gaze);
+    CHECK(r.on);
     CHECK(r.control == wiper);
     ProfileEntry e = control_entry(cp, wiper);
     CHECK(e.config.ignore);
@@ -251,8 +279,26 @@ TEST_CASE("control list: filters, search, scrolling and row buttons" *
     list.search.clear();
     list.filter = ListFilter::Customized;
     CHECK(list_controls(cp, list) == std::vector<int>{wiper});
-    list.filter = ListFilter::Ignored;
+    list.filter = ListFilter::Off;
     CHECK(list_controls(cp, list).size() == 1);
+    list.filter = ListFilter::GazeOn;
+    CHECK(list_controls(cp, list).size() == all.size() - 1);
+    // Only selected controls: the filter shows the selection.
+    cp.gaze_only_selected = true;
+    CHECK(list_controls(cp, list).empty());
+    cp.controls[static_cast<std::size_t>(wiper)].config = {};
+    cp.controls[static_cast<std::size_t>(wiper)].config.gaze = true;
+    CHECK(list_controls(cp, list) == std::vector<int>{wiper});
+    items = control_list_page(cp, list, "");
+    const auto mode = std::find_if(items.begin(), items.end(), [](const UiItem& it) {
+        return it.kind == UiItem::Kind::Run && it.group == static_cast<int>(ListAction::GazeMode);
+    });
+    REQUIRE(mode != items.end());
+    CHECK(mode->text == "gaze: only selected controls");
+    r = click_list(list, cp, *mode);
+    CHECK((r.action == ListAction::GazeMode && !r.on));
+    cp.gaze_only_selected = false;
+    cp.controls[static_cast<std::size_t>(wiper)].config = {};
 
     // Scrolling stays within the list; layout fits and doesn't overlap.
     list.filter = ListFilter::All;
@@ -282,34 +328,40 @@ TEST_CASE("control list: filters, search, scrolling and row buttons" *
     CHECK(list.scroll == 0);
 }
 
-TEST_CASE("control list: ignore all / activate all act on the shown controls" *
+TEST_CASE("control list: gaze and hands of all shown controls" *
           doctest::skip(!std::filesystem::exists(VRKNOB_XP12_FILES_DIR "/B737-800X/b738_4k.acf"))) {
     AircraftModel model;
     REQUIRE_FALSE(load_aircraft(VRKNOB_XP12_FILES_DIR "/B737-800X/b738_4k.acf", model));
     const Settings s;
     Cockpit cp = build_cockpit(model, zero_value, s);
     ControlList list;
-    auto button = [&](ListAction a) {
+    auto button = [&](ListAction a, int row = -1) {
         const auto items = control_list_page(cp, list, "");
         return *std::find_if(items.begin(), items.end(), [&](const UiItem& it) {
-            return it.kind == UiItem::Kind::Run && it.group == static_cast<int>(a);
+            return it.kind == UiItem::Kind::Run && it.group == static_cast<int>(a) && (row < 0 || it.row == row);
         });
     };
-    // A search showing 2 controls: one click, both change.
+    auto apply = [&](const ListClick& r, TargetedBy by) {
+        std::vector<ProfileEntry> entries;
+        for (int c : r.controls) {
+            ProfileEntry e = control_entry(cp, c);
+            set_responds(e.config, cp.gaze_only_selected, by, r.on);
+            cp.controls[static_cast<std::size_t>(c)].config = e.config;
+            entries.push_back(e);
+        }
+        return entries;
+    };
+    // A search showing 2 controls: one click, both change; the next click switches them on again.
     list.search = "wiper";
-    ListClick r = click_list(list, cp, button(ListAction::IgnoreAll));
-    CHECK(r.action == ListAction::IgnoreAll);
+    CHECK(button(ListAction::GazeAll).text == "gaze 2/2");
+    ListClick r = click_list(list, cp, button(ListAction::GazeAll));
+    CHECK((r.action == ListAction::GazeAll && !r.on));
     REQUIRE(r.controls.size() == 2);
-    std::vector<ProfileEntry> entries;
-    for (int c : r.controls) {
-        ProfileEntry e = control_entry(cp, c);
-        e.config.ignore = true;
-        cp.controls[static_cast<std::size_t>(c)].config = e.config;
-        entries.push_back(e);
-    }
-    // Already ignored controls are not reported again.
-    CHECK(click_list(list, cp, button(ListAction::IgnoreAll)).controls.empty());
-    CHECK(click_list(list, cp, button(ListAction::ActivateAll)).controls.size() == 2);
+    const auto entries = apply(r, TargetedBy::Gaze);
+    CHECK(button(ListAction::GazeAll).text == "gaze 0/2");
+    CHECK(button(ListAction::HandsAll).text == "hands 2/2");
+    r = click_list(list, cp, button(ListAction::GazeAll));
+    CHECK((r.on && r.controls.size() == 2));
 
     // Batch save: one pass, both entries written.
     const std::string text = upsert_profile_entries("", entries, "about");
@@ -318,19 +370,38 @@ TEST_CASE("control list: ignore all / activate all act on the shown controls" *
     REQUIRE(parse_profile(text, p, w));
     CHECK(p.entries.size() == 2);
 
-    // Many controls: the first click arms (button text asks), the second one acts.
+    // Many controls: the first click arms (button text says what happens), the second one acts.
     list.search.clear();
-    r = click_list(list, cp, button(ListAction::IgnoreAll));
+    r = click_list(list, cp, button(ListAction::GazeAll));
     CHECK(r.action == ListAction::None);
-    CHECK(list.armed == static_cast<int>(ListAction::IgnoreAll));
-    CHECK(button(ListAction::IgnoreAll).text.starts_with("sure?"));
-    r = click_list(list, cp, button(ListAction::IgnoreAll));
-    CHECK(r.action == ListAction::IgnoreAll);
-    CHECK(r.controls.size() == cp.controls.size() - 2);
+    CHECK(list.armed == static_cast<int>(ListAction::GazeAll));
+    CHECK(button(ListAction::GazeAll).text == "all on? 2"); // some are off: all on first
+    r = click_list(list, cp, button(ListAction::GazeAll));
+    CHECK((r.action == ListAction::GazeAll && r.on && r.controls.size() == 2));
+    apply(r, TargetedBy::Gaze);
+    click_list(list, cp, button(ListAction::GazeAll));
+    r = click_list(list, cp, button(ListAction::GazeAll));
+    CHECK((!r.on && r.controls.size() == cp.controls.size()));
+
     // Any other click disarms.
-    click_list(list, cp, button(ListAction::ActivateAll));
+    click_list(list, cp, button(ListAction::HandsAll));
+    CHECK(list.armed != 0);
     click_list(list, cp, button(ListAction::Down));
     CHECK(list.armed == 0);
+
+    // "Only selected": a whole group is selected with one button.
+    cp.gaze_only_selected = true;
+    list.filter = ListFilter::Groups;
+    list.scroll = 0;
+    REQUIRE_FALSE(cp.groups.empty());
+    int g = -1;
+    for (const ListRow& row : list_rows(cp, list))
+        if (g < 0 && cp.groups[static_cast<std::size_t>(row.group)].controls.size() <= 20) g = row.group;
+    REQUIRE(g >= 0);
+    UiItem it{UiItem::Kind::Run, {}, "", g};
+    it.group = static_cast<int>(ListAction::GroupGazeAll);
+    r = click_list(list, cp, it);
+    CHECK((r.on && r.group == g && r.controls.size() == cp.groups[static_cast<std::size_t>(g)].controls.size()));
 }
 
 TEST_CASE("added controls: profile, gaze target, bindings, editor (C172)" *

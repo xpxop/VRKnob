@@ -151,7 +151,7 @@ int dump_controls(const AircraftModel& model, const double* gaze, const Profile*
         const auto t1 = std::chrono::steady_clock::now();
         for (std::size_t i = 0; i < cp.controls.size(); ++i) {
             const Control& c = cp.controls[i];
-            if (!c.visible || c.config.ignore) continue;
+            if (!c.visible || !responds(c.config, cp.gaze_only_selected, TargetedBy::Gaze)) continue;
             ++visible;
             r.reset();
             const GazeResult g = r.resolve({cp.pilot_eye, normalize(c.bounds.center - cp.pilot_eye)});
@@ -237,6 +237,12 @@ int dump_controls(const AircraftModel& model, const double* gaze, const Profile*
         const Control& c = cp.controls[i];
         std::string cfg;
         if (c.config.ignore) cfg += " IGNORED";
+        else {
+            if (!responds(c.config, cp.gaze_only_selected, TargetedBy::Gaze)) cfg += " GAZE-OFF";
+            if (!responds(c.config, cp.gaze_only_selected, TargetedBy::Hands)) cfg += " HANDS-OFF";
+        }
+        if (c.config.gaze_size > 1) cfg += std::format(" gaze_size={:g}", c.config.gaze_size);
+        if (c.config.hand_size > 1) cfg += std::format(" hand_size={:g}", c.config.hand_size);
         if (!c.visible) cfg += " HIDDEN";
         for (const auto& part : c.parts)
             if (part.dynamic()) {

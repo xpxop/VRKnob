@@ -11,7 +11,7 @@ namespace vrknob {
 
 namespace {
 
-constexpr int kOptionBase = 100, kEncoderBase = 200;
+constexpr int kOptionBase = 100, kEncoderBase = 200, kTargetBase = 300;
 
 // Layout (window coordinates, y down).
 constexpr int kTabTop = 6, kTabBottom = 34, kHeaderTop = 38, kRowsTop = 64, kRowH = 26, kMaxRows = 9;
@@ -84,7 +84,7 @@ struct OptionRow {
     const char* help;
 };
 constexpr OptionRow kOptions[] = {
-    {kOptionBase + 0, "Ignore", "Not a gaze target (e.g. a large hotspot that steals the gaze)."},
+    {kOptionBase + 0, "Ignore", "Off for the gaze and the hands (e.g. a large hotspot that steals the gaze)."},
     {kOptionBase + 1, "Invert", "Swap the turn directions (cw <-> ccw, cw2 <-> ccw2)."},
     {kOptionBase + 2, "Swap channels", "cw/ccw act as cw2/ccw2 and vice versa (e.g. heading on cw)."},
     {kOptionBase + 3, "Step (cw/ccw)", "Per click: dataref amount for value knobs, repeats for command knobs."},
@@ -114,6 +114,29 @@ std::string option_value(const ControlEditor& e, const Settings& g, int id) {
                                       : "global (" + num(g.axis_turn.max_rate_hz) + ")";
     default: return {};
     }
+}
+
+constexpr OptionRow kTargetRows[] = {
+    {kTargetBase + 0, "Gaze", "Responds to the gaze (head or eyes). Off: the gaze goes through it."},
+    {kTargetBase + 1, "Hands", "Responds to the VR controllers. Off: they point through it."},
+    {kTargetBase + 2, "Gaze size", "Larger response area for the gaze (x control size); the dashed ring shows it."},
+    {kTargetBase + 3, "Hand size", "Larger response area for the controllers; the dashed ring shows it."},
+};
+
+std::string target_value(const ControlEditor& e, int row) {
+    const ControlConfig& c = e.config;
+    switch (row) {
+    case 0: return responds(c, e.gaze_only_selected, TargetedBy::Gaze) ? "on" : "off";
+    case 1: return responds(c, e.gaze_only_selected, TargetedBy::Hands) ? "on" : "off";
+    case 2: return num(c.gaze_size) + " x";
+    default: return num(c.hand_size) + " x";
+    }
+}
+bool target_changed(const ControlConfig& c, int row) {
+    return row == 0   ? c.ignore || c.gaze.has_value()
+           : row == 1 ? c.ignore || c.hands.has_value()
+           : row == 2 ? c.gaze_size > 1
+                      : c.hand_size > 1;
 }
 
 bool option_is_bool(int id) { return id <= kOptionBase + 2; }
@@ -150,6 +173,7 @@ ControlEditor open_editor(const Cockpit& cockpit, const AircraftModel& model, in
     e.config = key.config;
     e.original = e.config;
     e.add = c.added;
+    e.gaze_only_selected = cockpit.gaze_only_selected;
 
     // Everything the model offers for this control.
     std::vector<InputBinding> offered;
@@ -237,7 +261,7 @@ void set_slot_command(ControlEditor& e, int slot, const std::string& command) {
 }
 
 const std::vector<std::string>& editor_pages() {
-    static const std::vector<std::string> p{"Inputs", "Options", "Encoder"};
+    static const std::vector<std::string> p{"Inputs", "Options", "Encoder", "Targeting"};
     return p;
 }
 
@@ -308,6 +332,10 @@ std::vector<UiItem> editor_page(const ControlEditor& e, const Settings& g, int h
             row(o.id, o.label, kOptionLabelR, v, o.id == kOptionBase + 7 ? e.config.group.has_value() : changed,
                 (o.id >= kOptionBase + 5 && o.id != kOptionBase + 6) || option_is_bool(o.id), o.help);
         }
+    } else if (page == kTargetingPage) {
+        for (const auto& o : kTargetRows)
+            row(o.id, o.label, kOptionLabelR, target_value(e, o.id - kTargetBase),
+                target_changed(e.config, o.id - kTargetBase), o.id < kTargetBase + 2, o.help);
     } else {
         for (std::size_t i = 0; i < std::size(kEncoderFields); ++i) {
             const auto& f = kEncoderFields[i];
@@ -429,6 +457,19 @@ EditorClick click_editor(ControlEditor& e, const Settings& g, const UiItem& item
             const double next = std::round((base + dir * r->step) / r->step) * r->step;
             v = std::clamp(next, r->min, r->max);
         }
+    } else if (id >= kTargetBase && id < kTargetBase + static_cast<int>(std::size(kTargetRows))) {
+        const int k = id - kTargetBase;
+        e.hand_area = k == 1 || k == 3;
+        if (k < 2) {
+            const TargetedBy by = k == 0 ? TargetedBy::Gaze : TargetedBy::Hands;
+            const bool on = responds(c, e.gaze_only_selected, by);
+            const bool standard = responds(ControlConfig{}, e.gaze_only_selected, by);
+            set_responds(c, e.gaze_only_selected, by, reset ? standard : !on);
+            if (reset && !c.ignore) (k == 0 ? c.gaze : c.hands).reset();
+        } else {
+            double& v = k == 2 ? c.gaze_size : c.hand_size;
+            v = reset ? 1.0 : std::clamp(v + dir * 0.5, 1.0, kMaxResponseSize);
+        }
     } else {
         return res;
     }
@@ -443,9 +484,10 @@ EditorClick click_editor(ControlEditor& e, const Settings& g, const UiItem& item
 // --- Control list
 
 namespace {
-constexpr int kListTabTop = 6, kListTabBottom = 34, kSearchTop = 38, kListRowsTop = 64, kListRowH = 24;
+constexpr int kListTabTop = 6, kListTabBottom = 34, kSearchTop = 38, kModeTop = 64, kListRowsTop = 90, kListRowH = 24;
 constexpr int kListButtonsTop = kListRowsTop + kListRows * kListRowH + 6;
-constexpr int kRowResetL = 10, kRowResetR = 70, kEditL = 74, kEditR = 124, kIgnoreL = 128, kIgnoreR = 204, kNameL = 210;
+constexpr int kRowResetL = 10, kRowResetR = 70, kEditL = 74, kEditR = 124, kGazeL = 128, kGazeR = 188, kHandsL = 192, kHandsR = 256,
+              kNameL = 262;
 
 char lc(char ch) { return static_cast<char>(std::tolower(static_cast<unsigned char>(ch))); }
 std::string lower(std::string s) {
@@ -465,6 +507,12 @@ bool icontains(std::string_view hay, std::string_view needle) {
                        [](char x, char y) { return lc(x) == y; }) != hay.end();
 }
 bool customized(const Control& c) { return !config_is_default(c.config); }
+bool responds(const Cockpit& cp, int control, TargetedBy by) {
+    return vrknob::responds(cp.controls[static_cast<std::size_t>(control)].config, cp.gaze_only_selected, by);
+}
+int count_on(const Cockpit& cp, const std::vector<int>& controls, TargetedBy by) {
+    return static_cast<int>(std::count_if(controls.begin(), controls.end(), [&](int c) { return responds(cp, c, by); }));
+}
 } // namespace
 
 int list_window_height() { return kListButtonsTop + 30; }
@@ -478,7 +526,10 @@ std::vector<int> list_controls(const Cockpit& cockpit, const ControlList& list) 
         const Control& c = cockpit.controls[i];
         if (list.filter == ListFilter::Visible && !c.visible) continue;
         if (list.filter == ListFilter::Customized && !customized(c)) continue;
-        if (list.filter == ListFilter::Ignored && !c.config.ignore) continue;
+        const int ci = static_cast<int>(i);
+        const bool gaze = responds(cockpit, ci, TargetedBy::Gaze);
+        if (list.filter == ListFilter::Off && (gaze || responds(cockpit, ci, TargetedBy::Hands))) continue;
+        if (list.filter == ListFilter::GazeOn && !gaze) continue;
         if (!icontains(c.label, needle)) continue;
         out.push_back(static_cast<int>(i));
     }
@@ -501,19 +552,19 @@ std::vector<int> group_members(const Cockpit& cp, const ControlList& list, std::
 } // namespace
 
 namespace {
-/// The rows and the number of controls they stand for (collapsed groups included).
-std::vector<ListRow> rows_and_total(const Cockpit& cockpit, const ControlList& list, int& total) {
+/// The rows and the controls they stand for (collapsed groups included).
+std::vector<ListRow> rows_and_controls(const Cockpit& cockpit, const ControlList& list, std::vector<int>& all) {
     std::vector<ListRow> rows;
-    total = 0;
+    all.clear();
     if (list.filter != ListFilter::Groups) {
-        for (int c : list_controls(cockpit, list)) rows.push_back({-1, c});
-        total = static_cast<int>(rows.size());
+        all = list_controls(cockpit, list);
+        for (int c : all) rows.push_back({-1, c});
         return rows;
     }
     for (std::size_t g = 0; g < cockpit.groups.size(); ++g) {
         const auto members = group_members(cockpit, list, g);
         if (members.empty()) continue;
-        total += static_cast<int>(members.size());
+        all.insert(all.end(), members.begin(), members.end());
         rows.push_back({static_cast<int>(g), -1});
         if (!list.search.empty() || list.expanded.contains(group_key(cockpit.groups[g])))
             for (int c : members) rows.push_back({static_cast<int>(g), c});
@@ -523,8 +574,8 @@ std::vector<ListRow> rows_and_total(const Cockpit& cockpit, const ControlList& l
 } // namespace
 
 std::vector<ListRow> list_rows(const Cockpit& cockpit, const ControlList& list) {
-    int total = 0;
-    return rows_and_total(cockpit, list, total);
+    std::vector<int> all;
+    return rows_and_controls(cockpit, list, all);
 }
 
 void scroll_list(ControlList& list, const Cockpit& cockpit, int rows) {
@@ -534,8 +585,8 @@ void scroll_list(ControlList& list, const Cockpit& cockpit, int rows) {
 
 std::vector<UiItem> control_list_page(const Cockpit& cockpit, const ControlList& list, const std::string& search_text) {
     std::vector<UiItem> items;
-    static const char* filters[] = {"All", "Visible", "Customized", "Ignored", "Groups"};
-    constexpr int kTabs = 5;
+    static const char* filters[] = {"All", "Visible", "Customized", "Off", "Groups", "Gaze on"};
+    constexpr int kTabs = 6;
     const int tab_w = (kListWidth - 20) / kTabs;
     for (int f = 0; f < kTabs; ++f) {
         UiItem t;
@@ -546,13 +597,17 @@ std::vector<UiItem> control_list_page(const Cockpit& cockpit, const ControlList&
         t.active = static_cast<int>(list.filter) == f;
         items.push_back(std::move(t));
     }
-    int total = 0;
-    const auto rows = rows_and_total(cockpit, list, total);
+    std::vector<int> all;
+    const auto rows = rows_and_controls(cockpit, list, all);
+    const int total = static_cast<int>(all.size());
     const int n = static_cast<int>(rows.size());
     const int first = std::clamp(list.scroll, 0, std::max(0, n - kListRows));
-    auto armed_text = [&](ListAction a, int group, int count, const char* text) {
-        return list.armed == static_cast<int>(a) && list.armed_group == group ? std::format("sure? {}", count)
-                                                                                : std::string(text);
+    // "gaze 3/12": how many respond; armed: what the second click does.
+    auto all_text = [&](ListAction a, int group, const std::vector<int>& controls, TargetedBy by) {
+        const int on = count_on(cockpit, controls, by), count = static_cast<int>(controls.size());
+        if (list.armed == static_cast<int>(a) && list.armed_group == group)
+            return std::format("{}? {}", on == count ? "all off" : "all on", on == count ? count : count - on);
+        return std::format("{} {}/{}", by == TargetedBy::Gaze ? "gaze" : "hands", on, count);
     };
     auto top_button = [&](int l, int r, ListAction a, std::string text) {
         UiItem it{UiItem::Kind::Run, {l, kSearchTop, r, kSearchTop + 22}, std::move(text)};
@@ -560,8 +615,8 @@ std::vector<UiItem> control_list_page(const Cockpit& cockpit, const ControlList&
         it.active = list.armed == static_cast<int>(a) && list.armed_group < 0;
         items.push_back(std::move(it));
     };
-    top_button(286, 396, ListAction::IgnoreAll, armed_text(ListAction::IgnoreAll, -1, total, "ignore all"));
-    top_button(400, 510, ListAction::ActivateAll, armed_text(ListAction::ActivateAll, -1, total, "activate all"));
+    top_button(286, 396, ListAction::GazeAll, all_text(ListAction::GazeAll, -1, all, TargetedBy::Gaze));
+    top_button(400, 510, ListAction::HandsAll, all_text(ListAction::HandsAll, -1, all, TargetedBy::Hands));
     top_button(514, kListWidth - 10, ListAction::Search, "search");
     const std::string what = list.filter == ListFilter::Groups ? std::format("{} lines, {} controls", n, total)
                                                                : std::format("{}-{} of {}", n ? first + 1 : 0,
@@ -569,6 +624,21 @@ std::vector<UiItem> control_list_page(const Cockpit& cockpit, const ControlList&
     items.push_back({UiItem::Kind::Label,
                      {10, kSearchTop, 282, kSearchTop + 22},
                      what + (search_text.empty() ? std::string() : "  " + search_text)});
+    // Gaze mode of this aircraft.
+    const bool only = cockpit.gaze_only_selected;
+    const auto selected = std::count_if(cockpit.controls.begin(), cockpit.controls.end(), [&](const Control& c) {
+        return vrknob::responds(c.config, only, TargetedBy::Gaze);
+    });
+    items.push_back({UiItem::Kind::Label,
+                     {10, kModeTop, 396, kModeTop + 22},
+                     !only          ? "The gaze picks every control, except those switched off"
+                     : selected > 0 ? std::format("The gaze picks only the selected controls ({})", selected)
+                                    : std::string("No control selected yet: switch \"gaze\" on below")});
+    UiItem mode{UiItem::Kind::Run, {400, kModeTop, kListWidth - 10, kModeTop + 22},
+                only ? "gaze: only selected controls" : "gaze: all controls"};
+    mode.group = static_cast<int>(ListAction::GazeMode);
+    mode.active = only;
+    items.push_back(std::move(mode));
     int y = kListRowsTop;
     for (int k = first; k < std::min(n, first + kListRows); ++k) {
         const ListRow& row = rows[static_cast<std::size_t>(k)];
@@ -582,34 +652,34 @@ std::vector<UiItem> control_list_page(const Cockpit& cockpit, const ControlList&
         if (row.control < 0) { // group header
             const auto& g = cockpit.groups[static_cast<std::size_t>(row.group)];
             const auto members = group_members(cockpit, list, static_cast<std::size_t>(row.group));
-            const auto ignored = std::count_if(members.begin(), members.end(), [&](int c) {
-                return cockpit.controls[static_cast<std::size_t>(c)].config.ignore;
-            });
             const bool open = !list.search.empty() || list.expanded.contains(group_key(g));
             button(kRowResetL, kRowResetR, ListAction::GroupToggle, open ? "close" : "open", row.group);
             UiItem title{UiItem::Kind::Text, {kEditL, y, 402, b},
-                         fit(g.title(), 46) + std::format(" ({}{})", members.size(),
-                                                           ignored ? std::format(", {} ign.", ignored) : std::string()),
+                         fit(g.title(), 46) + std::format(" ({})", members.size()),
                          -1};
             title.active = true;
             items.push_back(std::move(title));
-            const int cnt = static_cast<int>(members.size());
             button(406, 470, ListAction::GroupRename, "rename", row.group);
-            const bool ai = list.armed == static_cast<int>(ListAction::GroupIgnoreAll) && list.armed_group == row.group;
-            const bool aa = list.armed == static_cast<int>(ListAction::GroupActivateAll) && list.armed_group == row.group;
-            button(474, 550, ListAction::GroupIgnoreAll, armed_text(ListAction::GroupIgnoreAll, row.group, cnt, "ignore all"),
-                   row.group, ai);
-            button(554, kListWidth - 10, ListAction::GroupActivateAll,
-                   armed_text(ListAction::GroupActivateAll, row.group, cnt, "activate all"), row.group, aa);
+            const auto armed = [&](ListAction a) {
+                return list.armed == static_cast<int>(a) && list.armed_group == row.group;
+            };
+            button(474, 550, ListAction::GroupGazeAll,
+                   all_text(ListAction::GroupGazeAll, row.group, members, TargetedBy::Gaze), row.group,
+                   armed(ListAction::GroupGazeAll));
+            button(554, kListWidth - 10, ListAction::GroupHandsAll,
+                   all_text(ListAction::GroupHandsAll, row.group, members, TargetedBy::Hands), row.group,
+                   armed(ListAction::GroupHandsAll));
         } else {
             const int ci = row.control;
             const Control& c = cockpit.controls[static_cast<std::size_t>(ci)];
             if (customized(c)) button(kRowResetL, kRowResetR, ListAction::Reset, "reset", ci);
             button(kEditL, kEditR, ListAction::Edit, "edit", ci);
-            button(kIgnoreL, kIgnoreR, ListAction::Ignore, c.config.ignore ? "ignored" : "active", ci);
+            const bool gaze = responds(cockpit, ci, TargetedBy::Gaze), hands = responds(cockpit, ci, TargetedBy::Hands);
+            button(kGazeL, kGazeR, ListAction::Gaze, gaze ? "gaze on" : "gaze off", ci, gaze);
+            button(kHandsL, kHandsR, ListAction::Hands, hands ? "hands on" : "hands off", ci, hands);
             const bool indent = row.group >= 0;
             UiItem name{UiItem::Kind::Text, {kNameL, y, kListWidth - 10, b},
-                        (indent ? "    " : "") + fit(c.label, indent ? 58 : 62) + (c.visible ? "" : "  (hidden)"), ci};
+                        (indent ? "    " : "") + fit(c.label, indent ? 48 : 52) + (c.visible ? "" : "  (hidden)"), ci};
             name.active = customized(c);
             items.push_back(std::move(name));
         }
@@ -641,10 +711,12 @@ ListClick click_list(ControlList& list, const Cockpit& cockpit, const UiItem& it
         return res;
     }
     if (item.kind != UiItem::Kind::Run) return res;
-    // Ignore / activate a set of controls; more than kListConfirmAbove need a second click.
+    // Switch a set of controls: on, or off if all are on; more than kListConfirmAbove need a second click.
     auto set_all = [&](const std::vector<int>& controls, int group) {
-        const bool ignore = item.group == static_cast<int>(ListAction::IgnoreAll) ||
-                            item.group == static_cast<int>(ListAction::GroupIgnoreAll);
+        const TargetedBy by = item.group == static_cast<int>(ListAction::GazeAll) ||
+                                      item.group == static_cast<int>(ListAction::GroupGazeAll)
+                                  ? TargetedBy::Gaze
+                                  : TargetedBy::Hands;
         if (static_cast<int>(controls.size()) > kListConfirmAbove && (armed != item.group || armed_group != group)) {
             list.armed = item.group;
             list.armed_group = group;
@@ -652,8 +724,9 @@ ListClick click_list(ControlList& list, const Cockpit& cockpit, const UiItem& it
         }
         res.action = static_cast<ListAction>(item.group);
         res.group = group;
+        res.on = count_on(cockpit, controls, by) < static_cast<int>(controls.size());
         for (int c : controls)
-            if (cockpit.controls[static_cast<std::size_t>(c)].config.ignore != ignore) res.controls.push_back(c);
+            if (responds(cockpit, c, by) != res.on) res.controls.push_back(c);
     };
     const bool valid_group = item.row >= 0 && static_cast<std::size_t>(item.row) < cockpit.groups.size();
     switch (static_cast<ListAction>(item.group)) {
@@ -662,10 +735,19 @@ ListClick click_list(ControlList& list, const Cockpit& cockpit, const UiItem& it
     case ListAction::Down: scroll_list(list, cockpit, 1); break;
     case ListAction::PageDown: scroll_list(list, cockpit, kListRows); break;
     case ListAction::Search: res.action = ListAction::Search; break;
-    case ListAction::IgnoreAll:
-    case ListAction::ActivateAll: set_all(list_controls(cockpit, list), -1); break;
-    case ListAction::GroupIgnoreAll:
-    case ListAction::GroupActivateAll:
+    case ListAction::GazeAll:
+    case ListAction::HandsAll: {
+        std::vector<int> all;
+        rows_and_controls(cockpit, list, all);
+        set_all(all, -1);
+        break;
+    }
+    case ListAction::GazeMode:
+        res.action = ListAction::GazeMode;
+        res.on = !cockpit.gaze_only_selected;
+        break;
+    case ListAction::GroupGazeAll:
+    case ListAction::GroupHandsAll:
         if (valid_group) set_all(group_members(cockpit, list, static_cast<std::size_t>(item.row)), item.row);
         break;
     case ListAction::GroupToggle:
@@ -683,9 +765,14 @@ ListClick click_list(ControlList& list, const Cockpit& cockpit, const UiItem& it
         }
         break;
     case ListAction::Close: res.action = ListAction::Close; break;
+    case ListAction::Gaze:
+    case ListAction::Hands:
+        if (item.row < 0 || static_cast<std::size_t>(item.row) >= cockpit.controls.size()) break;
+        res.on = !responds(cockpit, item.row,
+                           item.group == static_cast<int>(ListAction::Gaze) ? TargetedBy::Gaze : TargetedBy::Hands);
+        [[fallthrough]];
     case ListAction::Edit:
     case ListAction::Reset:
-    case ListAction::Ignore:
         res.action = static_cast<ListAction>(item.group);
         res.control = item.row;
         break;

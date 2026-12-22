@@ -272,6 +272,10 @@ ojson entry_json(const ProfileEntry& e) {
     if (!e.object.empty()) j["object"] = e.object;
     const ControlConfig& c = e.config;
     if (c.ignore) j["ignore"] = true;
+    if (c.gaze) j["gaze"] = *c.gaze;
+    if (c.hands) j["hands"] = *c.hands;
+    if (c.gaze_size > 1) j["gaze_size"] = c.gaze_size;
+    if (c.hand_size > 1) j["hand_size"] = c.hand_size;
     if (c.invert) j["invert"] = true;
     if (c.swap) j["swap"] = true;
     if (c.step > 0) j["step"] = c.step;
@@ -299,6 +303,27 @@ bool same_key(const ojson& j, const std::string& label, const std::string& match
 }
 
 } // namespace
+
+bool responds(const ControlConfig& c, bool only_selected, TargetedBy by) {
+    if (c.ignore) return false;
+    return by == TargetedBy::Gaze ? c.gaze.value_or(!only_selected) : c.hands.value_or(true);
+}
+
+void set_responds(ControlConfig& c, bool only_selected, TargetedBy by, bool on) {
+    if (responds(c, only_selected, by) == on) return;
+    if (c.ignore) {
+        c.ignore = false;
+        c.gaze = c.hands = false;
+    }
+    auto& field = by == TargetedBy::Gaze ? c.gaze : c.hands;
+    field.reset();
+    if (responds(c, only_selected, by) != on) field = on;
+    if (c.gaze == false && c.hands == false) {
+        c.gaze.reset();
+        c.hands.reset();
+        c.ignore = true;
+    }
+}
 
 bool parse_binding_text(std::string_view text, InputBinding& out, std::string& error) {
     const json j = json::parse(text, nullptr, false, true);
@@ -335,6 +360,7 @@ bool same_binding(const InputBinding& a, const InputBinding& b) {
 bool config_is_default(const ControlConfig& c) {
     // Same fields as entry_json(), without building JSON (the control list checks every control
     // each frame).
+    if (c.gaze || c.hands || c.gaze_size > 1 || c.hand_size > 1) return false;
     if (c.ignore || c.invert || c.swap || c.step > 0 || c.step2 > 0 || c.detent_steps || c.group) return false;
     for (const auto* o : {&c.axis_max_rate_hz, &c.bounce_max_s, &c.bounce_ratio, &c.reverse_window_s,
                           &c.accel_cutoff1_hz, &c.accel_cutoff2_hz, &c.accel_rate1_hz, &c.accel_rate2_hz,
@@ -398,6 +424,18 @@ std::string set_group_name(std::string_view text, const std::string& auto_title,
     return root.dump(2) + "\n";
 }
 
+std::string set_gaze_only_selected(std::string_view text, bool on, const std::string& about) {
+    ojson root = ojson::parse(text, nullptr, false, true);
+    if (root.is_discarded() || !root.is_object()) {
+        root = ojson::object();
+        root["_about"] = about;
+        root["version"] = 1;
+    }
+    if (on) root["gaze_only_selected"] = true;
+    else root.erase("gaze_only_selected");
+    return root.dump(2) + "\n";
+}
+
 std::optional<std::string> remove_profile_entry(std::string_view text, const std::string& label,
                                                 const std::string& match, const std::string& object) {
     ojson root = ojson::parse(text, nullptr, false, true);
@@ -444,6 +482,10 @@ bool parse_profile(std::string_view text, Profile& out, std::vector<std::string>
                 }
             out.aircraft = id;
         }
+    }
+    if (root.contains("gaze_only_selected")) {
+        if (root["gaze_only_selected"].is_boolean()) out.gaze_only_selected = root["gaze_only_selected"].get<bool>();
+        else warnings.emplace_back("\"gaze_only_selected\" must be true or false");
     }
     if (root.contains("group_names")) {
         if (!root["group_names"].is_object()) warnings.emplace_back("\"group_names\" must be an object");
@@ -514,6 +556,13 @@ bool parse_profile(std::string_view text, Profile& out, std::vector<std::string>
             } else if (key == "group") {
                 if (!v.is_string()) err = "must be a string";
                 else e.config.group = v.get<std::string>();
+            } else if (key == "gaze" || key == "hands") {
+                if (!v.is_boolean()) err = "must be true or false";
+                else (key == "gaze" ? e.config.gaze : e.config.hands) = v.get<bool>();
+            } else if (key == "gaze_size" || key == "hand_size") {
+                if (!v.is_number() || v.get<double>() < 1 || v.get<double>() > kMaxResponseSize)
+                    err = std::format("must be a number from 1 to {:g}", kMaxResponseSize);
+                else (key == "gaze_size" ? e.config.gaze_size : e.config.hand_size) = v.get<double>();
             } else if (key == "detent_steps") {
                 if (!v.is_boolean()) err = "must be true or false";
                 else e.config.detent_steps = v.get<bool>();

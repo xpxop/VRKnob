@@ -129,7 +129,8 @@ void TriangleBvh::build(std::uint32_t node, std::uint32_t first, std::uint32_t c
     build(left + 1, first + half, count - half, centroids);
 }
 
-std::optional<RayHit> TriangleBvh::raycast(const Ray& ray, double max_t) const {
+std::optional<RayHit> TriangleBvh::raycast(const Ray& ray, double max_t,
+                                           const std::function<bool(std::uint32_t)>& accept) const {
     if (nodes_.empty()) return std::nullopt;
     const Vec3 inv{1.0 / ray.dir.x, 1.0 / ray.dir.y, 1.0 / ray.dir.z};
     std::optional<RayHit> best;
@@ -145,7 +146,7 @@ std::optional<RayHit> TriangleBvh::raycast(const Ray& ray, double max_t) const {
         if (n.count > 0) {
             for (std::uint32_t i = n.first; i < n.first + n.count; ++i) {
                 const auto t = intersect(ray, tris_[i]);
-                if (t && *t < best_t) {
+                if (t && *t < best_t && (!accept || accept(ids_[i]))) {
                     best_t = *t;
                     best = RayHit{*t, ids_[i], static_cast<std::uint32_t>(i)};
                 }

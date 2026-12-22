@@ -8,6 +8,7 @@
 #include "vrknob/math.h"
 
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <optional>
 #include <vector>
@@ -31,9 +32,11 @@ public:
     /// `ids` must be empty (payload = triangle index) or have one entry per triangle.
     explicit TriangleBvh(std::vector<Triangle> tris, std::vector<std::uint32_t> ids = {});
 
-    /// Nearest hit closer than `max_t`.
+    /// Nearest hit closer than `max_t`. With `accept`, triangles whose payload it refuses are
+    /// transparent.
     [[nodiscard]] std::optional<RayHit>
-    raycast(const Ray& ray, double max_t = std::numeric_limits<double>::infinity()) const;
+    raycast(const Ray& ray, double max_t = std::numeric_limits<double>::infinity(),
+            const std::function<bool(std::uint32_t)>& accept = {}) const;
 
     [[nodiscard]] std::size_t size() const { return tris_.size(); }
     [[nodiscard]] bool empty() const { return tris_.empty(); }

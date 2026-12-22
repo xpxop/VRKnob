@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+**Choose what responds to the gaze and to the hands, with larger response areas.**
+
+- **Gaze and hands on/off per control** (control list and the control editor's new **Targeting** page),
+  also for whole groups. A control that is off is transparent: you aim through it.
+- **Only selected controls** (per aircraft, button in the control list): the gaze picks only the
+  controls you switched on. The VR controllers aren't affected.
+- **Gaze size / hand size** per control (1 to 5 times its size): easier to hit, e.g. with eye
+  tracking. Looking straight at another active control still picks that one. While the Targeting page
+  is open, a dashed ring shows the area.
+- In the control list, **gaze** and **hands** switches replace **ignore**; "ignore" in existing
+  profiles still means off for both.
+
 ## 1.3.0 (2026-12-12)
 
 **More highlight styles, glow and flashlight, an own look per source.**

@@ -144,6 +144,16 @@ std::string describe(const std::vector<Action>& acts) {
     return s.empty() ? "nothing" : s;
 }
 
+/// Look of the ring that shows the edited control's response area: thin, dashed, exactly that size.
+HighlightLook area_look() {
+    HighlightLook look;
+    look.style = HighlightStyle::Dashed;
+    look.ring_gap = look.ring_gap_min_mm = 0;
+    look.ring_width_mm = 1.0;
+    look.ring_locked_width = 1.0;
+    return look;
+}
+
 /// Everything the worker thread produces for one aircraft load.
 struct Prepared {
     int generation = 0;
@@ -163,6 +173,7 @@ struct Prepared {
     std::array<int, 3> slot_of{}; ///< per source: index into slots
     std::array<std::string, 3> cross_files; ///< per source (gaze, left, right)
     std::array<std::string, 3> laser_files; ///< per source ("" for the gaze)
+    std::string area_file; ///< dashed ring: the edited control's response area
     std::string error;
     std::vector<std::string> profile_messages; ///< profile file status + parse warnings
     std::string profile_name;                  ///< loaded profile file ("" = none)
@@ -224,6 +235,13 @@ void write_overlays(Prepared& p, const Cockpit& cockpit, const AircraftModel& mo
         const std::string laser = make_obj8_variants(LaserSizes::make(palette_uv(cells[i])), "palette.png", kVariantRef);
         p.laser_files[i] = std::format("laser{}.obj", names[i]);
         ok = write(p.laser_files[i], laser.data(), laser.size());
+    }
+
+    if (ok) { // variants: focus = the gaze's area, locked = the hands' area
+        const std::string area = make_facing_object(area_look(), palette_uv(kCrossCell), palette_uv(kRightCell), {},
+                                                    kVariantRef, kLightRef);
+        p.area_file = "area.obj";
+        ok = write(p.area_file, area.data(), area.size());
     }
 
     // Highlights. Facing styles: one shared object per look, placed every frame. Shell and mesh copy
@@ -494,6 +512,8 @@ struct Controller::Impl {
         std::vector<std::array<XPLMObjectRef, 2>> objs; ///< per control: focus, locked (nullptr = use focus)
     };
     std::vector<SlotObjs> slots;
+    XPLMObjectRef area_obj = nullptr;    ///< dashed ring: the edited control's response area
+    XPLMInstanceRef area_inst = nullptr;
     std::array<int, 3> slot_of{};
     XPLMDataRef light_ref = nullptr;
     std::vector<std::pair<std::string, XPLMObjectRef*>> load_list; ///< file -> where to store it
@@ -786,6 +806,8 @@ void Controller::Impl::destroy_instances() {
         s.hl_obj = s.ring_obj = nullptr;
         s.hl_control = s.ring_control = s.flash_control = -1;
     }
+    if (area_inst) XPLMDestroyInstance(area_inst);
+    area_inst = nullptr;
 }
 
 void Controller::Impl::unload_overlays() {
@@ -801,7 +823,7 @@ void Controller::Impl::unload_overlays() {
     }
     slots.clear();
     for (XPLMObjectRef* o : {&src[0].cross_obj, &src[1].cross_obj, &src[2].cross_obj, &src[1].laser_obj,
-                             &src[2].laser_obj}) {
+                             &src[2].laser_obj, &area_obj}) {
         if (*o) XPLMUnloadObject(*o);
         *o = nullptr;
     }
@@ -896,6 +918,10 @@ void Controller::Impl::finish_prepare() {
     if (p.cockpit->profile_entries > 0)
         log("profile: {} entries, {} controls configured, {} ignored", p.cockpit->profile_entries,
             p.cockpit->profile_matched, p.cockpit->profile_ignored);
+    if (p.cockpit->gaze_only_selected)
+        log("profile: the gaze picks only the selected controls ({})",
+            std::count_if(p.cockpit->controls.begin(), p.cockpit->controls.end(),
+                          [](const Control& c) { return responds(c.config, true, TargetedBy::Gaze); }));
     for (const auto& [k, v] : p.cockpit->value_overrides)
         log("profile: VRKnob uses {} = {:g} (dataref_values), not the sim's value", k, v);
     scene_changed_before = 0;
@@ -932,6 +958,7 @@ void Controller::Impl::adopt_overlays(const Prepared& p) {
             if (!p.cross_files[i].empty()) load_list.emplace_back(p.cross_files[i], &src[i].cross_obj);
             if (!p.laser_files[i].empty()) load_list.emplace_back(p.laser_files[i], &src[i].laser_obj);
         }
+    if (p.error.empty() && !p.area_file.empty()) load_list.emplace_back(p.area_file, &area_obj);
     for (std::size_t k = 0; k < p.slots.size(); ++k) {
         SlotObjs& so = slots[k];
         so.look = p.slots[k].look;
@@ -995,6 +1022,10 @@ void Controller::Impl::sync_instances() {
         want_inst(h.cross_inst, on && settings.xr_cross && h.cross_obj, h.cross_obj);
         want_inst(h.laser_inst, on && settings.xr_laser && h.laser_obj, h.laser_obj);
     }
+
+    // The edited control's response area, on the editor's Targeting page.
+    want_inst(area_inst, cockpit && area_obj && edited_control() >= 0 && editor_window->editor().page == kTargetingPage,
+              area_obj);
 
     // Per source, the locked control is shown (stronger colour) even when its targeting isn't
     // running (e.g. after releasing vrknob/hold, or the controller lost tracking); else the focus.
@@ -1141,6 +1172,9 @@ void Controller::Impl::update() {
         const auto t0 = std::chrono::steady_clock::now();
         g.focus = g.resolver->resolve(g.ray);
         if (g.focus.control >= 0) last_focus = g.focus.control;
+        // "Only selected": the menu's edit item must also reach the controls that are off.
+        if (cockpit->gaze_only_selected)
+            if (const int any = g.resolver->looked_at(g.ray); any >= 0) last_focus = any;
         if (const int ed = edited_control(); ed >= 0 && static_cast<std::size_t>(ed) < cockpit->controls.size()) {
             // Editing: the edited control stays in focus (highlight, inputs); the cross keeps the real gaze.
             g.focus.control = ed;
@@ -1185,7 +1219,7 @@ void Controller::Impl::update() {
     const bool any_inst = std::any_of(src.begin(), src.end(), [](const Source& so) {
         return so.hl_inst || so.cross_inst || so.ring_inst || so.laser_inst || so.flash_inst;
     });
-    if (!any_inst) return;
+    if (!any_inst && !area_inst) return;
 
     // Position overlays: OBJ frame -> aircraft (CG) frame -> local world frame.
     const AircraftPose ap{{local_x.get(), local_y.get(), local_z.get()}, psi.get(), theta.get(), phi.get()};
@@ -1203,6 +1237,25 @@ void Controller::Impl::update() {
         XPLMInstanceSetPosition(inst, &di, &variant);
     };
     const Vec3 eye = Vec3{head_x.get(), head_y.get(), head_z.get()} + cockpit->cg_offset;
+    if (const int ed = edited_control(); area_inst && ed >= 0 && static_cast<std::size_t>(ed) < cockpit->controls.size()) {
+        // Around the control's centre, facing the eye, as large as the area in which a ray picks it.
+        const Control& c = cockpit->controls[static_cast<std::size_t>(ed)];
+        const bool hands_area = editor_window->editor().hand_area;
+        const Source& by = !hands_area ? gz() : src[kLeft].valid && !src[kRight].valid ? src[kLeft] : src[kRight];
+        const Vec3 from = hands_area && by.valid ? by.ray.origin : eye;
+        const double r = hands_area && settings.xr_targeting == HandTargeting::Touch
+                             ? c.bounds.radius * c.config.hand_size + settings.xr_touch_reach_m
+                             : by.resolver->area_radius(from, c);
+        const Vec3 to = c.bounds.center - eye;
+        const double dist = length(to);
+        if (dist > 1e-6) {
+            const double front = std::min(c.bounds.radius, 0.5 * dist); // in front of the control, same angle
+            const Vec3 dir = to / dist, wdir = normalize(a2w.transform_dir(dir));
+            place(area_inst, a2w.transform_point(c.bounds.center - dir * front - cockpit->cg_offset),
+                  rad_to_deg(std::asin(std::clamp(wdir.y, -1.0, 1.0))), rad_to_deg(std::atan2(wdir.x, -wdir.z)), 0.0,
+                  static_cast<float>(facing_variant(area_look(), r * (dist - front) / dist, hands_area)));
+        }
+    }
     XPLMCameraPosition_t cam{};
     if (std::any_of(src.begin(), src.end(), [](const Source& so) { return so.cross_inst != nullptr; }))
         XPLMReadCameraPosition(&cam);
@@ -1910,7 +1963,13 @@ void Controller::Impl::toggle_editor() {
     }
     // The control the last-used source works on, else the gaze focus, else the last gaze focus.
     const Source& used = src[info_source];
-    const int target = used.target() >= 0 ? used.target() : gz().target() >= 0 ? gz().target() : last_focus;
+    int target = used.target() >= 0 ? used.target() : gz().target() >= 0 ? gz().target() : last_focus;
+    // A control that is switched off for this source is never in focus: edit it when it is looked at.
+    if (!used.lock.locked() && used.resolver && (used.hand() ? used.valid : targeting()))
+        if (const int any = used.resolver->looked_at(used.ray);
+            any >= 0 && !responds(cockpit->controls[static_cast<std::size_t>(any)].config, cockpit->gaze_only_selected,
+                                  used.hand() ? TargetedBy::Hands : TargetedBy::Gaze))
+            target = any;
     if (target < 0 || static_cast<std::size_t>(target) >= cockpit->controls.size()) {
         log("EDIT: look at a control first");
         return;
@@ -2033,17 +2092,26 @@ void Controller::Impl::on_list_action(const ListClick& r) {
         log("EDIT group \"{}\" renamed to \"{}\"", auto_title, name);
         return;
     }
-    if (r.action == ListAction::IgnoreAll || r.action == ListAction::ActivateAll ||
-        r.action == ListAction::GroupIgnoreAll || r.action == ListAction::GroupActivateAll) {
-        const bool ignore = r.action == ListAction::IgnoreAll || r.action == ListAction::GroupIgnoreAll;
+    if (r.action == ListAction::GazeMode) {
+        cockpit->gaze_only_selected = r.on;
+        if (editor_window) editor_window->editor().gaze_only_selected = r.on;
+        write_profile([&](const std::string& text, const std::string& about) {
+            return set_gaze_only_selected(text, r.on, about);
+        });
+        log("EDIT gaze: {}", r.on ? "only selected controls" : "all controls");
+        return;
+    }
+    const bool all_gaze = r.action == ListAction::GazeAll || r.action == ListAction::GroupGazeAll;
+    if (all_gaze || r.action == ListAction::HandsAll || r.action == ListAction::GroupHandsAll) {
         for (int c : r.controls) {
             ProfileEntry e = control_entry(*cockpit, c);
-            e.config.ignore = ignore;
-            apply_entry(e, true, true);
+            const bool ignored = e.config.ignore;
+            set_responds(e.config, cockpit->gaze_only_selected, all_gaze ? TargetedBy::Gaze : TargetedBy::Hands, r.on);
+            apply_entry(e, e.config.ignore != ignored, true);
             if (edited_control() == c) editor_window->editor().config = e.config;
         }
-        log("EDIT {} {} control{} (control list)", ignore ? "ignored" : "activated", r.controls.size(),
-            r.controls.size() == 1 ? "" : "s");
+        log("EDIT {} {} for {} control{} (control list)", all_gaze ? "gaze" : "hands", r.on ? "on" : "off",
+            r.controls.size(), r.controls.size() == 1 ? "" : "s");
         return;
     }
     if (r.control < 0 || static_cast<std::size_t>(r.control) >= cockpit->controls.size()) return;
@@ -2054,9 +2122,11 @@ void Controller::Impl::on_list_action(const ListClick& r) {
     }
     ProfileEntry e = control_entry(*cockpit, r.control);
     bool rebuild = false;
-    if (r.action == ListAction::Ignore) {
-        e.config.ignore = !e.config.ignore;
-        rebuild = true;
+    if (r.action == ListAction::Gaze || r.action == ListAction::Hands) {
+        const bool ignored = e.config.ignore;
+        set_responds(e.config, cockpit->gaze_only_selected,
+                     r.action == ListAction::Gaze ? TargetedBy::Gaze : TargetedBy::Hands, r.on);
+        rebuild = e.config.ignore != ignored;
     } else if (r.action == ListAction::Reset) {
         rebuild = e.config.ignore;
         e.config = {};

@@ -141,9 +141,11 @@ sends VRKnob's commands is in `extras/knobster/` (untested so far; setup in its 
 
 A profile changes how VRKnob treats single controls of one aircraft. The easiest way to make one is
 in the sim:
-- **Edit looked-at control...**: inputs, invert, swap inner/outer knob, step sizes, ignore, group.
+- **Edit looked-at control...**: inputs, invert, swap inner/outer knob, step sizes, ignore, group, what may target it
+  (gaze, hands) and how large its response area is.
 - **Edit all controls for this aircraft...**: all controls by name or grouped by panel
-  ("Pedestal | Captain | FMC1"), with search and ignore/activate all.
+  ("Pedestal | Captain | FMC1"), with search and gaze/hands switches. With **gaze:
+  only selected controls** the gaze picks just the controls you switch on, which helps with eye tracking.
 - **Add control where I look...**: for buttons the aircraft handles in its own plugin, without a
   clickable 3D part VRKnob could find (e.g. the ToLiss Airbus pushbuttons). It adds a target where you
   look, and you bind it to the aircraft's command.

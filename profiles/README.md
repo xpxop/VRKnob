@@ -60,18 +60,23 @@ focus and highlighted while it is open, so you can try every change with your en
   the selected input (`>` marker) to any X-Plane command (checked before it is accepted).
 - **Options:** ignore, invert, swap, step, step2, detent steps, axis max steps/s.
 - **Encoder:** per-control encoder overrides ("global (…)" = not overridden).
+- **Targeting:** respond to the gaze (head or eyes) and to the hands (VR controllers) on/off, and the
+  size of the response area for each (1 to 5 times the control's size). While this page is open, a
+  dashed ring around the control shows the area that picks it (the gaze's, or the hands' after you
+  clicked a hands row).
 - **undo changes** returns to the state when the editor opened, **remove entry** to the model's
   defaults.
 
 **All controls:** **Plugins > VRKnob > Edit all controls for this aircraft...** (command
 `vrknob/edit_all`) lists every control the plugin found, sorted by name, 16 per page. Scroll with
 **up/down/page up/page down** or the mouse wheel; the tabs filter to **Visible** (not hidden right
-now), **Customized** (has a profile entry) or **Ignored**; **search** filters by name as you type
+now), **Customized** (has a profile entry), **Off** (responds to
+neither the gaze nor the hands), **Groups** (below) or **Gaze on** (responds to the gaze); **search** filters by name as you type
 (keyboard; Enter = done, Esc = clear). Per row, from the left:
 - **reset** (only on customized controls): back to the model's defaults (removes the entry);
 - **edit**: opens the control editor for it (the control is highlighted in the cockpit, so it is
   also a way to find a control);
-- **active / ignored**: toggles `ignore`;
+- **gaze on / off**, **hands on / off**: whether the gaze and the VR controllers can pick it;
 - the name (blue = customized, "(hidden)" = currently hidden by the aircraft).
 
 **Groups** tab: the controls grouped by panel, with headers "Area | Side | Name" (e.g.
@@ -83,8 +88,8 @@ now), **Customized** (has a profile entry) or **Ignored**; **search** filters by
   name (FMC1, Autopilot), else the object's file name.
 
 Per header: **open/close**, **rename** (keyboard; Enter = save, Esc = cancel; an empty name restores
-the automatic one), **ignore all** / **activate all** for that group (more than 20 controls: second
-click confirms). A search opens every group with a match. The automatic names are not always good
+the automatic one), **gaze n/m** and **hands n/m** (how many of the group respond): switches them all
+on, or off if all are on already (more than 20 controls: second click confirms). A search opens every group with a match. The automatic names are not always good
 ("738_cockpit_pdstl"): rename them. Renames are stored at the profile's root, by automatic title:
 
 ```json
@@ -94,9 +99,15 @@ click confirms). A search opens every group with a match. The automatic names ar
 To move a single control into another group, use the control editor (Options > Group, cycles through
 the groups; "default" = automatic); it is stored as `"group"` in the control's entry.
 
-**ignore all** / **activate all** (top line) act on exactly the controls the list shows right now
-(tab + search), e.g. search "fmc", then "ignore all" ignores only those. With more than 20 controls
-the button asks for a second click ("sure? N controls").
+**gaze n/m** and **hands n/m** in the top line do the same for exactly the controls the list shows
+right now (tab + search), e.g. search "fmc", then click **gaze**. With more than 20 controls the
+button asks for a second click and says what it will do ("all off? 73").
+
+**Only selected controls:** the button **gaze: all controls** switches this aircraft to **gaze: only
+selected controls**. The gaze then picks nothing until you switch **gaze** on for the controls you
+want (tab **Gaze on** lists them). Together with a larger gaze size this makes eye tracking much
+easier: a few knobs, each with a large area. The hands keep working on every control.
+**Edit looked-at control...** still opens a control you look at when its gaze is off.
 
 Changes are saved into `profiles/<aircraft>.json` one second after the last click (entry keyed by
 `label` + `match`, as in the template; notes `_…` in that entry are kept; an entry that changes
@@ -122,6 +133,8 @@ community versions.
 }
 ```
 
+At the root, `"gaze_only_selected": true` limits the gaze to controls with `"gaze": true`.
+
 Selecting controls (an entry applies to every control it selects; later entries win):
 
 | key | meaning |
@@ -134,7 +147,9 @@ Per-control fields:
 
 | key | meaning |
 | --- | --- |
-| `ignore` | `true`: the control is not a gaze target |
+| `ignore` | `true`: off for the gaze and the hands |
+| `gaze`, `hands` | `true` / `false`: responds to the gaze / the VR controllers. Default `true`; `gaze` defaults to `false` with `gaze_only_selected` |
+| `gaze_size`, `hand_size` | response area for the gaze / the VR controllers, 1 to 5 times the control's size (default 1) |
 | `detent_steps` | `false`: a lever with detents (e.g. flaps) moves in fixed steps instead of detent to detent |
 | `axis_max_rate_hz` | click rate at full stick deflection for this control (joystick axis input) |
 | `invert` | `true`: swap cw/ccw (and cw2/ccw2) |

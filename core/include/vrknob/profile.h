@@ -84,8 +84,18 @@ struct InputBinding {
     double v1 = 0, v2 = 0;    ///< Toggle
 };
 
+/// What aims at a control: the gaze (head or eyes) or a VR controller.
+enum class TargetedBy { Gaze, Hands };
+
+inline constexpr double kMaxResponseSize = 5.0; ///< largest gaze_size / hand_size
+
 struct ControlConfig {
-    bool ignore = false;
+    bool ignore = false; ///< off for the gaze and the hands
+    /// Does the control respond to the gaze / the controllers? Unset: hands yes; gaze yes, or no
+    /// when the profile says "gaze_only_selected". See responds() / set_responds().
+    std::optional<bool> gaze, hands;
+    /// Response area: factor on the control's radius for picking it (1 .. kMaxResponseSize).
+    double gaze_size = 1, hand_size = 1;
     bool invert = false;
     bool swap = false;          ///< cw/ccw <-> cw2/ccw2 (applied before invert and bindings)
     double step = 0, step2 = 0; ///< 0 = manipulator default
@@ -98,6 +108,12 @@ struct ControlConfig {
     std::optional<std::string> group;       ///< control list group (title or name), unset = automatic
     bool from_profile = false;  ///< set when a profile entry selected this control
 };
+
+/// True if the control can be picked by `by` (only_selected = Profile::gaze_only_selected).
+bool responds(const ControlConfig& c, bool only_selected, TargetedBy by);
+/// Switches it on or off. Values equal to the default stay unset, and off for both is stored as
+/// "ignore", so profiles stay short.
+void set_responds(ControlConfig& c, bool only_selected, TargetedBy by, bool on);
 
 /// An added control ("add" in a profile entry): a gaze target VRKnob creates where the aircraft has
 /// no manipulator, e.g. the ToLiss pushbuttons, which the aircraft plugin handles itself. It does
@@ -120,6 +136,7 @@ struct ProfileEntry {
 struct Profile {
     std::optional<AircraftIdentity> aircraft; ///< "aircraft", unset in older profiles
     std::vector<ProfileEntry> entries;
+    bool gaze_only_selected = false; ///< the gaze picks only controls with "gaze": true
     std::map<std::string, std::string> group_names; ///< automatic group title -> user name
     /// "dataref_values": values VRKnob uses instead of the sim's for hide/show and posing (by
     /// DataRef::to_string()), e.g. {"1-sim/vrManipsVisible": 0} keeps the ToLiss manipulators that
@@ -153,6 +170,8 @@ std::string upsert_profile_entry(std::string_view text, const ProfileEntry& e, c
 /// The same for several entries in one pass (e.g. "ignore all" on hundreds of controls).
 std::string upsert_profile_entries(std::string_view text, const std::vector<ProfileEntry>& entries,
                                    const std::string& about);
+/// Profile file text with "gaze_only_selected" set (removed when false).
+std::string set_gaze_only_selected(std::string_view text, bool on, const std::string& about);
 /// Profile file text without the entry for (label, match, object). nullopt if `text` is invalid.
 std::optional<std::string> remove_profile_entry(std::string_view text, const std::string& label,
                                                 const std::string& match, const std::string& object);

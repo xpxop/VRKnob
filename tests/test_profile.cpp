@@ -365,6 +365,10 @@ TEST_CASE("profile: config_is_default agrees with the written entry for every fi
     using Mod = void (*)(ControlConfig&);
     const Mod mods[] = {
         [](ControlConfig& c) { c.ignore = true; },
+        [](ControlConfig& c) { c.gaze = true; },
+        [](ControlConfig& c) { c.hands = false; },
+        [](ControlConfig& c) { c.gaze_size = 1.5; },
+        [](ControlConfig& c) { c.hand_size = 2; },
         [](ControlConfig& c) { c.invert = true; },
         [](ControlConfig& c) { c.swap = true; },
         [](ControlConfig& c) { c.step = 0.5; },
@@ -395,6 +399,52 @@ TEST_CASE("profile: config_is_default agrees with the written entry for every fi
     }
     e.config.from_profile = true; // bookkeeping only, not written
     CHECK(config_is_default(e.config));
+}
+
+TEST_CASE("profile: what responds to the gaze and the hands") {
+    const auto gaze = [](const ControlConfig& c, bool only) { return responds(c, only, TargetedBy::Gaze); };
+    const auto hands = [](const ControlConfig& c, bool only) { return responds(c, only, TargetedBy::Hands); };
+    ControlConfig c;
+    CHECK((gaze(c, false) && hands(c, false)));       // default: both
+    CHECK((!gaze(c, true) && hands(c, true)));        // only selected: the hands stay
+    set_responds(c, true, TargetedBy::Gaze, true);    // select it
+    CHECK((gaze(c, true) && c.gaze == true));
+    set_responds(c, true, TargetedBy::Gaze, false);   // back to the default: nothing stored
+    CHECK(config_is_default(c));
+    set_responds(c, false, TargetedBy::Gaze, false);
+    CHECK((c.gaze == false && !c.ignore && hands(c, false)));
+    set_responds(c, false, TargetedBy::Hands, false); // off for both = ignore
+    CHECK((c.ignore && !c.gaze && !c.hands));
+    CHECK((!gaze(c, true) && !hands(c, true)));
+    set_responds(c, false, TargetedBy::Hands, true);  // only the hands come back
+    CHECK((!c.ignore && hands(c, false) && !gaze(c, false)));
+    set_responds(c, false, TargetedBy::Gaze, true);
+    CHECK(config_is_default(c));
+
+    // File: round trip, the mode at the root, notes kept, bad values reported.
+    ProfileEntry e;
+    e.label = "Knob";
+    e.config.gaze = true;
+    e.config.hands = false;
+    e.config.gaze_size = 2.5;
+    e.config.hand_size = 1.5;
+    std::string text = set_gaze_only_selected(upsert_profile_entry(R"({"_n": "note"})", e, "about"), true, "about");
+    Profile p;
+    std::vector<std::string> w;
+    REQUIRE(parse_profile(text, p, w));
+    CHECK(w.empty());
+    CHECK(p.gaze_only_selected);
+    REQUIRE(p.entries.size() == 1);
+    CHECK((p.entries[0].config.gaze == true && p.entries[0].config.hands == false));
+    CHECK((p.entries[0].config.gaze_size == 2.5 && p.entries[0].config.hand_size == 1.5));
+    text = set_gaze_only_selected(text, false, "about");
+    CHECK(text.find("gaze_only_selected") == std::string::npos);
+    CHECK(text.find("note") != std::string::npos);
+    Profile bad;
+    REQUIRE(parse_profile(R"({"gaze_only_selected": 1, "controls": [{"label": "A", "gaze": 1, "gaze_size": 9}]})", bad, w));
+    CHECK(w.size() == 3);
+    CHECK_FALSE(bad.gaze_only_selected);
+    CHECK(bad.entries[0].config.gaze_size == 1);
 }
 
 TEST_CASE("aircraft identity: matching ignores case, spaces and empty profile fields") {

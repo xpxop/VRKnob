@@ -153,7 +153,7 @@ TEST_CASE("groups: list view and editor row" *
     CHECK(groups.size() >= 2);
     list.search.clear();
 
-    // Group ignore all: FMC1 has > 20 controls, so the first click arms.
+    // Gaze off for a group: FMC1 has > 20 controls, so the first click arms.
     int fmc1 = -1;
     for (std::size_t g = 0; g < cp.groups.size(); ++g)
         if (cp.groups[g].name == "FMC1") fmc1 = static_cast<int>(g);
@@ -162,17 +162,17 @@ TEST_CASE("groups: list view and editor row" *
     list.scroll = 0;
     while (true) { // scroll until the FMC1 header is on the page
         items = control_list_page(cp, list, "");
-        if (find(ListAction::GroupIgnoreAll, fmc1) != items.end()) break;
+        if (find(ListAction::GroupGazeAll, fmc1) != items.end()) break;
         const int before = list.scroll;
         scroll_list(list, cp, kListRows);
         REQUIRE(list.scroll != before);
     }
-    ListClick r = click_list(list, cp, *find(ListAction::GroupIgnoreAll, fmc1));
+    ListClick r = click_list(list, cp, *find(ListAction::GroupGazeAll, fmc1));
     CHECK(r.action == ListAction::None);
     items = control_list_page(cp, list, "");
-    CHECK(find(ListAction::GroupIgnoreAll, fmc1)->text.starts_with("sure?"));
-    r = click_list(list, cp, *find(ListAction::GroupIgnoreAll, fmc1));
-    CHECK(r.action == ListAction::GroupIgnoreAll);
+    CHECK(find(ListAction::GroupGazeAll, fmc1)->text.starts_with("all off?"));
+    r = click_list(list, cp, *find(ListAction::GroupGazeAll, fmc1));
+    CHECK(r.action == ListAction::GroupGazeAll);
     CHECK(r.controls.size() == cp.groups[static_cast<std::size_t>(fmc1)].controls.size());
     r = click_list(list, cp, *find(ListAction::GroupRename, fmc1));
     CHECK(r.action == ListAction::GroupRename);

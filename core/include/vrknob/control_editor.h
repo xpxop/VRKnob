@@ -9,6 +9,7 @@
 //            and anything typed in; "default" resets the input.
 //   Options  ignore, invert, swap (cw/ccw <-> cw2/ccw2), step, step2, detent steps, axis speed
 //   Encoder  per-control encoder overrides (unset = global setting)
+//   Targeting  responds to the gaze / the hands, size of the response area for each
 // Changes are applied to the live control by the plugin and saved into profiles/<acf>.json
 // (upsert_profile_entry). An entry that changes nothing is removed from the file.
 
@@ -38,6 +39,8 @@ struct ControlEditor {
     std::vector<std::string> group_values, group_titles;
     std::string auto_group_title; ///< the control's automatic group
     std::optional<AddedControl> add; ///< set for added controls (rename / delete instead of remove entry)
+    bool gaze_only_selected = false; ///< Cockpit::gaze_only_selected
+    bool hand_area = false; ///< Targeting page: show the hands' response area (else the gaze's)
     int slot = 0; ///< selected input (receives a typed command)
     int page = 0;
 };
@@ -56,6 +59,7 @@ std::string binding_short(const InputBinding& b);
 const std::vector<std::string>& editor_pages();
 int editor_window_height();
 inline constexpr int kEditorWidth = 640;
+inline constexpr int kTargetingPage = 3; ///< index in editor_pages()
 
 /// Run-button ids (UiItem::group of Kind::Run items).
 /// Rename: added controls only (the label is their identity). Remove deletes an added control.
@@ -73,15 +77,16 @@ struct EditorClick {
 EditorClick click_editor(ControlEditor& e, const Settings& global, const UiItem& item);
 
 // --- "Edit all controls" list: every control of the aircraft, scrollable, with per row
-//     [reset] (only if customized)  [edit]  [ignore on/off]  name
+//     [reset] (only if customized)  [edit]  [gaze on/off]  [hands on/off]  name
 
-enum class ListFilter { All = 0, Visible = 1, Customized = 2, Ignored = 3, Groups = 4 };
+/// Off: responds to neither the gaze nor the hands. GazeOn: responds to the gaze.
+enum class ListFilter { All = 0, Visible = 1, Customized = 2, Off = 3, Groups = 4, GazeOn = 5 };
 
 struct ControlList {
     int scroll = 0;     ///< first shown position in the filtered list
     ListFilter filter = ListFilter::All;
     std::string search; ///< case-insensitive substring of the label ("" = all)
-    /// "ignore all" / "activate all" on more than kListConfirmAbove controls needs a second click.
+    /// Switching more than kListConfirmAbove controls at once needs a second click.
     int armed = 0;      ///< 0, or the ListAction waiting for the confirming click
     int armed_group = -1; ///< ... for a group action: the group
     /// Groups view: expanded groups (keyed by ControlGroup::auto_title, else title). A search
@@ -108,18 +113,20 @@ inline constexpr int kListRows = 16;
 int list_window_height();
 
 /// Run-button ids of the list (UiItem::group); per-control buttons carry the control in UiItem::row.
-enum class ListAction { None = 0, Edit = 1, Reset = 2, Ignore = 3, PageUp = 10, Up = 11, Down = 12, PageDown = 13,
-                        Search = 14, Close = 15, IgnoreAll = 16, ActivateAll = 17,
-                        GroupToggle = 20, GroupRename = 21, GroupIgnoreAll = 22, GroupActivateAll = 23 };
+/// The *All actions switch every shown control (of the group): on, or off if all are on already.
+enum class ListAction { None = 0, Edit = 1, Reset = 2, Gaze = 3, Hands = 4, PageUp = 10, Up = 11, Down = 12, PageDown = 13,
+                        Search = 14, Close = 15, GazeAll = 16, HandsAll = 17, GazeMode = 18,
+                        GroupToggle = 20, GroupRename = 21, GroupGazeAll = 22, GroupHandsAll = 23 };
 
 /// `search_text`: status shown in the top line (e.g. "search: fmc_" while typing).
 std::vector<UiItem> control_list_page(const Cockpit& cockpit, const ControlList& list, const std::string& search_text);
 
 struct ListClick {
     ListAction action = ListAction::None;
-    int control = -1;          ///< Edit / Reset / Ignore
+    int control = -1;          ///< Edit / Reset / Gaze / Hands
     int group = -1;            ///< Group* actions: index into Cockpit::groups
-    std::vector<int> controls; ///< (Group)IgnoreAll / ActivateAll: the controls whose state changes
+    std::vector<int> controls; ///< (Group)GazeAll / HandsAll: the controls whose state changes
+    bool on = false;           ///< Gaze, Hands, *All: the new state; GazeMode: only selected controls
     std::string text;          ///< GroupRename: the new name (filled in by the window)
 };
 /// Handles tabs (filters) and scrolling itself; returns what the plugin has to do.

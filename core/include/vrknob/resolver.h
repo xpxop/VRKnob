@@ -9,6 +9,10 @@
 //  2. Otherwise the control with the smallest angle between the ray and its bounding sphere,
 //     within the cone, if the line of sight to it is not occluded. Hysteresis keeps the current
 //     focus against slightly better cone candidates.
+//
+// Controls that don't respond to this kind of source (profile: "gaze", "hands", "ignore",
+// "gaze_only_selected"; see responds()) are transparent. A control's "gaze_size" / "hand_size" widens
+// the cone for it; among several candidates the nearest one relative to its cone wins.
 
 #include "vrknob/cockpit.h"
 #include "vrknob/xr_bridge.h"
@@ -48,6 +52,11 @@ public:
     /// Touch targeting: the control whose bounds the point `tip` touches (within `reach` metres),
     /// nearest first; the current focus is kept up to 1.5 x reach. Part = the part nearest the tip.
     GazeResult touch(const Vec3& tip, double reach);
+    /// The control on the ray whether it responds or not (only "ignore" is skipped), with normal
+    /// sizes: what the pilot means when editing. -1 = none. Doesn't change the focus.
+    [[nodiscard]] int looked_at(const Ray& ray) const;
+    /// Radius around the control, at its distance from `origin`, within which a ray picks it.
+    [[nodiscard]] double area_radius(const Vec3& origin, const Control& c) const;
     /// Forgets the current focus (e.g. after the feature was switched off).
     void reset() { focus_ = -1; }
     [[nodiscard]] int focus() const { return focus_; }
@@ -58,6 +67,11 @@ public:
     [[nodiscard]] bool occluded(const Vec3& origin, const Control& c) const;
 
 private:
+    [[nodiscard]] GazeResult pick(const Ray& ray, int focus, bool everything) const;
+    [[nodiscard]] bool responds_here(const Control& c) const;
+    [[nodiscard]] double size_of(const Control& c) const;
+    /// Largest angle outside the control's bounding sphere that still picks it.
+    [[nodiscard]] double cone_of(const Vec3& origin, const Control& c) const;
     [[nodiscard]] double near_zone() const { return origin_ == RayOrigin::Eye ? settings_->occlusion_near_m : 0.0; }
 
     const Cockpit* cockpit_;

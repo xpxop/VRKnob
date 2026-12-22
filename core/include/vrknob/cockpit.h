@@ -103,6 +103,7 @@ constexpr std::size_t hotspot_part(std::uint32_t id) { return id & 0xff; }
 
 struct Cockpit {
     std::vector<Control> controls;
+    bool gaze_only_selected = false; ///< from the profile; see responds()
     TriangleBvh hotspots; ///< static parts only; payload: encode_hotspot(control, part)
     /// Moving / hideable parts (M2c): re-posed by update_dynamic(), hit-tested from these lists.
     std::vector<DataRef> dynamic_refs;

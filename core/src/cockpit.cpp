@@ -502,6 +502,7 @@ Cockpit build_cockpit(const AircraftModel& model, const ValueFn& sim_values, con
     for (auto& c : cp.controls) assign_roles(c, settings.concentric_primary);
 
     if (profile) {
+        cp.gaze_only_selected = profile->gaze_only_selected;
         cp.profile_entries = static_cast<int>(profile->entries.size());
         for (const auto& e : profile->entries) {
             if (e.add) continue; // creates its control below

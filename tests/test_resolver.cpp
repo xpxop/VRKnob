@@ -185,3 +185,63 @@ TEST_CASE("resolver: touch targeting picks the control the tip touches") {
     CHECK(r.touch({0.045, 0, 0}, 0.02).control == 1); // inside B
     CHECK(r.touch({0.2, 0, 0}, 0.02).control == -1);
 }
+
+TEST_CASE("resolver: switched-off controls are transparent, per source") {
+    // B sits right behind A on the ray; C is beside them.
+    auto cp = make_cockpit({{part(ManipType::Command, {0, 0, 0.05}, 0.014, "A"), square({0, 0, 0.05}, 0.01)},
+                            {part(ManipType::Command, {0, 0, 0}, 0.014, "B"), square({0, 0, 0}, 0.01)},
+                            {part(ManipType::Command, {0.2, 0, 0}, 0.014, "C"), square({0.2, 0, 0}, 0.01)}},
+                           {});
+    const Settings s;
+    TargetResolver gaze(cp, s), hand(cp, s, RayOrigin::Controller);
+    const Ray ahead{{0, 0, 1}, {0, 0, -1}};
+    const Ray at_c{{0, 0, 1}, normalize(Vec3{0.2, 0, -1})};
+    CHECK(gaze.resolve(ahead).control == 0);
+    cp.controls[0].config.gaze = false; // also drops the focus it has right now
+    CHECK(gaze.resolve(ahead).control == 1);
+    CHECK(hand.resolve(ahead).control == 0);
+    CHECK(gaze.looked_at(ahead) == 0); // editing still reaches it
+    CHECK(gaze.focus() == 1);
+    cp.controls[0].config.hands = false;
+    CHECK(hand.resolve(ahead).control == 1);
+    CHECK(hand.touch({0, 0, 0.05}, 0.02).control == -1);
+
+    cp.gaze_only_selected = true; // the gaze: nothing, until a control is selected
+    CHECK(gaze.resolve(ahead).control == -1);
+    CHECK(gaze.resolve(at_c).control == -1);
+    CHECK(hand.resolve(at_c).control == 2);
+    cp.controls[2].config.gaze = true;
+    CHECK(gaze.resolve(at_c).control == 2);
+}
+
+TEST_CASE("resolver: response size widens the area of one control") {
+    // Two buttons (radius 1 cm) 12 cm apart, 1 m away.
+    auto cp = make_cockpit({{part(ManipType::Command, {0, 0, 0}, 0.01, "A"), square({0, 0, 0}, 0.008)},
+                            {part(ManipType::Command, {0.12, 0, 0}, 0.01, "B"), square({0.12, 0, 0}, 0.008)}},
+                           {});
+    const Settings s; // cone 2 deg = 3.5 cm at 1 m
+    TargetResolver gaze(cp, s), hand(cp, s, RayOrigin::Controller);
+    const Vec3 eye{0, 0, 1};
+    const auto pick = [&](TargetResolver& r, double x) {
+        r.reset();
+        return r.resolve({eye, normalize(Vec3{x, 0, -1})}).control;
+    };
+    CHECK(gaze.area_radius(eye, cp.controls[0]) == doctest::Approx(0.045).epsilon(0.02));
+    CHECK(pick(gaze, -0.04) == 0);
+    CHECK(pick(gaze, -0.07) == -1);
+    CHECK(pick(gaze, 0.06) == -1); // between both areas
+    cp.controls[0].config.gaze_size = 5; // radius 1 -> 5 cm, plus the cone
+    CHECK(gaze.area_radius(eye, cp.controls[0]) == doctest::Approx(0.085).epsilon(0.02));
+    CHECK(pick(gaze, -0.07) == 0);
+    CHECK(pick(gaze, -0.09) == -1);
+    CHECK(pick(gaze, 0.07) == 0);
+    CHECK(pick(gaze, 0.12) == 1);   // looking at B itself always picks B
+    CHECK(pick(gaze, 0.105) == 1);  // close to B, inside A's area: relative to its size B is nearer
+    CHECK(pick(hand, -0.07) == -1); // the hands keep their own size
+    cp.controls[0].config.hand_size = 5;
+    CHECK(pick(hand, -0.07) == 0);
+    CHECK(hand.touch({0, 0, 0.065}, 0.02).control == 0); // 5.5 cm outside A, reach 2 + 4 cm
+    cp.controls[0].config.hand_size = 1;
+    hand.reset();
+    CHECK(hand.touch({0, 0, 0.065}, 0.02).control == -1);
+}
