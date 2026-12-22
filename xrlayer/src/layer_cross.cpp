@@ -25,7 +25,7 @@ namespace vrknob::xrlayer {
 
 namespace {
 
-constexpr uint32_t kWidth = 2 * kCrossSize, kHeight = kCrossSize;
+constexpr uint32_t kWidth = kAtlasCells * kCrossSize, kHeight = kCrossSize;
 
 // DXGI_FORMAT values, so the choice also compiles (and is tested) without the Windows SDK.
 constexpr int64_t kRgba8 = 28, kRgba8Srgb = 29, kBgra8 = 87, kBgra8Srgb = 91;

@@ -144,6 +144,8 @@ struct Layer {
 
 Layer& L();
 
+std::filesystem::path module_dir(); ///< the folder of this DLL
+
 /// Writes a log line and, with `status`, the bridge's status text. Caller holds L().mu.
 void note_locked(bool status, const char* fmt, ...);
 #define NOTE(...)                                                                                          \

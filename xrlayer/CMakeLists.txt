@@ -44,7 +44,8 @@ if(WIN32)
             COMMAND "${CMAKE_COMMAND}" -E make_directory "${_msfs}"
             COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:vrknob_xrlayer>" "${_msfs}/VRKnob_msfs.dll"
             COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-                    "${CMAKE_CURRENT_SOURCE_DIR}/manifest/XR_APILAYER_VRKNOB_msfs.json" "${_msfs}/"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/manifest/XR_APILAYER_VRKNOB_msfs.json"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/manifest/VRKnob_msfs.txt" "${_msfs}/"
             VERBATIM)
     endif()
 endif()

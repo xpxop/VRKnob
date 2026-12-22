@@ -10,6 +10,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <map>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -176,6 +177,11 @@ struct GazeAimSettings {
     /// VRKNOB_MSFS_CROSS (0/off/false: none): a cross at the gaze point VRKnob detected, drawn over the
     /// scene converge_m ahead on the gaze ray (where the laser crosses it).
     bool cross = true;
+    /// VRKNOB_MSFS_ZONES (1/on/true): zone marker test. The gaze doesn't aim a hand; a long press of
+    /// `toggle` saves a marker at that hand's aim pose, both hands remove the last one. The marker
+    /// nearest to the gaze, within zone_deg (VRKNOB_MSFS_ZONE_DEG), is highlighted.
+    bool zones = false;
+    float zone_deg = 4.0f;
     /// VRKNOB_MSFS_JOY (off/0: no joystick reading): joystick buttons that press one of the app's
     /// boolean actions on the gaze hand, "<device>:<button>=<action>" separated by ';'. Without
     /// entries the joysticks are only logged (button presses), to find the numbers.
@@ -230,11 +236,31 @@ private:
 /// aim's parent frame; its +z faces the viewer (as an OpenXR quad layer's front does).
 XrPosef gaze_point(const XrPosef& aim, float drop_m, float converge_m);
 
-/// The cross image: kCrossSize x kCrossSize per look, side by side (left: following the gaze, right:
-/// locked). 8 bits per channel in memory order R, G, B, A (bgra: B, G, R, A), premultiplied alpha.
-/// Two arms with a dark outline and a free centre, so the control stays visible.
+/// The overlay image: kAtlasCells cells of kCrossSize x kCrossSize side by side: the cross (cell 0:
+/// following the gaze, 1: locked), then the zone markers 1-9 (zone_cell()): a ring around the point
+/// with the number beside it. 8 bits per channel in memory order R, G, B, A (bgra: B, G, R, A), premultiplied alpha.
+/// The cross: two arms with a dark outline and a free centre, so the control stays visible.
 inline constexpr int kCrossSize = 128;
+inline constexpr int kMaxZones = 9;
+inline constexpr int kAtlasCells = 2 + 2 * kMaxZones;
+/// Atlas cell of zone marker `number` (1-9), highlighted (looked at) or not.
+constexpr int zone_cell(int number, bool highlighted) { return 1 + number + (highlighted ? kMaxZones : 0); }
+/// Width of a marker's quad for a ring of about 2.5 cm.
+inline constexpr float kZoneQuadM = 0.041f;
 std::vector<unsigned char> cross_image(bool bgra);
+
+/// Zone markers (project_plan.md §8 M4b T1): positions in the app's cockpit space, one "x y z" line
+/// (metres) each in the zones file; the line number is the marker's number. Lines that don't parse
+/// are skipped; at most kMaxZones.
+std::vector<XrVector3f> parse_zones(std::string_view text);
+std::string zones_text(const std::vector<XrVector3f>& zones);
+/// The zone nearest to the ray (index), within max_deg of it; -1 = none. `deg` gets its angle.
+int pick_zone(const XrVector3f& origin, const XrVector3f& dir, const std::vector<XrVector3f>& zones, float max_deg,
+              float& deg);
+
+/// The settings file next to the DLL: NAME=VALUE lines, # comments. Quotes around the value and a
+/// UTF-8 byte order mark are accepted.
+std::map<std::string, std::string> parse_settings_file(std::string_view text);
 
 /// Held joystick buttons repeat their step: from `hold_s` after the press, `rate` times a second,
 /// until released. Ids are the caller's (one per mapping).

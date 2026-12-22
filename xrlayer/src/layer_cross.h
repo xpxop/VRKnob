@@ -33,7 +33,7 @@ struct CrossGraphics {
 /// The D3D12 objects in the session create info's chain (empty if the app uses another API).
 CrossGraphics cross_graphics(const XrSessionCreateInfo* info);
 
-/// Creates the cross swapchain (2 * kCrossSize x kCrossSize, see cross_image()) and fills it; it can
+/// Creates the cross swapchain (kAtlasCells * kCrossSize x kCrossSize, see cross_image()) and fills it; it can
 /// be shown until the session ends. XR_NULL_HANDLE on failure, with the reason in `why`. Call it
 /// from the app's frame thread, without holding a lock (it waits for the GPU once).
 XrSwapchain create_cross(XrSession session, const CrossFns& fns, const CrossGraphics& graphics, std::string& why);

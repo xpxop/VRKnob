@@ -1,0 +1,11 @@
+# VRKnob for MSFS 2024: settings, read once when MSFS starts VR (NAME=VALUE, # = comment).
+# They win over Windows environment variables of the same name.
+
+# Zone marker test: 1 = on (both hands stay normal controllers), 0 = off (gaze moves a hand's laser)
+VRKNOB_MSFS_ZONES=1
+# A marker lights up when the gaze is within this many degrees of it
+VRKNOB_MSFS_ZONE_DEG=4
+
+# Not needed for this test
+VRKNOB_MSFS_HAND_LOCK=0
+VRKNOB_MSFS_JOY=off

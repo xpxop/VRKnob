@@ -6,6 +6,9 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <sstream>
+#include <locale>
+#include <iomanip>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -319,6 +322,8 @@ GazeAimSettings gaze_aim_settings(const std::function<const char*(const char*)>&
     flag("VRKNOB_MSFS_HAND_LOCK", s.hand_lock);
     flag("VRKNOB_MSFS_EYES", s.eyes);
     flag("VRKNOB_MSFS_CROSS", s.cross);
+    flag("VRKNOB_MSFS_ZONES", s.zones);
+    parse_float(env("VRKNOB_MSFS_ZONE_DEG"), 0.5f, 20.0f, s.zone_deg);
     parse_float(env("VRKNOB_MSFS_EYE_MIN_CUTOFF_HZ"), 0.05f, 20.0f, s.eye_min_cutoff_hz);
     parse_float(env("VRKNOB_MSFS_EYE_BETA"), 0.0f, 50.0f, s.eye_beta);
     parse_float(env("VRKNOB_MSFS_EYE_HOLD_S"), 0.0f, 2.0f, s.eye_hold_s);
@@ -449,7 +454,7 @@ std::vector<unsigned char> cross_image(bool bgra) {
     constexpr int n = kCrossSize;
     constexpr int kGap = 14, kEnd = 58, kHalf = 3, kEdge = 3; // arm from/to the centre, half width, outline
     static constexpr unsigned char kColors[2][3] = {{0, 255, 255}, {255, 160, 0}}; // cyan, orange
-    std::vector<unsigned char> px(static_cast<std::size_t>(2 * n * n * 4), 0);
+    std::vector<unsigned char> px(static_cast<std::size_t>(kAtlasCells * n * n * 4), 0);
     // Distances from the centre lines, doubled, so the even-sized image stays symmetric.
     const auto on_arm = [](int along2, int across2, int grow) {
         return along2 >= 2 * (kGap - grow) && along2 <= 2 * (kEnd + grow) && across2 <= 2 * (kHalf + grow);
@@ -460,13 +465,94 @@ std::vector<unsigned char> cross_image(bool bgra) {
                 const int dx = std::abs(2 * x + 1 - n), dy = std::abs(2 * y + 1 - n);
                 const bool arm = on_arm(dx, dy, 0) || on_arm(dy, dx, 0);
                 if (!arm && !on_arm(dx, dy, kEdge) && !on_arm(dy, dx, kEdge)) continue;
-                unsigned char* p = &px[static_cast<std::size_t>((y * 2 * n + look * n + x) * 4)];
+                unsigned char* p = &px[static_cast<std::size_t>((y * kAtlasCells * n + look * n + x) * 4)];
                 for (int c = 0; c < 3; ++c) p[bgra ? 2 - c : c] = arm ? kColors[look][c] : 0;
                 p[3] = 255;
             }
         }
     }
+    // Zone markers: a ring (radius 34-39 px) around the cell's centre, a seven-segment number top right.
+    // Segments per digit: top, upper right, lower right, bottom, lower left, upper left, middle.
+    static constexpr unsigned char kDigits[10] = {0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f};
+    static constexpr int kSegments[7][4] = {{102, 6, 120, 10},  {116, 6, 120, 24},  {116, 20, 120, 38}, {102, 34, 120, 38},
+                                            {102, 20, 106, 38}, {102, 6, 106, 24}, {102, 20, 120, 24}}; // l, t, r, b
+    for (int cell = 2; cell < kAtlasCells; ++cell) {
+        const int number = (cell - 2) % kMaxZones + 1, look = cell - 2 >= kMaxZones ? 1 : 0;
+        const auto inside = [&](int x, int y, int grow) {
+            const double d = std::hypot(x + 0.5 - n / 2, y + 0.5 - n / 2);
+            if (d >= 34 - grow && d <= 39 + grow) return true;
+            for (int k = 0; k < 7; ++k) {
+                const int* g = kSegments[k];
+                if ((kDigits[number] >> k & 1) && x >= g[0] - grow && x < g[2] + grow && y >= g[1] - grow && y < g[3] + grow)
+                    return true;
+            }
+            return false;
+        };
+        for (int y = 0; y < n; ++y)
+            for (int x = 0; x < n; ++x) {
+                const bool ink = inside(x, y, 0);
+                if (!ink && !inside(x, y, kEdge)) continue;
+                unsigned char* p = &px[static_cast<std::size_t>((y * kAtlasCells * n + cell * n + x) * 4)];
+                for (int c = 0; c < 3; ++c) p[bgra ? 2 - c : c] = ink ? kColors[look][c] : 0;
+                p[3] = 255;
+            }
+    }
     return px;
+}
+
+std::vector<XrVector3f> parse_zones(std::string_view text) {
+    std::vector<XrVector3f> out;
+    std::istringstream in{std::string(text)};
+    for (std::string line; std::getline(in, line) && out.size() < kMaxZones;) {
+        std::istringstream l(line);
+        l.imbue(std::locale::classic());
+        XrVector3f p{};
+        if (l >> p.x >> p.y >> p.z && std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z)) out.push_back(p);
+    }
+    return out;
+}
+
+std::string zones_text(const std::vector<XrVector3f>& zones) {
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out << std::fixed << std::setprecision(4);
+    for (const XrVector3f& p : zones) out << p.x << ' ' << p.y << ' ' << p.z << '\n';
+    return out.str();
+}
+
+int pick_zone(const XrVector3f& origin, const XrVector3f& dir, const std::vector<XrVector3f>& zones, float max_deg,
+              float& deg) {
+    int best = -1;
+    float best_deg = max_deg;
+    const float len = std::hypot(dir.x, dir.y, dir.z);
+    for (std::size_t i = 0; i < zones.size(); ++i) {
+        const XrVector3f to{zones[i].x - origin.x, zones[i].y - origin.y, zones[i].z - origin.z};
+        const float d = std::hypot(to.x, to.y, to.z);
+        if (d < 1e-4f || len < 1e-6f) continue;
+        const float c = (to.x * dir.x + to.y * dir.y + to.z * dir.z) / (d * len);
+        const float a = std::acos(std::clamp(c, -1.0f, 1.0f)) * 57.29578f;
+        if (a <= best_deg) {
+            best = static_cast<int>(i);
+            best_deg = a;
+        }
+    }
+    deg = best >= 0 ? best_deg : 0.0f;
+    return best;
+}
+
+std::map<std::string, std::string> parse_settings_file(std::string_view text) {
+    if (text.starts_with("\xef\xbb\xbf")) text.remove_prefix(3);
+    std::map<std::string, std::string> out;
+    std::istringstream in{std::string(text)};
+    for (std::string line; std::getline(in, line);) {
+        const std::string_view l = trim(line);
+        const std::size_t eq = l.find('=');
+        if (l.empty() || l.front() == '#' || eq == std::string_view::npos) continue;
+        std::string_view value = trim(l.substr(eq + 1));
+        if (value.size() >= 2 && value.front() == '"' && value.back() == '"') value = value.substr(1, value.size() - 2);
+        if (const std::string_view name = trim(l.substr(0, eq)); !name.empty()) out[std::string(name)] = value;
+    }
+    return out;
 }
 
 void HoldRepeat::press(int id, double t) {

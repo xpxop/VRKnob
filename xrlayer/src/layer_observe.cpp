@@ -50,6 +50,8 @@
 #include "layer_joystick.h"
 #include "layer_state.h"
 
+#include <fstream>
+#include <iterator>
 #include <set>
 #include <thread>
 #include <unordered_map>
@@ -61,6 +63,8 @@
 #endif
 
 namespace vrknob::xrlayer {
+
+namespace fs = std::filesystem;
 
 namespace {
 
@@ -182,6 +186,13 @@ struct Obs {
     XrSwapchain cross_chain = XR_NULL_HANDLE;             ///< XR_NULL_HANDLE: none (not tried, failed, refused)
     bool told_cross = false;
     std::uint64_t window_cross = 0;
+    // Zone marker test (M4b T1): positions in the app's own cockpit space (that of its projection layer).
+    std::map<std::string, std::string> file_settings;     ///< VRKnob_msfs.txt; they win over the environment
+    std::vector<XrVector3f> zones;
+    bool mark[2] = {false, false};                        ///< save a marker at this hand in the next frame
+    bool mark_done[2] = {false, false};                   ///< this press has saved one (no preview any more)
+    XrPosef eye_raw{};                                    ///< the filtered eye ray itself, in own_local
+    int zone_seen = -1, zone_lines = 0;
     // Joystick buttons (S3b): steps pressed on the gaze hand through the app's own actions.
     PressQueue joy_queue;
     HoldRepeat joy_hold;                                  ///< held mapped buttons (index into gaze.joy)
@@ -1118,12 +1129,45 @@ XrResult XRAPI_CALL obs_LocateViews(XrSession session, const XrViewLocateInfo* i
     return r;
 }
 
+/// VRKnob's own files of the MSFS role lie next to the DLL.
+fs::path msfs_file(const char* name) {
+    const char* dir = std::getenv("VRKNOB_MSFS_FILES"); // tests
+    return (dir && *dir ? fs::path(dir) : module_dir()) / name;
+}
+
+std::string read_file(const fs::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+void save_zones() { // caller holds L().mu
+    std::ofstream out(msfs_file("VRKnob_zones.txt"), std::ios::binary);
+    out << zones_text(O().zones);
+    if (!out) detail("zones: cannot write VRKnob_zones.txt");
+}
+
 /// The toggle's long presses, once per frame (caller holds L().mu): switches the gaze hand and
 /// queues the confirmation vibrations.
 void update_toggle(double t) {
     Obs& o = O();
     if (o.toggle_actions.empty()) return;
     const LongPress::Event e = o.press.update(o.toggle_down[0], o.toggle_down[1], t);
+    if (o.gaze.zones) { // the long press marks positions instead
+        for (int h = 0; h < 2; ++h)
+            if (!o.toggle_down[h]) o.mark_done[h] = false;
+        if (e == LongPress::Event::Left) o.mark[0] = true;
+        if (e == LongPress::Event::Right) o.mark[1] = true;
+        if (e == LongPress::Event::Both) {
+            o.mark_done[0] = o.mark_done[1] = true;
+            if (!o.zones.empty()) {
+                detail("zones: marker %zu removed", o.zones.size());
+                o.zones.pop_back();
+                save_zones();
+                for (int h = 0; h < 2; ++h) o.pulses.push_back({t, h});
+            }
+        }
+        return;
+    }
     if (e == LongPress::Event::None) return;
     release_lock("gaze hand switched");
     o.now = toggled(o.now, e);
@@ -1171,7 +1215,7 @@ XrResult XRAPI_CALL obs_WaitFrame(XrSession session, const XrFrameWaitInfo* info
         if (const auto v = o.own_view.find(session); v != o.own_view.end()) view = v->second;
         if (const auto lc = o.own_local.find(session); lc != o.own_local.end()) local = lc->second;
         const bool spaces = view != XR_NULL_HANDLE && local != XR_NULL_HANDLE && time != 0;
-        if (spaces && o.gaze.on && o.gaze.eyes && o.now.on) {
+        if (spaces && o.gaze.on && o.gaze.eyes && (o.now.on || o.gaze.zones)) {
             eye = eye_space_of(session);
             if (eye == XR_NULL_HANDLE && o.frames >= 600 && !o.told_no_eye_space) {
                 o.told_no_eye_space = true;
@@ -1245,6 +1289,7 @@ XrResult XRAPI_CALL obs_WaitFrame(XrSession session, const XrFrameWaitInfo* info
             eye_pose.orientation = look_rotation(dir, rotate(head.pose.orientation, {0, 1, 0}));
             eye_pose.position = (e.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) ? e.pose.position
                                                                                          : head.pose.position;
+            o.eye_raw = eye_pose;
             o.eye_aim = gaze_aim_pose(eye_pose, gaze.drop_m, gaze.converge_m);
             o.eye_valid = true;
             o.eye_t = t;
@@ -1344,15 +1389,13 @@ const char* layer_type_name(XrStructureType t) {
     }
 }
 
-/// The cross for this frame: on the frozen gaze while locked, else on the eye ray, else on the head
-/// ray. False if there is nothing to show. Creates the swapchain on first use.
-bool cross_layer(XrSession session, XrCompositionLayerQuad& quad) {
+/// The overlay swapchain of the session, created on first use; false: none.
+bool overlay_chain(XrSession session) {
     CrossGraphics graphics;
     CrossFns fns;
     {
         std::lock_guard lk(L().mu);
         Obs& o = O();
-        if (!o.gaze.on || !o.gaze.cross || !o.now.on) return false;
         if (o.cross_session == session && o.cross_chain == XR_NULL_HANDLE) return false; // failed before
         const auto v = o.own_view.find(session);
         if (v == o.own_view.end() || v->second == XR_NULL_HANDLE) return false; // no gaze yet
@@ -1368,6 +1411,116 @@ bool cross_layer(XrSession session, XrCompositionLayerQuad& quad) {
         O().cross_chain = chain;
         if (chain == XR_NULL_HANDLE) detail("cross: not available: %s", why.c_str());
     }
+    std::lock_guard lk(L().mu);
+    return O().cross_chain != XR_NULL_HANDLE;
+}
+
+/// Zone marker test: saves the markers asked for and returns the quads of this frame, all in `base`,
+/// the space the app draws its cockpit in.
+std::vector<XrCompositionLayerQuad> zone_layers(XrSession session, XrSpace base, XrTime time) {
+    std::vector<XrCompositionLayerQuad> quads;
+    XrSpace view = XR_NULL_HANDLE, local = XR_NULL_HANDLE, aim[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
+    bool eyes = false;
+    XrPosef eye{};
+    {
+        std::lock_guard lk(L().mu);
+        Obs& o = O();
+        if (!o.gaze.on || !o.gaze.zones) return quads;
+        if (const auto v = o.own_view.find(session); v != o.own_view.end()) view = v->second;
+        if (const auto lc = o.own_local.find(session); lc != o.own_local.end()) local = lc->second;
+        for (const auto& [space, as] : o.action_spaces)
+            if (as.session == session)
+                if (const int h = aim_hand_of(space); h >= 0 && (o.mark[h] || (o.toggle_down[h] && !o.mark_done[h])))
+                    aim[h] = space;
+        eyes = local != XR_NULL_HANDLE && eyes_fresh(session, now_s());
+        eye = o.eye_raw;
+        if (time == 0) time = o.display_time;
+    }
+    if (view == XR_NULL_HANDLE || base == XR_NULL_HANDLE || !overlay_chain(session)) return quads;
+    const auto locate = [&](XrSpace space, XrPosef& pose) {
+        XrSpaceLocation l{};
+        l.type = XR_TYPE_SPACE_LOCATION;
+        if (space == XR_NULL_HANDLE || XR_FAILED(O().LocateSpace(space, base, time, &l)) || !location_valid(l.locationFlags))
+            return false;
+        pose = l.pose;
+        return true;
+    };
+    XrPosef head{}, hand[2]{}, from_local{};
+    if (!locate(view, head)) return quads;
+    const bool hand_ok[2] = {locate(aim[0], hand[0]), locate(aim[1], hand[1])};
+    XrPosef gaze = head;
+    if (eyes && locate(local, from_local)) gaze = compose(from_local, eye);
+    else eyes = false;
+
+    std::lock_guard lk(L().mu);
+    Obs& o = O();
+    for (int h = 0; h < 2; ++h) {
+        if (!o.mark[h]) continue;
+        o.mark[h] = false;
+        o.mark_done[h] = true;
+        if (!hand_ok[h] || o.zones.size() >= kMaxZones) {
+            detail("zones: no marker: %s", hand_ok[h] ? "9 is the maximum" : "the controller isn't tracked");
+            continue;
+        }
+        const XrVector3f p = hand[h].position;
+        // The nearest older marker: marking the same control again measures how well positions hold.
+        std::string near_text;
+        float best = 0.10f;
+        for (std::size_t i = 0; i < o.zones.size(); ++i) {
+            const XrVector3f d{p.x - o.zones[i].x, p.y - o.zones[i].y, p.z - o.zones[i].z};
+            if (const float len = std::hypot(d.x, d.y, d.z); len < best) {
+                best = len;
+                char buf[128];
+                std::snprintf(buf, sizeof buf, ", %.1f cm from marker %zu (right %+.1f, up %+.1f, back %+.1f cm)",
+                              len * 100, i + 1, d.x * 100, d.y * 100, d.z * 100);
+                near_text = buf;
+            }
+        }
+        o.zones.push_back(p);
+        save_zones();
+        o.pulses.push_back({now_s(), h});
+        detail("zones: marker %zu saved at (%.3f, %.3f, %.3f) in %s%s", o.zones.size(), p.x, p.y, p.z,
+               space_name(base).c_str(), near_text.c_str());
+    }
+    float deg = 0;
+    const int seen = pick_zone(gaze.position, rotate(gaze.orientation, {0, 0, -1}), o.zones, o.gaze.zone_deg, deg);
+    if (seen != o.zone_seen) {
+        o.zone_seen = seen;
+        if (seen >= 0 && ++o.zone_lines <= 200)
+            detail("zones: looking at marker %d (%s, %.1f deg off)", seen + 1, eyes ? "eyes" : "head", deg);
+    }
+    const auto add = [&](const XrVector3f& p, int number, bool highlighted) {
+        XrCompositionLayerQuad q{};
+        q.type = XR_TYPE_COMPOSITION_LAYER_QUAD;
+        q.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT; // premultiplied
+        q.space = base;
+        q.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+        q.subImage.swapchain = o.cross_chain;
+        q.subImage.imageRect.offset = {zone_cell(number, highlighted) * kCrossSize, 0};
+        q.subImage.imageRect.extent = {kCrossSize, kCrossSize};
+        const XrVector3f to{p.x - head.position.x, p.y - head.position.y, p.z - head.position.z};
+        q.pose.orientation = look_rotation(to, rotate(head.orientation, {0, 1, 0})); // faces the head
+        q.pose.position = p;
+        q.size = {kZoneQuadM, kZoneQuadM};
+        quads.push_back(q);
+    };
+    for (std::size_t i = 0; i < o.zones.size(); ++i) add(o.zones[i], static_cast<int>(i) + 1, static_cast<int>(i) == seen);
+    // Preview at the controller while the button is held, before it saves.
+    for (int h = 0; h < 2; ++h)
+        if (hand_ok[h] && o.toggle_down[h] && !o.mark_done[h] && o.zones.size() < kMaxZones)
+            add(hand[h].position, static_cast<int>(o.zones.size()) + 1, true);
+    return quads;
+}
+
+/// The cross for this frame: on the frozen gaze while locked, else on the eye ray, else on the head
+/// ray. False if there is nothing to show. Creates the swapchain on first use.
+bool cross_layer(XrSession session, XrCompositionLayerQuad& quad) {
+    {
+        std::lock_guard lk(L().mu);
+        const Obs& o = O();
+        if (!o.gaze.on || !o.gaze.cross || !o.now.on) return false;
+    }
+    if (!overlay_chain(session)) return false;
     std::lock_guard lk(L().mu);
     Obs& o = O();
     if (o.cross_chain == XR_NULL_HANDLE) return false;
@@ -1406,12 +1559,17 @@ bool cross_layer(XrSession session, XrCompositionLayerQuad& quad) {
 }
 
 XrResult XRAPI_CALL obs_EndFrame(XrSession session, const XrFrameEndInfo* info) {
-    XrCompositionLayerQuad quad{};
+    std::vector<XrCompositionLayerQuad> quads;
     XrResult r = XR_SUCCESS;
-    // Only frames the app draws itself get the cross (no layers = nothing is shown).
-    if (info && info->layerCount > 0 && info->layers && cross_layer(session, quad)) {
+    // Only frames the app draws itself get an overlay (no layers = nothing is shown).
+    if (info && info->layerCount > 0 && info->layers && info->layers[0]) {
+        quads = zone_layers(session, info->layers[0]->space, info->displayTime);
+        if (XrCompositionLayerQuad cross{}; cross_layer(session, cross)) quads.push_back(cross);
+    }
+    if (!quads.empty()) {
         std::vector<const XrCompositionLayerBaseHeader*> layers(info->layers, info->layers + info->layerCount);
-        layers.push_back(reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quad));
+        for (const XrCompositionLayerQuad& q : quads)
+            layers.push_back(reinterpret_cast<const XrCompositionLayerBaseHeader*>(&q));
         XrFrameEndInfo mine = *info;
         mine.layerCount = static_cast<uint32_t>(layers.size());
         mine.layers = layers.data();
@@ -1631,9 +1789,14 @@ bool observe_setup(XrInstance instance, PFN_xrGetInstanceProcAddr gipa, const Xr
     get(o.cross_fns.Wait, "xrWaitSwapchainImage");
     get(o.cross_fns.Release, "xrReleaseSwapchainImage");
     if (const char* s = std::getenv("VRKNOB_XR_SUMMARY_S")) o.summary_s = std::max(0.0, std::atof(s));
-    o.gaze = gaze_aim_settings([](const char* name) -> const char* { return std::getenv(name); });
+    o.file_settings = parse_settings_file(read_file(msfs_file("VRKnob_msfs.txt")));
+    o.gaze = gaze_aim_settings([&](const char* name) -> const char* {
+        const auto it = o.file_settings.find(name);
+        return it != o.file_settings.end() ? it->second.c_str() : std::getenv(name);
+    });
+    if (o.gaze.zones) o.zones = parse_zones(read_file(msfs_file("VRKnob_zones.txt")));
     if (!o.LocateSpace || !o.CreateReferenceSpace) o.gaze.on = false;
-    o.now = {true, o.gaze.hand};
+    o.now = {!o.gaze.zones, o.gaze.hand};
     o.press = LongPress(o.gaze.toggle_s, 0.3);
     for (Obs::HandLock& hl : o.locks) hl.lock = AimLock(o.gaze.lock_s);
     o.joy_queue = PressQueue(o.gaze.joy_press_syncs, 6);
@@ -1659,11 +1822,20 @@ bool observe_setup(XrInstance instance, PFN_xrGetInstanceProcAddr gipa, const Xr
         runtime = buf;
     }
     std::lock_guard lk(l.mu);
-    if (o.gaze.on)
+    if (o.gaze.on && o.gaze.zones) {
+        note_locked(true, "zone marker test in %s: long press (%.1f s) of the app's %s saves a marker at that "
+                          "controller, both hands remove the last one; both hands stay real",
+                    exe.c_str(), o.gaze.toggle_s, o.gaze.toggle.c_str());
+        note_locked(false, "observe: zones: %zu loaded; highlighted within %.1f deg of the gaze", o.zones.size(),
+                    o.gaze.zone_deg);
+        for (std::size_t i = 0; i < o.zones.size(); ++i)
+            note_locked(false, "observe:   marker %zu at (%.3f, %.3f, %.3f)", i + 1, o.zones[i].x, o.zones[i].y,
+                        o.zones[i].z);
+    } else if (o.gaze.on)
         note_locked(true, "observe mode in %s with gaze aim: the %s hand's aim pose follows the head (ray %.2f m "
                           "below the eyes, aimed at %.2f m); everything else is only logged",
                     exe.c_str(), o.gaze.hand == 0 ? "left" : "right", o.gaze.drop_m, o.gaze.converge_m);
-    if (o.gaze.on && !o.gaze.toggle.empty())
+    if (o.gaze.on && !o.gaze.zones && !o.gaze.toggle.empty())
         note_locked(false, "observe: gaze hand toggle: long press (%.1f s) of the app's %s: left or right = gaze on "
                            "that hand, both = gaze on/off",
                     o.gaze.toggle_s, o.gaze.toggle.c_str());
@@ -1680,7 +1852,7 @@ bool observe_setup(XrInstance instance, PFN_xrGetInstanceProcAddr gipa, const Xr
                            "beta %.1f, blinks held %.2f s, correction yaw %+.1f pitch %+.1f deg), else the head",
                     o.gaze.eye_min_cutoff_hz, o.gaze.eye_beta, o.gaze.eye_hold_s, o.gaze.eye_yaw_deg,
                     o.gaze.eye_pitch_deg);
-    if (o.gaze.on && o.gaze.cross)
+    if (o.gaze.on && !o.gaze.zones && o.gaze.cross)
         note_locked(false, "observe: cross: drawn at the gaze point, %.2f m ahead (cyan; orange while locked)",
                     o.gaze.converge_m);
     if (o.gaze.on && o.gaze.joy_on) {
@@ -1698,6 +1870,10 @@ bool observe_setup(XrInstance instance, PFN_xrGetInstanceProcAddr gipa, const Xr
     }
     if (!o.gaze.on)
         note_locked(true, "observe mode in %s: VRKnob only logs what the app does and changes nothing", exe.c_str());
+    note_locked(false, "observe: settings file VRKnob_msfs.txt: %zu settings (they win over variables)",
+                o.file_settings.size());
+    for (const auto& [name, value] : o.file_settings)
+        note_locked(false, "observe:   %s=%s", name.c_str(), value.c_str());
     note_locked(false, "observe: runtime %s", runtime.c_str());
     if (info) {
         const XrApplicationInfo& a = info->applicationInfo;

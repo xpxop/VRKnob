@@ -273,7 +273,7 @@ XrResult XRAPI_CALL f_EnumerateSwapchainFormats(XrSession, uint32_t cap, uint32_
 }
 XrResult XRAPI_CALL f_CreateSwapchain(XrSession, const XrSwapchainCreateInfo* ci, XrSwapchain* s) {
     CHECK(ci->format == 91);
-    CHECK(ci->width == 256);
+    CHECK(ci->width == 20 * 128);
     CHECK(ci->height == 128);
     ++g.swapchains;
     *s = new_handle<XrSwapchain>();
@@ -1177,6 +1177,170 @@ TEST_CASE("xr layer (fake runtime): MSFS manifest observes and changes nothing")
     CHECK(g.instances_destroyed == 1);
     unsetenv("VRKNOB_XR_SUMMARY_S");
     unsetenv("VRKNOB_MSFS_GAZE");
+}
+
+TEST_CASE("xr layer (fake runtime): MSFS zone markers are saved, shown and loaded again") {
+    namespace fs = std::filesystem;
+    setenv("VRKNOB_XR_ANY_PROCESS", "1", 1);
+    setenv("VRKNOB_XR_SUMMARY_S", "0", 1);
+    for (const char* name : {"VRKNOB_MSFS_ZONES", "VRKNOB_MSFS_ZONE_DEG", "VRKNOB_MSFS_TOGGLE", "VRKNOB_MSFS_GAZE",
+                             "VRKNOB_MSFS_GAZE_HAND", "VRKNOB_MSFS_EYES", "VRKNOB_MSFS_CROSS", "VRKNOB_MSFS_HAND_LOCK"})
+        unsetenv(name);
+    const fs::path dir = fs::temp_directory_path() / ("vrknob_zones_" + std::to_string(getpid()));
+    fs::create_directories(dir);
+    setenv("VRKNOB_MSFS_FILES", dir.c_str(), 1);
+    setenv("VRKNOB_MSFS_TOGGLE_S", "5", 1); // the file wins
+    std::ofstream(dir / "VRKnob_msfs.txt") << "VRKNOB_MSFS_ZONES=1\nVRKNOB_MSFS_TOGGLE_S=0.1\nVRKNOB_MSFS_JOY=off\n";
+    const auto saved = [&] {
+        std::ifstream in(dir / "VRKnob_zones.txt");
+        return std::string{std::istreambuf_iterator<char>(in), {}};
+    };
+
+    for (int start = 0; start < 2; ++start) { // the second start finds the first one's markers
+        g = Fake{};
+        LoadedLayer layer("XR_APILAYER_VRKNOB_msfs");
+        const XrInstance inst = layer.create_instance({"XR_KHR_D3D12_enable"});
+        XrPath hands[2] = {0, 0}, profile = 0, p[4] = {};
+        f_StringToPath(inst, "/user/hand/left", &hands[0]);
+        f_StringToPath(inst, "/user/hand/right", &hands[1]);
+        f_StringToPath(inst, "/interaction_profiles/oculus/touch_controller", &profile);
+        f_StringToPath(inst, "/user/hand/left/input/aim/pose", &p[0]);
+        f_StringToPath(inst, "/user/hand/right/input/aim/pose", &p[1]);
+        f_StringToPath(inst, "/user/hand/left/input/thumbstick/click", &p[2]);
+        f_StringToPath(inst, "/user/hand/right/input/thumbstick/click", &p[3]);
+        XrActionSetCreateInfo sci{};
+        sci.type = XR_TYPE_ACTION_SET_CREATE_INFO;
+        std::strcpy(sci.actionSetName, "cockpit");
+        std::strcpy(sci.localizedActionSetName, "Cockpit");
+        XrActionSet set = XR_NULL_HANDLE;
+        REQUIRE(layer.fn<PFN_xrCreateActionSet>(inst, "xrCreateActionSet")(inst, &sci, &set) == XR_SUCCESS);
+        XrActionCreateInfo aci{};
+        aci.type = XR_TYPE_ACTION_CREATE_INFO;
+        aci.countSubactionPaths = 2;
+        aci.subactionPaths = hands;
+        aci.actionType = XR_ACTION_TYPE_POSE_INPUT;
+        std::strcpy(aci.actionName, "aim_pose");
+        std::strcpy(aci.localizedActionName, "AIM_POSE");
+        XrAction aim = XR_NULL_HANDLE, click = XR_NULL_HANDLE;
+        const auto create_action = layer.fn<PFN_xrCreateAction>(inst, "xrCreateAction");
+        REQUIRE(create_action(set, &aci, &aim) == XR_SUCCESS);
+        aci.actionType = XR_ACTION_TYPE_BOOLEAN_INPUT;
+        std::strcpy(aci.actionName, "thumbstick_click");
+        std::strcpy(aci.localizedActionName, "THUMBSTICK_CLICK");
+        REQUIRE(create_action(set, &aci, &click) == XR_SUCCESS);
+        const XrActionSuggestedBinding b[4] = {{aim, p[0]}, {aim, p[1]}, {click, p[2]}, {click, p[3]}};
+        XrInteractionProfileSuggestedBinding sb{};
+        sb.type = XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING;
+        sb.interactionProfile = profile;
+        sb.countSuggestedBindings = 4;
+        sb.suggestedBindings = b;
+        REQUIRE(layer.fn<PFN_xrSuggestInteractionProfileBindings>(inst, "xrSuggestInteractionProfileBindings")(inst, &sb) ==
+                XR_SUCCESS);
+        const XrSession session = new_handle<XrSession>();
+        XrReferenceSpaceCreateInfo rsi{};
+        rsi.type = XR_TYPE_REFERENCE_SPACE_CREATE_INFO;
+        rsi.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL;
+        rsi.poseInReferenceSpace.orientation.w = 1;
+        XrSpace base = XR_NULL_HANDLE, space[2] = {};
+        REQUIRE(layer.fn<PFN_xrCreateReferenceSpace>(inst, "xrCreateReferenceSpace")(session, &rsi, &base) == XR_SUCCESS);
+        XrActionSpaceCreateInfo asi{};
+        asi.type = XR_TYPE_ACTION_SPACE_CREATE_INFO;
+        asi.action = aim;
+        asi.poseInActionSpace.orientation.w = 1;
+        for (int h = 0; h < 2; ++h) {
+            asi.subactionPath = hands[h];
+            REQUIRE(layer.fn<PFN_xrCreateActionSpace>(inst, "xrCreateActionSpace")(session, &asi, &space[h]) == XR_SUCCESS);
+        }
+        XrFrameState st{};
+        st.type = XR_TYPE_FRAME_STATE;
+        XrCompositionLayerProjection proj{};
+        proj.type = XR_TYPE_COMPOSITION_LAYER_PROJECTION;
+        proj.space = base;
+        const XrCompositionLayerBaseHeader* app[1] = {reinterpret_cast<const XrCompositionLayerBaseHeader*>(&proj)};
+        XrFrameEndInfo fei{};
+        fei.type = XR_TYPE_FRAME_END_INFO;
+        fei.displayTime = 123456789;
+        fei.layerCount = 1;
+        fei.layers = app;
+        const auto frame = [&](bool left, bool right) {
+            const bool down[2] = {left, right};
+            for (int h = 0; h < 2; ++h) {
+                g.value[std::string(h ? "/user/hand/right" : "/user/hand/left") + "/input/thumbstick/click"] = down[h] ? 1.0f : 0.0f;
+                XrActionStateGetInfo gi{};
+                gi.type = XR_TYPE_ACTION_STATE_GET_INFO;
+                gi.action = click;
+                gi.subactionPath = hands[h];
+                XrActionStateBoolean s{};
+                s.type = XR_TYPE_ACTION_STATE_BOOLEAN;
+                REQUIRE(layer.fn<PFN_xrGetActionStateBoolean>(inst, "xrGetActionStateBoolean")(session, &gi, &s) == XR_SUCCESS);
+            }
+            CHECK(layer.fn<PFN_xrWaitFrame>(inst, "xrWaitFrame")(session, nullptr, &st) == XR_SUCCESS);
+            CHECK(layer.fn<PFN_xrEndFrame>(inst, "xrEndFrame")(session, &fei) == XR_SUCCESS);
+        };
+        const auto cell = [&](std::size_t i) { return g.quads[i].subImage.imageRect.offset.x / 128; };
+        const auto hold = [&](bool left, bool right) {
+            frame(left, right);
+            std::this_thread::sleep_for(std::chrono::milliseconds(150));
+            frame(left, right);
+        };
+        XrSpaceLocation loc{};
+        loc.type = XR_TYPE_SPACE_LOCATION;
+        REQUIRE(layer.fn<PFN_xrLocateSpace>(inst, "xrLocateSpace")(space[1], base, 123456789, &loc) == XR_SUCCESS);
+        CHECK(loc.pose.position.x == doctest::Approx(0.25f)); // both hands stay real
+        if (start == 0) {
+            frame(false, false);
+            CHECK(g.quads.empty()); // no markers and no cross
+            frame(false, true);
+            REQUIRE(g.quads.size() == 1); // the preview at the controller
+            CHECK(cell(0) == xrlayer::zone_cell(1, true));
+            CHECK(saved().empty());
+            hold(false, true);
+            REQUIRE(g.quads.size() == 1);
+            CHECK(cell(0) == xrlayer::zone_cell(1, false)); // saved, not looked at
+            CHECK(g.quads[0].space == base);
+            CHECK(g.quads[0].pose.position.x == doctest::Approx(0.25f));
+            CHECK(saved() == "0.2500 -0.3000 -0.2000\n");
+            hold(false, true); // still held: no second one
+            CHECK(saved() == "0.2500 -0.3000 -0.2000\n");
+            frame(false, false);
+            g.hand_aim.position = {0.01f, 0.1f, -0.7f}; // in front of the head (0, 0.1, 0)
+            hold(true, false);
+            REQUIRE(g.quads.size() == 2);
+            CHECK(cell(1) == xrlayer::zone_cell(2, true)); // looked at
+            frame(false, false);
+            g.hand_aim.position = {0.25f, -0.28f, -0.2f};
+            hold(false, true);
+            CHECK(g.quads.size() == 3);
+            frame(false, false);
+            hold(true, true); // both hands: the last one goes
+            CHECK(g.quads.size() == 2);
+            frame(false, false);
+        } else {
+            frame(false, false);
+            REQUIRE(g.quads.size() == 2);
+            CHECK(cell(0) == xrlayer::zone_cell(1, false));
+            CHECK(cell(1) == xrlayer::zone_cell(2, true));
+            CHECK(g.quads[1].pose.position.z == doctest::Approx(-0.7f));
+            g.refuse_quads = true; // refused: the app's frame goes through unchanged
+            frame(false, false);
+            CHECK(g.frame_layers == 1);
+        }
+        CHECK(saved() == "0.2500 -0.3000 -0.2000\n0.0100 0.1000 -0.7000\n");
+        std::ifstream in(fs::path(VRKNOB_XR_LAYER_PATH).parent_path() / "VRKnob_xr.log");
+        const std::string text{std::istreambuf_iterator<char>(in), {}};
+        CHECK(text.find("zone marker test in ") != std::string::npos);
+        CHECK(text.find("settings file VRKnob_msfs.txt: 3 settings") != std::string::npos);
+        CHECK(text.find("zones: looking at marker 2 (head, 0.") != std::string::npos);
+        if (start == 0) {
+            CHECK(text.find("zones: marker 1 saved at (0.250, -0.300, -0.200)") != std::string::npos);
+            CHECK(text.find(", 2.0 cm from marker 1 (right +0.0, up +2.0, back +0.0 cm)") != std::string::npos);
+            CHECK(text.find("zones: marker 3 removed") != std::string::npos);
+        } else {
+            CHECK(text.find("zones: 2 loaded") != std::string::npos);
+        }
+    }
+    unsetenv("VRKNOB_MSFS_FILES");
+    fs::remove_all(dir);
 }
 
 TEST_CASE("xr layer (fake runtime): MSFS gaze aim replaces the right aim pose") {

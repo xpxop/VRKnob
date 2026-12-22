@@ -11,6 +11,7 @@
 #include <array>
 #include <cmath>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -652,10 +653,10 @@ TEST_CASE("xr layer MSFS: gaze point and cross image") {
 
     const auto rgba = cross_image(false), bgra = cross_image(true);
     const int n = kCrossSize;
-    REQUIRE(rgba.size() == static_cast<std::size_t>(2 * n * n * 4));
+    REQUIRE(rgba.size() == static_cast<std::size_t>(kAtlasCells * n * n * 4));
     REQUIRE(bgra.size() == rgba.size());
     const auto at = [&](const std::vector<unsigned char>& img, int x, int y) {
-        const std::size_t i = static_cast<std::size_t>((y * 2 * n + x) * 4);
+        const std::size_t i = static_cast<std::size_t>((y * kAtlasCells * n + x) * 4);
         return std::array<int, 4>{img[i], img[i + 1], img[i + 2], img[i + 3]};
     };
     CHECK(at(rgba, n / 2, n / 2)[3] == 0); // the centre and the corner stay free
@@ -677,6 +678,61 @@ TEST_CASE("xr layer MSFS: gaze point and cross image") {
     CHECK(gaze_aim_settings(env).cross);
     vars = {{"VRKNOB_MSFS_CROSS", "0"}};
     CHECK_FALSE(gaze_aim_settings(env).cross);
+}
+
+TEST_CASE("xr layer MSFS: zone markers") {
+    using namespace vrknob::xrlayer;
+    const auto zones = parse_zones("0.1 -0.25 -0.7\r\nnonsense\n\n1 2\n-0.5 0 -1e0\n");
+    REQUIRE(zones.size() == 2);
+    CHECK(zones[0].y == doctest::Approx(-0.25f));
+    CHECK(zones[1].x == doctest::Approx(-0.5f));
+    CHECK(zones_text(zones) == "0.1000 -0.2500 -0.7000\n-0.5000 0.0000 -1.0000\n");
+    CHECK(parse_zones(zones_text(zones)).size() == 2);
+    CHECK(parse_zones("0 0 1\n0 0 1\n0 0 1\n0 0 1\n0 0 1\n0 0 1\n0 0 1\n0 0 1\n0 0 1\n0 0 1\n").size() == kMaxZones);
+
+    const std::vector<XrVector3f> two{{0, 0, -1}, {0.1f, 0, -1}}; // 0 and 5.7 deg right
+    float deg = 0;
+    CHECK(pick_zone({0, 0, 0}, {0, 0, -1}, two, 4, deg) == 0);
+    CHECK(deg == doctest::Approx(0.0f));
+    CHECK(pick_zone({0, 0, 0}, {0.08f, 0, -1}, two, 4, deg) == 1); // the nearer one
+    CHECK(deg == doctest::Approx(1.14f).epsilon(0.02));
+    CHECK(pick_zone({0, 0, 0}, {0, 0.1f, -1}, two, 4, deg) == -1);
+    CHECK(pick_zone({0, 0, 0}, {0, 0, 1}, two, 4, deg) == -1); // behind
+    CHECK(pick_zone({0, 0, 0}, {0, 0, -1}, {}, 4, deg) == -1);
+
+    // Every marker cell: free centre, ring in the look's colour, a number of its own.
+    const auto img = cross_image(false);
+    const int n = kCrossSize;
+    const auto px = [&](int cell, int x, int y) {
+        const std::size_t i = static_cast<std::size_t>((y * kAtlasCells * n + cell * n + x) * 4);
+        return std::array<int, 4>{img[i], img[i + 1], img[i + 2], img[i + 3]};
+    };
+    std::set<std::string> shapes;
+    for (int number = 1; number <= kMaxZones; ++number) {
+        for (const bool lit : {false, true}) {
+            const int cell = zone_cell(number, lit);
+            REQUIRE(cell >= 2);
+            REQUIRE(cell < kAtlasCells);
+            CHECK(px(cell, n / 2, n / 2)[3] == 0);
+            CHECK(px(cell, n / 2 + 36, n / 2) == (lit ? std::array<int, 4>{255, 160, 0, 255} : std::array<int, 4>{0, 255, 255, 255}));
+        }
+        std::string shape;
+        for (int y = 0; y < 48; ++y)
+            for (int x = 96; x < n; ++x) shape += px(zone_cell(number, false), x, y)[1] ? '#' : '.';
+        shapes.insert(shape);
+    }
+    CHECK(shapes.size() == static_cast<std::size_t>(kMaxZones));
+
+    const auto file = parse_settings_file("\xef\xbb\xbf# note\r\nVRKNOB_MSFS_ZONES = 1\r\nA=\"b c\"\n#X=1\nnothing\n=5\n");
+    CHECK(file.size() == 2);
+    CHECK(file.at("VRKNOB_MSFS_ZONES") == "1");
+    CHECK(file.at("A") == "b c");
+    const auto env = [&](const char* name) -> const char* {
+        const auto it = file.find(name);
+        return it != file.end() ? it->second.c_str() : nullptr;
+    };
+    CHECK(gaze_aim_settings(env).zones);
+    CHECK_FALSE(gaze_aim_settings([](const char*) -> const char* { return nullptr; }).zones);
 }
 
 TEST_CASE("xr layer MSFS: look rotation and eye smoothing") {
