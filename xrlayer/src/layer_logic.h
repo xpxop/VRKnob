@@ -173,6 +173,9 @@ struct GazeAimSettings {
     /// + = left / up), -10..10 degrees.
     float eye_yaw_deg = 0.0f;
     float eye_pitch_deg = 0.0f;
+    /// VRKNOB_MSFS_CROSS (0/off/false: none): a cross at the gaze point VRKnob detected, drawn over the
+    /// scene converge_m ahead on the gaze ray (where the laser crosses it).
+    bool cross = true;
     /// VRKNOB_MSFS_JOY (off/0: no joystick reading): joystick buttons that press one of the app's
     /// boolean actions on the gaze hand, "<device>:<button>=<action>" separated by ';'. Without
     /// entries the joysticks are only logged (button presses), to find the numbers.
@@ -222,6 +225,16 @@ private:
     int held_ = 0;
     bool release_ = false;
 };
+
+/// The gaze point of an aim from gaze_aim_pose(): the point converge_m ahead on the gaze ray, in the
+/// aim's parent frame; its +z faces the viewer (as an OpenXR quad layer's front does).
+XrPosef gaze_point(const XrPosef& aim, float drop_m, float converge_m);
+
+/// The cross image: kCrossSize x kCrossSize per look, side by side (left: following the gaze, right:
+/// locked). 8 bits per channel in memory order R, G, B, A (bgra: B, G, R, A), premultiplied alpha.
+/// Two arms with a dark outline and a free centre, so the control stays visible.
+inline constexpr int kCrossSize = 128;
+std::vector<unsigned char> cross_image(bool bgra);
 
 /// Held joystick buttons repeat their step: from `hold_s` after the press, `rate` times a second,
 /// until released. Ids are the caller's (one per mapping).

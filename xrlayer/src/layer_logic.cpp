@@ -318,6 +318,7 @@ GazeAimSettings gaze_aim_settings(const std::function<const char*(const char*)>&
     };
     flag("VRKNOB_MSFS_HAND_LOCK", s.hand_lock);
     flag("VRKNOB_MSFS_EYES", s.eyes);
+    flag("VRKNOB_MSFS_CROSS", s.cross);
     parse_float(env("VRKNOB_MSFS_EYE_MIN_CUTOFF_HZ"), 0.05f, 20.0f, s.eye_min_cutoff_hz);
     parse_float(env("VRKNOB_MSFS_EYE_BETA"), 0.0f, 50.0f, s.eye_beta);
     parse_float(env("VRKNOB_MSFS_EYE_HOLD_S"), 0.0f, 2.0f, s.eye_hold_s);
@@ -435,6 +436,37 @@ int PressQueue::advance() {
         release_ = true;
     }
     return target;
+}
+
+XrPosef gaze_point(const XrPosef& aim, float drop_m, float converge_m) {
+    XrPosef ahead{};
+    ahead.orientation.w = 1;
+    ahead.position.z = -std::hypot(drop_m, converge_m);
+    return compose(aim, ahead);
+}
+
+std::vector<unsigned char> cross_image(bool bgra) {
+    constexpr int n = kCrossSize;
+    constexpr int kGap = 14, kEnd = 58, kHalf = 3, kEdge = 3; // arm from/to the centre, half width, outline
+    static constexpr unsigned char kColors[2][3] = {{0, 255, 255}, {255, 160, 0}}; // cyan, orange
+    std::vector<unsigned char> px(static_cast<std::size_t>(2 * n * n * 4), 0);
+    // Distances from the centre lines, doubled, so the even-sized image stays symmetric.
+    const auto on_arm = [](int along2, int across2, int grow) {
+        return along2 >= 2 * (kGap - grow) && along2 <= 2 * (kEnd + grow) && across2 <= 2 * (kHalf + grow);
+    };
+    for (int look = 0; look < 2; ++look) {
+        for (int y = 0; y < n; ++y) {
+            for (int x = 0; x < n; ++x) {
+                const int dx = std::abs(2 * x + 1 - n), dy = std::abs(2 * y + 1 - n);
+                const bool arm = on_arm(dx, dy, 0) || on_arm(dy, dx, 0);
+                if (!arm && !on_arm(dx, dy, kEdge) && !on_arm(dy, dx, kEdge)) continue;
+                unsigned char* p = &px[static_cast<std::size_t>((y * 2 * n + look * n + x) * 4)];
+                for (int c = 0; c < 3; ++c) p[bgra ? 2 - c : c] = arm ? kColors[look][c] : 0;
+                p[3] = 255;
+            }
+        }
+    }
+    return px;
 }
 
 void HoldRepeat::press(int id, double t) {

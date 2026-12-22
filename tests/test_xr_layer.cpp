@@ -72,6 +72,12 @@ struct Fake {
     XrSpaceLocationFlags eye_flags = XR_SPACE_LOCATION_ORIENTATION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT |
                                      XR_SPACE_LOCATION_POSITION_VALID_BIT;
     XrPosef hand_aim{{0, 0, 0, 1}, {0.25f, -0.3f, -0.2f}}; ///< every other action space
+    // Swapchains and the layers of the last accepted frame.
+    std::vector<int64_t> formats = {10, 91};
+    int swapchains = 0, images_released = 0, frames_refused = 0;
+    bool refuse_quads = false; ///< frames with a quad layer are XR_ERROR_LAYER_INVALID
+    uint32_t frame_layers = 0;
+    std::vector<XrCompositionLayerQuad> quads;
 };
 Fake g;
 
@@ -244,8 +250,51 @@ XrResult XRAPI_CALL f_DestroyInstance(XrInstance) {
     return XR_SUCCESS;
 }
 
-XrResult XRAPI_CALL f_EndFrame(XrSession, const XrFrameEndInfo*) {
+XrResult XRAPI_CALL f_EndFrame(XrSession, const XrFrameEndInfo* info) {
+    std::vector<XrCompositionLayerQuad> quads;
+    for (uint32_t i = 0; i < info->layerCount; ++i)
+        if (info->layers[i]->type == XR_TYPE_COMPOSITION_LAYER_QUAD)
+            quads.push_back(*reinterpret_cast<const XrCompositionLayerQuad*>(info->layers[i]));
+    if (g.refuse_quads && !quads.empty()) {
+        ++g.frames_refused;
+        return XR_ERROR_LAYER_INVALID;
+    }
     ++g.frames_ended;
+    g.frame_layers = info->layerCount;
+    g.quads = quads;
+    return XR_SUCCESS;
+}
+XrResult XRAPI_CALL f_EnumerateSwapchainFormats(XrSession, uint32_t cap, uint32_t* n, int64_t* out) {
+    *n = static_cast<uint32_t>(g.formats.size());
+    if (cap == 0) return XR_SUCCESS;
+    if (cap < *n) return XR_ERROR_SIZE_INSUFFICIENT;
+    std::copy(g.formats.begin(), g.formats.end(), out);
+    return XR_SUCCESS;
+}
+XrResult XRAPI_CALL f_CreateSwapchain(XrSession, const XrSwapchainCreateInfo* ci, XrSwapchain* s) {
+    CHECK(ci->format == 91);
+    CHECK(ci->width == 256);
+    CHECK(ci->height == 128);
+    ++g.swapchains;
+    *s = new_handle<XrSwapchain>();
+    return XR_SUCCESS;
+}
+XrResult XRAPI_CALL f_DestroySwapchain(XrSwapchain) {
+    return XR_SUCCESS;
+}
+XrResult XRAPI_CALL f_EnumerateSwapchainImages(XrSwapchain, uint32_t, uint32_t* n, XrSwapchainImageBaseHeader*) {
+    *n = 0;
+    return XR_SUCCESS;
+}
+XrResult XRAPI_CALL f_AcquireSwapchainImage(XrSwapchain, const XrSwapchainImageAcquireInfo*, uint32_t* index) {
+    *index = 0;
+    return XR_SUCCESS;
+}
+XrResult XRAPI_CALL f_WaitSwapchainImage(XrSwapchain, const XrSwapchainImageWaitInfo*) {
+    return XR_SUCCESS;
+}
+XrResult XRAPI_CALL f_ReleaseSwapchainImage(XrSwapchain, const XrSwapchainImageReleaseInfo*) {
+    ++g.images_released;
     return XR_SUCCESS;
 }
 
@@ -258,6 +307,13 @@ XrResult XRAPI_CALL f_gipa(XrInstance, const char* name, PFN_xrVoidFunction* fn)
         {"xrSyncActions", reinterpret_cast<PFN_xrVoidFunction>(&f_Sync)},
         {"xrWaitFrame", reinterpret_cast<PFN_xrVoidFunction>(&f_WaitFrame)},
         {"xrEndFrame", reinterpret_cast<PFN_xrVoidFunction>(&f_EndFrame)},
+        {"xrEnumerateSwapchainFormats", reinterpret_cast<PFN_xrVoidFunction>(&f_EnumerateSwapchainFormats)},
+        {"xrCreateSwapchain", reinterpret_cast<PFN_xrVoidFunction>(&f_CreateSwapchain)},
+        {"xrDestroySwapchain", reinterpret_cast<PFN_xrVoidFunction>(&f_DestroySwapchain)},
+        {"xrEnumerateSwapchainImages", reinterpret_cast<PFN_xrVoidFunction>(&f_EnumerateSwapchainImages)},
+        {"xrAcquireSwapchainImage", reinterpret_cast<PFN_xrVoidFunction>(&f_AcquireSwapchainImage)},
+        {"xrWaitSwapchainImage", reinterpret_cast<PFN_xrVoidFunction>(&f_WaitSwapchainImage)},
+        {"xrReleaseSwapchainImage", reinterpret_cast<PFN_xrVoidFunction>(&f_ReleaseSwapchainImage)},
         {"xrCreateActionSet", reinterpret_cast<PFN_xrVoidFunction>(&f_CreateActionSet)},
         {"xrDestroyActionSet", reinterpret_cast<PFN_xrVoidFunction>(&f_DestroyActionSet)},
         {"xrCreateAction", reinterpret_cast<PFN_xrVoidFunction>(&f_CreateAction)},
@@ -1078,6 +1134,8 @@ TEST_CASE("xr layer (fake runtime): MSFS manifest observes and changes nothing")
     fei.layers = layers;
     CHECK(layer.fn<PFN_xrEndFrame>(inst, "xrEndFrame")(session, &fei) == XR_SUCCESS);
     CHECK(g.frames_ended == 1);
+    CHECK(g.frame_layers == 1); // observe only: the app's layers, no cross
+    CHECK(g.swapchains == 0);
     CHECK(wait(session, nullptr, &fs) == XR_SUCCESS); // summary with the failure
     CHECK(layer.fn<PFN_xrDestroySpace>(inst, "xrDestroySpace")(pointer_space) == XR_SUCCESS);
 
@@ -1132,6 +1190,7 @@ TEST_CASE("xr layer (fake runtime): MSFS gaze aim replaces the right aim pose") 
     setenv("VRKNOB_MSFS_JOY_HOLD_S", "0.1", 1);
     setenv("VRKNOB_MSFS_JOY_HOLD_RATE", "20", 1);
     unsetenv("VRKNOB_MSFS_EYES");
+    unsetenv("VRKNOB_MSFS_CROSS");
     unsetenv("VRKNOB_MSFS_TOGGLE");
     unsetenv("VRKNOB_MSFS_LOCK_INPUTS");
     unsetenv("VRKNOB_MSFS_GAZE");
@@ -1457,6 +1516,76 @@ TEST_CASE("xr layer (fake runtime): MSFS gaze aim replaces the right aim pose") 
     }
     CHECK(presses == 3); // the press and two repeats
 
+    // S3d: the cross, a quad layer after the app's own layers, at the gaze point 0.7 m ahead.
+    app_reads_a(0, 0);
+    std::this_thread::sleep_for(std::chrono::milliseconds(250));
+    CHECK(wait(session, nullptr, &fs) == XR_SUCCESS); // the lock of the joystick steps ran out
+    XrCompositionLayerProjection proj{};
+    proj.type = XR_TYPE_COMPOSITION_LAYER_PROJECTION;
+    proj.space = base;
+    const XrCompositionLayerBaseHeader* app_layers[1] = {reinterpret_cast<const XrCompositionLayerBaseHeader*>(&proj)};
+    XrFrameEndInfo fei{};
+    fei.type = XR_TYPE_FRAME_END_INFO;
+    fei.layerCount = 1;
+    fei.layers = app_layers;
+    const auto end_frame = layer.fn<PFN_xrEndFrame>(inst, "xrEndFrame");
+    const auto check_at = [&](float x, float y, float z) {
+        REQUIRE(g.quads.size() == 1);
+        CHECK(g.quads[0].pose.position.x == doctest::Approx(x).epsilon(1e-3));
+        CHECK(g.quads[0].pose.position.y == doctest::Approx(y).epsilon(1e-3));
+        CHECK(g.quads[0].pose.position.z == doctest::Approx(z).epsilon(1e-3));
+    };
+    CHECK(end_frame(session, &fei) == XR_SUCCESS);
+    CHECK(fei.layerCount == 1); // the app's struct is untouched
+    CHECK(g.frame_layers == 2);
+    check_at(-0.35f, 0.0f, -0.606f); // on the eye ray (30 deg left)
+    CHECK(g.local_spaces.contains(g.quads[0].space));
+    CHECK(g.quads[0].subImage.imageRect.offset.x == 0);
+    CHECK(g.quads[0].size.width == doctest::Approx(0.0244f).epsilon(0.01));
+    g.eye_flags = 0;
+    std::this_thread::sleep_for(std::chrono::milliseconds(120));
+    CHECK(wait(session, nullptr, &fs) == XR_SUCCESS);
+    CHECK(end_frame(session, &fei) == XR_SUCCESS);
+    check_at(0.0f, 0.0f, -0.7f); // eyes lost: straight ahead of the head
+    CHECK(g.view_spaces.contains(g.quads[0].space));
+    app_reads_a(0, 1);
+    CHECK(end_frame(session, &fei) == XR_SUCCESS);
+    check_at(0.0f, 0.1f, -0.7f); // locked: the frozen gaze point, the other colour
+    CHECK(g.local_spaces.contains(g.quads[0].space));
+    CHECK(g.quads[0].subImage.imageRect.offset.x == 128);
+    app_reads_a(0, 0);
+    CHECK(g.swapchains == 1); // one image, filled once
+    CHECK(g.images_released == 1);
+    fei.layerCount = 0; // a frame the app doesn't draw stays empty
+    CHECK(end_frame(session, &fei) == XR_SUCCESS);
+    CHECK(g.frame_layers == 0);
+    fei.layerCount = 1;
+    app_reads_clicks(1, 1); // gaze off: no cross
+    CHECK(end_frame(session, &fei) == XR_SUCCESS);
+    CHECK(g.frame_layers == 1);
+    app_reads_clicks(0, 0);
+    app_reads_clicks(0, 1); // on again
+    app_reads_clicks(0, 0);
+    const int ended = g.frames_ended;
+    g.refuse_quads = true; // the runtime refuses the cross: the app's frame goes through unchanged
+    CHECK(end_frame(session, &fei) == XR_SUCCESS);
+    CHECK(g.frames_refused == 1);
+    CHECK(g.frames_ended == ended + 1);
+    CHECK(g.frame_layers == 1);
+    CHECK(end_frame(session, &fei) == XR_SUCCESS); // and the cross stays off
+    CHECK(g.frames_refused == 1);
+    g.refuse_quads = false;
+    // Another session whose runtime has no usable format: no cross, the app's frames go on.
+    const XrSession session2 = new_handle<XrSession>();
+    XrSpace right2 = XR_NULL_HANDLE;
+    asi.action = aim;
+    asi.subactionPath = hands[1];
+    REQUIRE(create_space(session2, &asi, &right2) == XR_SUCCESS);
+    g.formats = {10};
+    CHECK(end_frame(session2, &fei) == XR_SUCCESS);
+    CHECK(g.frame_layers == 1);
+    CHECK(g.swapchains == 1);
+
     std::ifstream in(std::filesystem::path(VRKNOB_XR_LAYER_PATH).parent_path() / "VRKnob_xr.log");
     std::stringstream log;
     log << in.rdbuf();
@@ -1494,6 +1623,12 @@ TEST_CASE("xr layer (fake runtime): MSFS gaze aim replaces the right aim pose") 
     CHECK(text.find("eyes: first aim pose from the eyes: " + eyes) != std::string::npos);
     CHECK(text.find("lock: right hand on (cockpit/a_click, eyes): aim frozen at " + eyes) != std::string::npos);
     CHECK(text.find("summary:   eyes: ") != std::string::npos);
+    CHECK(text.find("observe: cross: drawn at the gaze point, 0.70 m ahead (cyan; orange while locked)") !=
+          std::string::npos);
+    CHECK(text.find("cross: first shown (eyes) at pos (-0.350, 0.000, -0.606)") != std::string::npos);
+    CHECK(text.find("cross: the runtime refused the frame with it (XrResult -23)") != std::string::npos);
+    CHECK(text.find("cross: not available: the runtime has no 8-bit RGBA swapchain format") != std::string::npos);
+    CHECK(text.find("observe:   VRKNOB_MSFS_JOY=Test Stick:5=a_click; nonsense") != std::string::npos);
     CHECK(text.find("observe: joystick: 'Test Stick' button 5 = a_click; 'Test Stick' hat1 up = a_click; pressed on "
                     "the gaze hand, 1 frame(s) per step, held: repeated after 0.10 s at 20/s") != std::string::npos);
     CHECK(text.find("joystick: 'FAKE test stick' hat1 down pressed (not mapped)") != std::string::npos);

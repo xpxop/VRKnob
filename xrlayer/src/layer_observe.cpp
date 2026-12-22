@@ -25,6 +25,8 @@
 // LOCAL space, filtered (EyeSmoother) and used as the gaze while tracked (blinks: eye_hold_s), else the
 // head. Joystick buttons (S3b, layer_joystick.cpp) press the app's own boolean actions on the gaze
 // hand, one press per step (PressQueue, inject_joystick()); the only change to what the app reads.
+// Gaze cross (S3d, layer_cross.cpp): a quad layer at the gaze point, appended to the app's frames in
+// xrEndFrame; a frame the runtime refuses with it is submitted again unchanged and the cross stays off.
 // Everything else changes nothing: every hook calls the runtime first, passes its result back
 // unchanged and only writes what the app did into VRKnob_xr.log (next to the DLL):
 //   - the instance (app, API version, extensions), runtime, system;
@@ -44,6 +46,7 @@
 // The log stops adding detail lines after kMaxDetail lines; summaries continue.
 // VRKNOB_XR_SUMMARY_S overrides the summary interval (tests: 0 = every frame).
 
+#include "layer_cross.h"
 #include "layer_joystick.h"
 #include "layer_state.h"
 
@@ -51,7 +54,10 @@
 #include <thread>
 #include <unordered_map>
 #ifdef _WIN32
+#include <cwchar>
 #include <tlhelp32.h>
+#else
+#include <unistd.h> // environ
 #endif
 
 namespace vrknob::xrlayer {
@@ -169,6 +175,13 @@ struct Obs {
     double eye_t = -1;           ///< when the eyes were last tracked (seconds since t0)
     bool told_eyes = false, told_no_eye_space = false;
     std::uint64_t eye_poses = 0, window_eye_poses = 0, window_eye_lost = 0;
+    // Gaze cross (S3d): VRKnob's own quad layer at the gaze point, added to the app's frames.
+    CrossFns cross_fns{};
+    std::map<XrSession, CrossGraphics> cross_graphics_of; ///< the app's D3D12 device and queue
+    XrSession cross_session = XR_NULL_HANDLE;             ///< the session create_cross() was tried for
+    XrSwapchain cross_chain = XR_NULL_HANDLE;             ///< XR_NULL_HANDLE: none (not tried, failed, refused)
+    bool told_cross = false;
+    std::uint64_t window_cross = 0;
     // Joystick buttons (S3b): steps pressed on the gaze hand through the app's own actions.
     PressQueue joy_queue;
     HoldRepeat joy_hold;                                  ///< held mapped buttons (index into gaze.joy)
@@ -403,6 +416,9 @@ void maybe_summary() {
                     static_cast<unsigned long long>(o.window_eye_lost));
     o.window_eye_poses = 0;
     o.window_eye_lost = 0;
+    if (o.window_cross > 0)
+        note_locked(false, "summary:   cross: shown in %llu frames", static_cast<unsigned long long>(o.window_cross));
+    o.window_cross = 0;
     if (!o.window_joy.empty() || o.window_joy_dropped > 0) {
         std::string steps;
         for (const auto& [name, n] : o.window_joy) add_word(steps, name + " " + std::to_string(n));
@@ -461,6 +477,7 @@ XrResult XRAPI_CALL obs_CreateSession(XrInstance instance, const XrSessionCreate
     count_call("xrCreateSession", r);
     const int graphics = ci && ci->next ? static_cast<int>(static_cast<const XrBaseInStructure*>(ci->next)->type) : 0;
     detail("session created (XrResult %d, graphics binding type %d)", static_cast<int>(r), graphics);
+    if (XR_SUCCEEDED(r) && session) O().cross_graphics_of[*session] = cross_graphics(ci);
     return r;
 }
 
@@ -494,6 +511,11 @@ XrResult XRAPI_CALL obs_DestroySession(XrSession session) {
     O().own_local.erase(session);
     O().eye_space.erase(session);
     if (O().eye_session == session) O().eye_valid = false;
+    O().cross_graphics_of.erase(session);
+    if (O().cross_session == session) { // the swapchain went with the session
+        O().cross_session = XR_NULL_HANDLE;
+        O().cross_chain = XR_NULL_HANDLE;
+    }
     release_lock("session ended");
     for (auto it = O().action_spaces.begin(); it != O().action_spaces.end();) {
         if (it->second.session == session) {
@@ -1322,8 +1344,93 @@ const char* layer_type_name(XrStructureType t) {
     }
 }
 
+/// The cross for this frame: on the frozen gaze while locked, else on the eye ray, else on the head
+/// ray. False if there is nothing to show. Creates the swapchain on first use.
+bool cross_layer(XrSession session, XrCompositionLayerQuad& quad) {
+    CrossGraphics graphics;
+    CrossFns fns;
+    {
+        std::lock_guard lk(L().mu);
+        Obs& o = O();
+        if (!o.gaze.on || !o.gaze.cross || !o.now.on) return false;
+        if (o.cross_session == session && o.cross_chain == XR_NULL_HANDLE) return false; // failed before
+        const auto v = o.own_view.find(session);
+        if (v == o.own_view.end() || v->second == XR_NULL_HANDLE) return false; // no gaze yet
+        graphics = o.cross_graphics_of[session];
+        fns = o.cross_fns;
+        if (o.cross_session == session) fns = {};
+        o.cross_session = session;
+    }
+    if (fns.Create) {
+        std::string why;
+        const XrSwapchain chain = create_cross(session, fns, graphics, why);
+        std::lock_guard lk(L().mu);
+        O().cross_chain = chain;
+        if (chain == XR_NULL_HANDLE) detail("cross: not available: %s", why.c_str());
+    }
+    std::lock_guard lk(L().mu);
+    Obs& o = O();
+    if (o.cross_chain == XR_NULL_HANDLE) return false;
+    const auto lc = o.own_local.find(session);
+    const XrSpace local = lc != o.own_local.end() ? lc->second : XR_NULL_HANDLE;
+    const Obs::HandLock& hl = o.locks[o.now.hand];
+    const bool locked = hl.lock.locked() && hl.gaze && hl.frozen_valid && hl.session == session;
+    XrPosef aim{};
+    const char* from = "head";
+    quad = {};
+    if (local != XR_NULL_HANDLE && (locked || eyes_fresh(session, now_s()))) {
+        aim = locked ? hl.frozen : o.eye_aim;
+        from = locked ? "lock" : "eyes";
+        quad.space = local;
+    } else {
+        XrPosef head{};
+        head.orientation.w = 1;
+        aim = gaze_aim_pose(head, o.gaze.drop_m, o.gaze.converge_m);
+        quad.space = o.own_view[session];
+    }
+    constexpr float kHalfAngle = 0.01745f; // the cross spans 2 degrees
+    const float size = 2 * o.gaze.converge_m * std::tan(kHalfAngle);
+    quad.type = XR_TYPE_COMPOSITION_LAYER_QUAD;
+    quad.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT; // premultiplied
+    quad.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+    quad.subImage.swapchain = o.cross_chain;
+    quad.subImage.imageRect.offset = {locked ? kCrossSize : 0, 0};
+    quad.subImage.imageRect.extent = {kCrossSize, kCrossSize};
+    quad.pose = gaze_point(aim, o.gaze.drop_m, o.gaze.converge_m);
+    quad.size = {size, size};
+    if (!o.told_cross) {
+        o.told_cross = true;
+        detail("cross: first shown (%s) at %s, %.1f cm wide", from, pose_text(quad.pose).c_str(), size * 100);
+    }
+    return true;
+}
+
 XrResult XRAPI_CALL obs_EndFrame(XrSession session, const XrFrameEndInfo* info) {
-    const XrResult r = O().EndFrame(session, info);
+    XrCompositionLayerQuad quad{};
+    XrResult r = XR_SUCCESS;
+    // Only frames the app draws itself get the cross (no layers = nothing is shown).
+    if (info && info->layerCount > 0 && info->layers && cross_layer(session, quad)) {
+        std::vector<const XrCompositionLayerBaseHeader*> layers(info->layers, info->layers + info->layerCount);
+        layers.push_back(reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quad));
+        XrFrameEndInfo mine = *info;
+        mine.layerCount = static_cast<uint32_t>(layers.size());
+        mine.layers = layers.data();
+        r = O().EndFrame(session, &mine);
+        const bool refused = XR_FAILED(r);
+        {
+            std::lock_guard lk(L().mu);
+            if (refused) {
+                O().cross_chain = XR_NULL_HANDLE;
+                detail("cross: the runtime refused the frame with it (XrResult %d); off for this session",
+                       static_cast<int>(r));
+            } else {
+                ++O().window_cross;
+            }
+        }
+        if (refused) r = O().EndFrame(session, info); // the app's own frame, unchanged
+    } else {
+        r = O().EndFrame(session, info);
+    }
     std::lock_guard lk(L().mu);
     count_call("xrEndFrame", r);
     if (!info) return r;
@@ -1441,6 +1548,20 @@ void log_environment(const XrApiLayerCreateInfo* li) {
     note_locked(false, "observe: XR_ENABLE_API_LAYERS=%s", env_text("XR_ENABLE_API_LAYERS").c_str());
     note_locked(false, "observe: XR_API_LAYER_PATH=%s", env_text("XR_API_LAYER_PATH").c_str());
     note_locked(false, "observe: XR_RUNTIME_JSON=%s", env_text("XR_RUNTIME_JSON").c_str());
+    // Every VRKNOB_* variable this process sees: a mistyped name or a variable set too late shows here.
+    std::vector<std::string> vars;
+#ifdef _WIN32
+    if (wchar_t* block = GetEnvironmentStringsW()) {
+        for (const wchar_t* e = block; *e; e += std::wcslen(e) + 1)
+            if (std::string v = narrow(e); v.starts_with("VRKNOB_")) vars.push_back(std::move(v));
+        FreeEnvironmentStringsW(block);
+    }
+#else
+    for (char** e = environ; e && *e; ++e)
+        if (std::string_view(*e).starts_with("VRKNOB_")) vars.emplace_back(*e);
+#endif
+    note_locked(false, "observe: VRKNOB_* variables: %zu", vars.size());
+    for (const std::string& v : vars) note_locked(false, "observe:   %s", v.c_str());
     note_locked(false, "observe: instance created on thread %llu", thread_id());
 #ifdef _WIN32
     // Implicit layers sit between the app and the explicitly enabled ones (VRKnob): a layer there
@@ -1502,6 +1623,13 @@ bool observe_setup(XrInstance instance, PFN_xrGetInstanceProcAddr gipa, const Xr
     get(o.StopHaptic, "xrStopHapticFeedback");
     get(o.DestroyAction, "xrDestroyAction");
     get(o.DestroyActionSet, "xrDestroyActionSet");
+    get(o.cross_fns.EnumerateFormats, "xrEnumerateSwapchainFormats");
+    get(o.cross_fns.Create, "xrCreateSwapchain");
+    get(o.cross_fns.Destroy, "xrDestroySwapchain");
+    get(o.cross_fns.EnumerateImages, "xrEnumerateSwapchainImages");
+    get(o.cross_fns.Acquire, "xrAcquireSwapchainImage");
+    get(o.cross_fns.Wait, "xrWaitSwapchainImage");
+    get(o.cross_fns.Release, "xrReleaseSwapchainImage");
     if (const char* s = std::getenv("VRKNOB_XR_SUMMARY_S")) o.summary_s = std::max(0.0, std::atof(s));
     o.gaze = gaze_aim_settings([](const char* name) -> const char* { return std::getenv(name); });
     if (!o.LocateSpace || !o.CreateReferenceSpace) o.gaze.on = false;
@@ -1552,6 +1680,9 @@ bool observe_setup(XrInstance instance, PFN_xrGetInstanceProcAddr gipa, const Xr
                            "beta %.1f, blinks held %.2f s, correction yaw %+.1f pitch %+.1f deg), else the head",
                     o.gaze.eye_min_cutoff_hz, o.gaze.eye_beta, o.gaze.eye_hold_s, o.gaze.eye_yaw_deg,
                     o.gaze.eye_pitch_deg);
+    if (o.gaze.on && o.gaze.cross)
+        note_locked(false, "observe: cross: drawn at the gaze point, %.2f m ahead (cyan; orange while locked)",
+                    o.gaze.converge_m);
     if (o.gaze.on && o.gaze.joy_on) {
         std::string map;
         for (const JoyMap& m : o.gaze.joy)

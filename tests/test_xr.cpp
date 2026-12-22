@@ -8,6 +8,7 @@
 
 #include <doctest/doctest.h>
 
+#include <array>
 #include <cmath>
 #include <map>
 #include <string>
@@ -636,6 +637,46 @@ TEST_CASE("xr layer MSFS: held joystick buttons and eye correction") {
     CHECK(pose_text({turn(id, 0, -3), {0, 0, 0}}).ends_with("yaw 0.0 pitch -3.0"));
     const XrQuaternionf left30{0.0f, 0.258819f, 0.0f, 0.965926f};
     CHECK(pose_text({turn(left30, 2, 4), {0, 0, 0}}).ends_with("yaw 32.0 pitch 4.0"));
+}
+
+TEST_CASE("xr layer MSFS: gaze point and cross image") {
+    using namespace vrknob::xrlayer;
+    // The gaze point lies converge_m ahead on the gaze ray itself, whatever the drop.
+    const XrPosef head{{0.0f, 0.258819f, 0.0f, 0.965926f}, {1.0f, 2.0f, 3.0f}}; // 30 deg left
+    for (const float drop : {0.0f, 0.06f, 0.3f}) {
+        const XrPosef p = gaze_point(gaze_aim_pose(head, drop, 0.7f), drop, 0.7f);
+        CHECK(p.position.x == doctest::Approx(1.0f - 0.7f * 0.5f).epsilon(1e-4));
+        CHECK(p.position.y == doctest::Approx(2.0f).epsilon(1e-4));
+        CHECK(p.position.z == doctest::Approx(3.0f - 0.7f * 0.866025f).epsilon(1e-4));
+    }
+
+    const auto rgba = cross_image(false), bgra = cross_image(true);
+    const int n = kCrossSize;
+    REQUIRE(rgba.size() == static_cast<std::size_t>(2 * n * n * 4));
+    REQUIRE(bgra.size() == rgba.size());
+    const auto at = [&](const std::vector<unsigned char>& img, int x, int y) {
+        const std::size_t i = static_cast<std::size_t>((y * 2 * n + x) * 4);
+        return std::array<int, 4>{img[i], img[i + 1], img[i + 2], img[i + 3]};
+    };
+    CHECK(at(rgba, n / 2, n / 2)[3] == 0); // the centre and the corner stay free
+    CHECK(at(rgba, 0, 0)[3] == 0);
+    CHECK(at(rgba, n / 2 + 30, n / 2) == std::array<int, 4>{0, 255, 255, 255});     // following: cyan
+    CHECK(at(rgba, n + n / 2 + 30, n / 2) == std::array<int, 4>{255, 160, 0, 255}); // locked: orange
+    CHECK(at(bgra, n + n / 2 + 30, n / 2) == std::array<int, 4>{0, 160, 255, 255});
+    CHECK(at(rgba, n / 2 + 30, n / 2 + 5) == std::array<int, 4>{0, 0, 0, 255}); // dark outline
+    bool symmetric = true;
+    for (int y = 0; y < n; ++y)
+        for (int x = 0; x < n; ++x)
+            symmetric = symmetric && at(rgba, x, y) == at(rgba, n - 1 - x, y) && at(rgba, x, y) == at(rgba, y, x);
+    CHECK(symmetric);
+    std::map<std::string, std::string> vars;
+    const auto env = [&](const char* name) -> const char* {
+        const auto it = vars.find(name);
+        return it != vars.end() ? it->second.c_str() : nullptr;
+    };
+    CHECK(gaze_aim_settings(env).cross);
+    vars = {{"VRKNOB_MSFS_CROSS", "0"}};
+    CHECK_FALSE(gaze_aim_settings(env).cross);
 }
 
 TEST_CASE("xr layer MSFS: look rotation and eye smoothing") {

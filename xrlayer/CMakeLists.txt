@@ -13,7 +13,7 @@ set_target_properties(vrknob_xrlayer_logic PROPERTIES POSITION_INDEPENDENT_CODE 
 vrknob_set_warnings(vrknob_xrlayer_logic)
 
 add_library(vrknob_xrlayer SHARED src/layer.cpp src/layer_input.cpp src/layer_eye.cpp src/layer_observe.cpp
-    src/layer_joystick.cpp)
+    src/layer_joystick.cpp src/layer_cross.cpp)
 target_link_libraries(vrknob_xrlayer PRIVATE vrknob_xrlayer_logic)
 vrknob_set_warnings(vrknob_xrlayer)
 set_target_properties(vrknob_xrlayer PROPERTIES
