@@ -2,7 +2,7 @@
 
 > **Living document.** Claude updates the status sections whenever a step finishes, a test result comes in, or the plan changes, and tells the user each time. Working rules and build commands are in `CLAUDE.md`.
 
-## Status at a glance (last updated 2026-12-22, **version 1.3.0 released**: highlight styles (brackets, dashed, dither, halo, light_dot, dotted_shell), glow and flashlight switches, absolute ring size, own look per source, overlay-only rebuild on settings changes; 1.2.0: eye tracking, Vive wands, Index/WMR/HP buttons (untested))
+## Status at a glance (last updated 2026-12-23, **version 1.4.0 released**: targeting per control (gaze and hands on or off, only selected controls, response sizes))
 
 | Step | What | State |
 | --- | --- | --- |
@@ -14,14 +14,14 @@
 | 6 | Milestone 5: M5a settings window, M5b control editor, M5d distribution (M5c sound dropped) | ✅ M5a, M5b (editor, list, ignore/activate all, groups), M5d (release zip, version, community profiles); MIT licence; on GitHub (xpxop/VRKnob); **release v1.0.2** (tag + GitHub release; v1.0.1 before) |
 | 6b | Plugin-driven cockpits (ToLiss A321): added controls, dataref_values, scene refresh, diagnostics snapshot | ✅ done: tested in VR (added controls, rename, paste, static_datarefs for the ToLiss panels); profiles carry the aircraft identity (1.0.2) |
 | 7 | M6 VR controllers + M3 eye tracking via VRKnob's OpenXR layer | ✅ M6 controllers verified in VR (pointing, per-hand locks, buttons/stick via the layer while the grip is held, vibration, touch mode); cleanup and VR re-entry fix verified; merged into master, **release v1.1.0**; ✅ M3 eye gaze Step 1 verified (Pimax, SteamVR: gaze follows the eyes, 1€ filter, blink hold, head fallback); ✅ Vive wand buttons verified (circle mode default, d-pad); Index / WMR / HP built, untested; **release v1.2.0** |
-| 7b | Targeting per control (gaze / hands on or off, only selected controls, response sizes) | ▶ built 2026-12-22 (§8 M7); sim test 2026-12-23: selected controls, gaze size and saving verified; hands off, hand size, groups and switching back to all controls not in the log yet |
+| 7b | Targeting per control (gaze / hands on or off, only selected controls, response sizes) | ✅ released in 1.4.0 (§8 M7); sim test 2026-12-23: selected controls, gaze size and saving verified, eye tracking easier to use with it; still to check in the sim: hands off, hand size, groups, back to all controls |
 | 8 | M4 MSFS 2024: **since 2026-12-22: saved zones + input events (§8 M4b)**; before: virtual controller via VRKnob's OpenXR layer (§8 M4) | ▶ M4b T1 position test built 2026-12-22, waiting for the test in MSFS; T2 needs the SimConnect files. M4: 📝 planned 2026-12-20; ▶ S1 first log analysed 2026-12-21: layer loads in the Store version, MSFS's actions and bindings known; second log: both hands and the eye gaze located every frame for the whole session (laser on and off), so S2 can replace the aim pose; S1b log 2026-12-21: every call passes through the layer, no failures, two calling threads, Virtual Desktop's implicit layer above VRKnob; ▶ S2 gaze aim built 2026-12-21; S2 verified 2026-12-21 (close to the looked-at point, easy to aim, A/B/trigger/stick work, no jitter); S2b gaze hand toggle verified 2026-12-21 (left, right, both off/on; pulses noticeable; MSFS ignores the long presses; 1 s hold kept); S3a aim lock verified 2026-12-21 (A/B/trigger/stick lock, held inputs keep it, release 1.5 s after the last use); S3b eyes verified 2026-12-22 (follow the eyes, steady, mostly a bit low); joystick buttons and hats are read (log 2026-12-22), pressing MSFS's A/B with them still untested (no mapping was active); S3c controller lock built 2026-12-21, seen working in the log; S3d gaze cross verified 2026-12-22 (cross and laser match); ▶ open: the eye direction is off (too low in one session, too high and left in the next) |
 
 **Next action:**
 0. **User:** GitHub Sponsors for `xpxop` waits for GitHub's approval; until then the README link and the Sponsor button lead nowhere. Optional: Ko-fi for people without a GitHub account.
 1. **Feedback on 1.3.0** highlight styles from users; maybe pick new highlight defaults (1.3.0 keeps ring, light blue, glow and flashlight off).
 2. **Feedback:** Knobster mode (modes folder: the KnobXP docs say `C:\Users\<name>\KnobXP\modes\` on Windows, the user expected it in `Resources/plugins/KnobXP/`; README now names both, confirm with a Knobster owner) and Index / WMR / HP buttons are untested (marked in README/CHANGELOG); fix or confirm when users report.
-3. **Targeting per control (§8 M7):** confirm the rest of the sim test (hand size, hands off, a group, back to all controls), then real use: is eye tracking easier, which sizes fit.
+3. **Targeting per control (§8 M7):** check hand size, hands off, a group and back to all controls in the sim; problems go into a 1.4.1. The default sizes stay at 1 (the best size depends on the pilot, tracker and cockpit).
 4. **MSFS 2024 zones (§8 M4b):** run the position test T1 (built 2026-12-22, steps in §8 M4b); build the recording test T2 (Fenix A320) once the SimConnect header and library are there. Both before anything else is built.
 5. **Later:** M3 Step 2 tuning (§8 M3).
 
@@ -1082,6 +1082,7 @@ Neither sim gives plugins eye gaze. An OpenXR API layer would read `XR_EXT_eye_g
 - **2026-12-22:** **Targeting per control built** (§8 M7): gaze / hands on or off per control and group, "only selected controls" for the gaze, response sizes, dashed ring in the editor. 161 tests pass; default picks unchanged. Waiting for the sim test.
 - **2026-12-22:** **MSFS 2024 position test T1 built** (§8 M4b): numbered markers saved at the controller, highlighted by the gaze, kept in a file; settings file `VRKnob_msfs.txt`. 163 tests pass, Windows build clean. Not yet run in MSFS.
 - **2026-12-23:** **Targeting per control, sim test** (§8 M7; C172 G1000, VR with eye tracking): in "only selected controls" mode the gaze focused only selected controls (350 focus changes; one more was the control open in the editor), the right controller still worked on controls that were off for the gaze, gaze size 2.5 picked up to 3.2° away (2° without), and the mode with its 24 controls was back after an aircraft change and reload. No VRKnob errors. Not in the log: hand size, hands off, groups, back to all controls.
+- **2026-12-23:** **Released 1.4.0** (on request): changelog, version bump, `./build.sh release`, tag `v1.4.0`, GitHub release with both zips. **MSFS support gets its own release zip** (§8 M4b), so nobody has to download the other sim's files.
 - **Lock state machine:**
   - `IDLE`: highlight the current candidate.
   - First tick or press: lock and pass the input through.
@@ -1324,7 +1325,7 @@ Split so that **target selection is tested in the sim before anything is actuate
     4. Look at small neighbours (C172 radio stack buttons): note wrong picks / jitter; try **eye smoothing** 0.5 / 2 and **speed response** 1 / 5.
     5. Write a snapshot (`vrknob/snapshot`) while looking at a knob with the head turned away from it.
   - **Step 2 (after the test):** tuning from the logs (cone/hysteresis for eyes, filter defaults), maybe a fixation dwell before the focus moves, the gaze cross default with eyes, eye calibration offset if the eyes land consistently off.
-- **M7, targeting per control (▶ built 2026-12-22, for the next release):** makes eye tracking easier to use: only a few controls respond to the gaze, each with a larger area.
+- **M7, targeting per control (✅ built 2026-12-22, released in 1.4.0):** makes eye tracking easier to use: only a few controls respond to the gaze, each with a larger area.
   - **Profile:** per control `gaze`, `hands` (on/off) and `gaze_size`, `hand_size` (1–5); at the root `gaze_only_selected`. Rules in `responds()` / `set_responds()` (`core/profile.h`): `ignore` = off for both; "only selected" affects only the gaze; values equal to the default aren't stored.
   - **Picking** (`TargetResolver`): controls that are off for the source are transparent (hotspot raycast with a filter, so no rebuild). A size above 1 widens the cone for that control by the growth of its bounding sphere (at most 15°); direct hits come first, then the nearest candidate relative to its cone. With default values the picks are identical to 1.3.0 (50 random gaze rays and two aircraft self-tests compared).
   - **UI:** control list with gaze / hands switches per control, group and shown list, the mode button and the tabs "Off" and "Gaze on"; control editor page "Targeting"; a dashed ring (`area.obj`) shows the edited control's response area. `vrknob/edit` also reaches a looked-at control that is off.
@@ -1344,6 +1345,7 @@ Split so that **target selection is tested in the sim before anything is actuate
       - *Pass:* after recentre and restart the rings are within about 2 cm, or all off by the same shift (which can be corrected).
     - **T2 recording:** in the Fenix A320, operate about ten controls; count how many are reported and can be moved by VRKnob. Patchy = the WASM module comes earlier. Needs the SimConnect header and library of the MSFS 2024 SDK.
   - **Then:** basic version (zones, sizes, picking, encoder and hat) → setup mode in VR → WASM module → EFB app (names, sizes, sharing).
+  - **Distribution:** an own release zip for MSFS (staged from `dist/VRKnob-MSFS/`), separate from the X-Plane zip, with its own README. Until then the MSFS test package isn't published.
   - **Limits:** eye tracking is accurate to about 1–2° (2–3 cm at 1 m); moving the cockpit camera shifts the zones.
   - **Eye offset of the S3d log:** resolved 2026-12-22: it came from a third-party headset driver / distortion profile; with the Pimax profile the eyes are more accurate in both sims.
 - **M4, MSFS 2024: virtual controller** (superseded as the main way by M4b 2026-12-22; planning since 2026-12-20; replaces the SimConnect/WASM/teach-mode design of 2026-11-14, which stays the fallback).

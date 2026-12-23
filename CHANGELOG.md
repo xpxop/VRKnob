@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.4.0 (2026-12-23)
 
 **Choose what responds to the gaze and to the hands, with larger response areas.**
 
@@ -13,6 +13,8 @@
   is open, a dashed ring shows the area.
 - In the control list, **gaze** and **hands** switches replace **ignore**; "ignore" in existing
   profiles still means off for both.
+- Nothing changes until you use the new options. If you might go back to an older version, back up
+  `profiles/` first: older versions don't know the new per-control options.
 
 ## 1.3.0 (2026-12-12)
 
