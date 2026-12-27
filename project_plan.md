@@ -1357,7 +1357,7 @@ Split so that **target selection is tested in the sim before anything is actuate
         - *Knobs* (`L:E_…`) are counters, one per click. Setting them changes the displayed value, but the knob itself doesn't turn in the cockpit. The aircraft lists knob input events (e.g. `…E_FCU_SPEED_KNOB`) that weren't reported when the knob was turned; whether setting them also turns the knob is untested.
         - *Selectors, switches and brightness knobs* (`L:S_…`, `L:A_…`): the variable is the position; setting it visibly moves the control.
         - *Buttons* (FD, `L:S_FCU_EFIS1_FD`): a counter, +1 on press and +1 on release. The test sent 0 and 2 (both released), so nothing was pressed: not moved. To repeat with single steps.
-        - *Push/pull* (altitude knob): every set of the push input event is one push, whatever value is sent.
+        - *Push/pull* (altitude knob): every set of the push input event is one push, whatever value is sent, and the knob visibly moves in. Pull was recorded but not sent.
         - Setting a variable was confirmed by MSFS within 10 to 40 ms.
         - Consequences: a control needs a kind (counter, position, button, trigger); SimConnect can't list variable names, so the setup mode needs them from somewhere else.
   - **Then:** basic version (zones, sizes, picking, encoder and hat) → setup mode in VR → WASM module → EFB app (names, sizes, sharing).
