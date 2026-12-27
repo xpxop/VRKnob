@@ -20,7 +20,8 @@ if(WIN32 AND EXISTS "${SIMCONNECT_INCLUDE_DIR}/SimConnect.h")
     add_custom_command(TARGET vrknob_record POST_BUILD
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${_msfs}"
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:vrknob_record>"
-                "${CMAKE_CURRENT_SOURCE_DIR}/files/VRKnob_record.txt" "${_msfs}/"
+                "${CMAKE_CURRENT_SOURCE_DIR}/files/VRKnob_record.txt"
+                "${CMAKE_CURRENT_SOURCE_DIR}/files/VRKnob_followup.txt" "${_msfs}/"
         VERBATIM)
 elseif(WIN32)
     message(STATUS "SIMCONNECT_INCLUDE_DIR not set: VRKnob_record.exe (MSFS 2024) is not built")

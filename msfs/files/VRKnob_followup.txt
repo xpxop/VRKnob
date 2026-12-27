@@ -1,0 +1,26 @@
+# VRKnob follow-up test (VRKnob_record.exe VRKnob_followup.txt): how does each kind of control of the
+# Fenix A320 have to be driven? VRKnob plays the steps, you watch and answer.
+# test = <name> | <question> / <question> | <step>; <step> ...
+#   step: wait <seconds>, <signal> = <value>, <signal> + <n>, <signal> - <n>; + " x10 every 0.05"
+
+test = FCU speed knob, by input event | Did the displayed value change? / Did the knob turn visibly? | FNX320_INPUT_KNOB_PUSHPULL_E_FCU_SPEED_KNOB = 1; wait 1.5; FNX320_INPUT_KNOB_PUSHPULL_E_FCU_SPEED_KNOB = 1; wait 1.5; FNX320_INPUT_KNOB_PUSHPULL_E_FCU_SPEED_KNOB = -1
+test = FCU heading knob, by input event | Did the displayed value change? / Did the knob turn visibly? | FNX320_INPUT_KNOB_PUSHPULL_E_FCU_HEADING_KNOB = 1; wait 1.5; FNX320_INPUT_KNOB_PUSHPULL_E_FCU_HEADING_KNOB = 1; wait 1.5; FNX320_INPUT_KNOB_PUSHPULL_E_FCU_HEADING_KNOB = -1
+test = Baro knob (captain), by input event | Did the displayed value change? / Did the knob turn visibly? | FNX320_INPUT_KNOB_PUSHPULL_E_FCU_EFIS1_BARO_KNOB = 1; wait 1.5; FNX320_INPUT_KNOB_PUSHPULL_E_FCU_EFIS1_BARO_KNOB = 1; wait 1.5; FNX320_INPUT_KNOB_PUSHPULL_E_FCU_EFIS1_BARO_KNOB = -1
+test = FD button (captain), two presses 3 s apart | Did FD go off and on again (or on and off)? / Did the button move visibly? | L:S_FCU_EFIS1_FD + 1; wait 0.1; L:S_FCU_EFIS1_FD + 1; wait 3; L:S_FCU_EFIS1_FD + 1; wait 0.1; L:S_FCU_EFIS1_FD + 1
+test = FCU altitude knob, pull | Did the knob come out visibly? | FNX320_INPUT_KNOB_PUSHPULL_E_FCU_ALTITUDE_PULL = 1
+test = Heading, 10 quick clicks up by variable (note the heading first) | Is the heading exactly 10 higher now? | L:E_FCU_HEADING + 1 x10 every 0.05
+test = Heading, 10 clicks down in one go by variable (note the heading first) | Is the heading exactly 10 lower now? | L:E_FCU_HEADING - 10
+test = Heading, 10 quick clicks up by input event (note the heading first) | Is the heading exactly 10 higher now? / Did the knob turn smoothly? | FNX320_INPUT_KNOB_PUSHPULL_E_FCU_HEADING_KNOB = 1 x10 every 0.05
+
+# Only watched, for the log. The N_ names are guesses for the displayed values.
+var = L:E_FCU_SPEED
+var = L:E_FCU_HEADING
+var = L:E_FCU_ALTITUDE
+var = L:E_FCU_EFIS1_BARO
+var = L:S_FCU_SPEED
+var = L:S_FCU_HEADING
+var = L:S_FCU_ALTITUDE
+var = L:N_FCU_SPEED
+var = L:N_FCU_HEADING
+var = L:N_FCU_ALTITUDE
+var = L:I_FCU_EFIS1_FD

@@ -330,10 +330,13 @@ std::vector<fs::path> dll_places(const fs::path& dir) {
     return places;
 }
 
-int run() {
+/// `file`: the text file with the test, next to the program; the log gets its name.
+int run(const std::string& file) {
     const fs::path dir = exe_dir();
-    WinHost host(dir / "VRKnob_record.log");
-    host.print("VRKnob recording test for MSFS 2024 (T2)");
+    const fs::path test = dir / fs::path(file).filename();
+    const fs::path log = fs::path(test).replace_extension(".log");
+    WinHost host(log);
+    host.print("VRKnob recording test for MSFS 2024: " + test.filename().string());
     host.print("");
 
     Api api;
@@ -355,12 +358,11 @@ int run() {
         return 1;
     }
 
-    std::ifstream in(dir / "VRKnob_record.txt", std::ios::binary);
+    std::ifstream in(test, std::ios::binary);
     const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
     const RecordConfig config = parse_record_config(text);
-    if (config.controls.empty())
-        host.print(
-            "VRKnob_record.txt has no controls (or is missing); you can type names yourself.");
+    if (config.controls.empty() && config.tests.empty())
+        host.print("The file has no controls (or is missing); you can type names yourself.");
 
     HANDLE h = nullptr;
     HRESULT hr = E_FAIL;
@@ -374,16 +376,16 @@ int run() {
     SimConnectSim sim(api, h, host);
     const int rc = run_recording(sim, host, config);
     host.print("");
-    host.print("Saved in " + (dir / "VRKnob_record.log").string());
+    host.print("Saved in " + log.string());
     return rc;
 }
 
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
     int rc = 1;
     try {
-        rc = run();
+        rc = run(argc > 1 ? argv[1] : "VRKnob_record.txt");
     } catch (const std::exception& e) {
         std::printf("Error: %s\n", e.what());
     }

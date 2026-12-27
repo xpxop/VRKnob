@@ -7,7 +7,9 @@
 #include <doctest/doctest.h>
 
 #include <deque>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <string>
 #include <vector>
@@ -268,4 +270,70 @@ TEST_CASE("msfs recorder: skip, finish early and MSFS closing") {
         CHECK(host.shows("MSFS closed the connection."));
         CHECK(host.shows("=== Result ==="));
     }
+}
+
+TEST_CASE("msfs recorder: prepared steps are read") {
+    const RecordConfig c = parse_record_config(
+        "test = Knob | Moved? / Turned? | L:A + 2; wait 0.5; EVENT = -1 x10 every 0.05; L:A - 1\n"
+        "test = No steps | Moved? |\n"
+        "test = Bad step | Moved? | L:A * 2\n"
+        "test = Bad count | Moved? | L:A + 1 y10 every 1\n"
+        "test = Two parts only | L:A + 1\n");
+    REQUIRE(c.tests.size() == 1);
+    CHECK(c.warnings.size() == 4);
+    const RecordConfig::Test& t = c.tests[0];
+    CHECK(t.questions == std::vector<std::string>{"Moved?", "Turned?"});
+    REQUIRE(t.steps.size() == 4);
+    CHECK(t.steps[0].kind == RecordConfig::Step::Kind::Add);
+    CHECK(t.steps[1].kind == RecordConfig::Step::Kind::Wait);
+    CHECK(t.steps[2].kind == RecordConfig::Step::Kind::Set);
+    CHECK(t.steps[2].value == -1);
+    CHECK(t.steps[2].times == 10);
+    CHECK(t.steps[2].every == doctest::Approx(0.05));
+    CHECK(t.steps[3].value == -1);
+    CHECK(c.vars == std::vector<std::string>{"L:A"}); // watched without an own line
+}
+
+TEST_CASE("msfs recorder: the shipped test files have no mistakes") {
+    for (const char* name : {"VRKnob_record.txt", "VRKnob_followup.txt"}) {
+        CAPTURE(name);
+        std::ifstream in(std::string(VRKNOB_MSFS_FILES_DIR "/") + name, std::ios::binary);
+        REQUIRE(in);
+        const RecordConfig c = parse_record_config(
+            std::string{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()});
+        CHECK(c.warnings.empty());
+        CHECK(c.controls.size() + c.tests.size() >= 8);
+    }
+}
+
+TEST_CASE("msfs recorder: prepared steps are played") {
+    FakeSim sim;
+    sim.events[10] = {"KNOB", 0};
+    sim.vars["L:BUTTON"] = 4;
+    FakeHost host;
+    const RecordConfig config =
+        parse_record_config("test = Button | Pressed? | L:BUTTON + 1; wait 0.1; L:BUTTON + 1\n"
+                            "test = Gone | Moved? | MISSING = 1\n"
+                            "test = Knob | Changed? / Turned? | knob = 1 x3 every 0.05\n"
+                            "test = Later | Moved? | KNOB = 1\n");
+    host.script = {{"Then press Enter", "", {}},
+                   {"Press Enter when you are ready", "", {}},
+                   {"Pressed? y = yes", "r", {}},
+                   {"Pressed? y = yes", "y", {}},
+                   {"Press Enter when you are ready", "", {}},
+                   {"Changed? y = yes", "y", {}},
+                   {"Turned? y = yes", "n", {}},
+                   {"Press Enter when you are ready", "s", {}},
+                   {"Anything to add?", "all good", {}}};
+    CHECK(run_recording(sim, host, config) == 0);
+    INFO(host.logged);
+    CHECK(host.script.empty());
+    CHECK(sim.sets == std::vector<std::string>{"L:BUTTON=5", "L:BUTTON=6", "L:BUTTON=7",
+                                               "L:BUTTON=8", "KNOB=1", "KNOB=1", "KNOB=1"});
+    CHECK(host.shows("Button: Pressed? y"));
+    CHECK(host.shows("Gone: skipped, no MISSING"));
+    CHECK(host.shows("Knob: Changed? y; Turned? n"));
+    CHECK(host.shows("Later: skipped"));
+    CHECK(host.logged.find("> all good") != std::string::npos);
+    CHECK_FALSE(host.shows("Don't touch anything")); // nothing to record
 }

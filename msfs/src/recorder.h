@@ -60,12 +60,31 @@ class Host {
     virtual void log(const std::string& text) = 0;   ///< log only
 };
 
-/// VRKnob_record.txt: "control = <name> | <what to do>" and "var = L:<name>", '#' starts a comment.
+/// The test's text file, '#' starts a comment:
+///   control = <name> | <what to do>               record what the pilot does, then play it back
+///   test = <name> | <question> / <question> | <step>; <step> ...      play prepared steps
+///   var = L:<name>                                a variable to watch
+/// Steps: "wait <seconds>", "<signal> = <value>", "<signal> + <n>" or "- <n>" (from its value),
+/// the last three also with " x<times> every <seconds>". Signal: L:<name> or an input event's name.
 struct RecordConfig {
     struct Control {
         std::string name, task;
     };
+    struct Step {
+        enum class Kind { Wait, Set, Add };
+        Kind kind{};
+        std::string signal;
+        double value = 0; ///< seconds for Wait
+        int times = 1;
+        double every = 0;
+    };
+    struct Test {
+        std::string name;
+        std::vector<std::string> questions;
+        std::vector<Step> steps;
+    };
     std::vector<Control> controls;
+    std::vector<Test> tests;
     std::vector<std::string> vars;
     std::vector<std::string> warnings;
 };
@@ -117,6 +136,8 @@ class Recorder {
     /// movable before text, then the most changes.
     std::vector<Activity> candidates() const;
 
+    /// By name: "L:<name>" or an input event (not case-sensitive).
+    std::optional<std::size_t> find(std::string_view name) const;
     const std::vector<Signal>& signals() const { return signals_; }
     std::size_t events() const { return by_hash_.size(); }
 
