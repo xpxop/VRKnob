@@ -1,0 +1,43 @@
+# VRKnob recording test (VRKnob_record.exe): what to operate and which variables to watch.
+# control = <name> | <what to do>      in this order; add, change or remove lines as you like
+# var = L:<name>                       a variable of the aircraft; one that doesn't exist never changes
+
+control = FCU speed knob | turn it 3 clicks right, then 1 left
+control = FCU heading knob | turn it 3 clicks right, then 1 left
+control = FCU altitude knob | turn it 3 clicks right, then 1 left
+control = FCU altitude knob, push and pull | pull it, wait a second, push it
+control = EFIS baro knob (captain) | turn it 3 clicks right, then 1 left
+control = ND range selector (captain) | turn it 2 steps up, then 1 down
+control = FD button (captain) | press it once
+control = Left landing light switch | move it to ON
+control = Overhead panel brightness knob | turn it up a good part
+control = RMP 1 inner frequency knob | turn it 3 clicks right, then 1 left
+
+# Fenix A320. The names are not verified: the test shows which of them exist.
+var = L:E_FCU_SPEED
+var = L:E_FCU_HEADING
+var = L:E_FCU_ALTITUDE
+var = L:E_FCU_VS
+var = L:S_FCU_SPEED
+var = L:S_FCU_HEADING
+var = L:S_FCU_ALTITUDE
+var = L:S_FCU_ALTITUDE_SCALE
+var = L:S_FCU_VERTICAL_SPEED
+var = L:E_FCU_EFIS1_BARO
+var = L:S_FCU_EFIS1_BARO
+var = L:S_FCU_EFIS1_BARO_MODE
+var = L:S_FCU_EFIS1_ND_MODE
+var = L:S_FCU_EFIS1_ND_ZOOM
+var = L:S_FCU_EFIS1_FD
+var = L:S_FCU_EFIS1_LS
+var = L:S_FCU_AP1
+var = L:S_FCU_ATHR
+var = L:S_OH_EXT_LT_LANDING_L
+var = L:S_OH_EXT_LT_LANDING_R
+var = L:S_OH_EXT_LT_BEACON
+var = L:S_OH_EXT_LT_STROBE
+var = L:S_OH_SIGNS
+var = L:A_OH_LIGHTING_OVD
+var = L:A_FCU_LIGHTING
+var = L:E_PED_RMP1_INNER
+var = L:E_PED_RMP1_OUTER

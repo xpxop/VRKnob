@@ -34,8 +34,9 @@ add_executable(vrknob_tests
     test_groups.cpp
     test_snapshot.cpp
     test_xr.cpp
-    test_xr_layer.cpp)
-target_link_libraries(vrknob_tests PRIVATE vrknob::core vrknob_xrlayer_logic doctest::doctest)
+    test_xr_layer.cpp
+    test_msfs_recorder.cpp)
+target_link_libraries(vrknob_tests PRIVATE vrknob::core vrknob_xrlayer_logic vrknob_msfs_logic doctest::doctest)
 vrknob_set_warnings(vrknob_tests)
 
 # Tests that need the (gitignored) Laminar aircraft files read them from here and skip if absent.

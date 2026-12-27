@@ -31,6 +31,9 @@ endif()
 # OpenXR API layer (VR controller / eye poses). Staged into dist/ on Windows only.
 add_subdirectory(xrlayer)
 
+# MSFS 2024 tools (recording test). Nothing of it goes into the X-Plane package.
+add_subdirectory(msfs)
+
 if(VRKNOB_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)
